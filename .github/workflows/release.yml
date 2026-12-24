@@ -203,3 +203,15 @@ jobs:
           body_path: release-notes.md
           prerelease: ${{ needs.prepare.outputs.is_prerelease }}
           files: release-assets/*
+
+      - name: Trigger LiteNova package repository publish
+        if: ${{ !needs.prepare.outputs.is_prerelease && env.PACKAGES_DISPATCH_TOKEN != '' }}
+        env:
+          PACKAGES_DISPATCH_TOKEN: ${{ secrets.PACKAGES_DISPATCH_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${PACKAGES_DISPATCH_TOKEN}" \
+            https://api.github.com/repos/Litenova-Solutions/packages/dispatches \
+            -d "{\"event_type\":\"publish-release\",\"client_payload\":{\"repo\":\"${GITHUB_REPOSITORY}\",\"tag\":\"${TAG}\"}}"

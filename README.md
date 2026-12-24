@@ -109,9 +109,43 @@ The solution separates pure Markdown processing, UI-agnostic workbench state, an
 
 ## Install on Linux
 
-### Prebuilt Release Packages
+### Ubuntu, Kubuntu, and Debian (APT)
 
-Download the latest Linux release (`.deb`, `.rpm`, or `.tar.gz` for `x64` and `arm64`) from [GitHub Releases](https://github.com/Litenova-Solutions/EscMark/releases):
+Add the signed LiteNova Solutions package repository once so `escmark` installs and updates natively with `apt upgrade` and KDE Discover:
+
+```bash
+curl -fsSL https://packages.litenova.solutions/apt/setup.sh | sudo sh
+sudo apt install escmark
+```
+
+Or add the Deb822 source manually:
+
+```bash
+curl -fsSL https://packages.litenova.solutions/gpg.asc \
+  | sudo gpg --dearmor -o /usr/share/keyrings/litenova-archive-keyring.gpg
+
+cat << 'EOF' | sudo tee /etc/apt/sources.list.d/litenova.sources
+Types: deb
+URIs: https://packages.litenova.solutions/apt
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/litenova-archive-keyring.gpg
+EOF
+
+sudo apt update && sudo apt install escmark
+```
+
+### Fedora and RHEL (DNF)
+
+```bash
+sudo curl -fsSL https://packages.litenova.solutions/rpm/litenova.repo \
+  -o /etc/yum.repos.d/litenova.repo
+sudo dnf install escmark
+```
+
+### Direct Release Packages
+
+You can also download `.deb`, `.rpm`, or `.tar.gz` packages (`x64` and `arm64`) directly from [GitHub Releases](https://github.com/Litenova-Solutions/EscMark/releases):
 
 - **Debian / Ubuntu (`.deb`):** `sudo apt install ./escmark_<version>_amd64.deb`
 - **Fedora / RHEL (`.rpm`):** `sudo dnf install ./escmark-<version>-1.amd64.rpm`
