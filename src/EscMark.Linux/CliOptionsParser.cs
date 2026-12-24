@@ -231,7 +231,7 @@ internal sealed class CliOptionsParser
         output.WriteLine("Usage: escmark [path] [options]");
         output.WriteLine();
         output.WriteLine("Options:");
-        output.WriteLine("  --style <flat|classic|islands>  UI surface style (default: saved setting or flat)");
+        output.WriteLine("  --style <flat|classic|islands>  UI style (default: saved setting or flat)");
         output.WriteLine("  --view <mode>                   Startup layout: preview, split-h, split-v, or editor");
         output.WriteLine($"  --max-file-size <bytes>         Maximum markdown file size in bytes (default: {WorkbenchMetrics.DefaultMaxFileSizeBytes})");
         output.WriteLine("  --theme <name|path>             Built-in palette (rider, rider-light, terminal, terminal-light), Konsole .colorscheme, or WT .json");

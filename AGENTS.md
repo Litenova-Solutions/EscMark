@@ -14,7 +14,7 @@ Dependencies point strictly inward. Never invert a dependency or leak an impleme
 
 1. **`src/EscMark.Markdown.Abstractions/`**
    - Zero NuGet dependencies and zero project references.
-   - Public center of gravity is `IMarkdownDocumentFactory` and the `IMarkdownDocument` aggregate root (`SourceText`, `SourceLines`, `Blocks`, `Links`, `Tables`, `CreateLayout(DocumentLayoutOptions)`, `Highlight()`, `FormatTables()`, `FormatTable(EditorTableId)`).
+   - Public entry points are `IMarkdownDocumentFactory` and the `IMarkdownDocument` aggregate root (`SourceText`, `SourceLines`, `Blocks`, `Links`, `Tables`, `CreateLayout(DocumentLayoutOptions)`, `Highlight()`, `FormatTables()`, `FormatTable(EditorTableId)`).
    - Contains only pure Markdown contracts and models (`Layout/`, `Parsing/`, `Styling/`, `Syntax/`, `Tables/`). Never reference EscMark UI, Workbench, or OS concepts in types or XML comments.
 2. **`src/EscMark.Markdown/`**
    - References only `EscMark.Markdown.Abstractions` and `Markdig`.
@@ -22,7 +22,7 @@ Dependencies point strictly inward. Never invert a dependency or leak an impleme
    - Internal `MarkdownDocument` lazily evaluates `Blocks`, `Links`, `Tables`, and `DocumentHighlight`, and caches the last `DocumentLayout` by `(MaxColumns, UseScaledHeadings)` so raw typing triggers zero Markdig parses.
 3. **`src/EscMark.Workbench.Abstractions/`**
    - References only `EscMark.Markdown.Abstractions` (zero NuGet dependencies, zero concrete palettes, zero OS-specific concepts such as KDE Konsole).
-   - Public center of gravity is `IWorkbenchFactory` and `IWorkbench`, which is strictly command-and-input driven (`Dispatch(InputEvent)`, `Tick()`, `Execute(WorkbenchCommand)`, `RequestQuit(bool)`, `DrainEffects()`) and exposes 9 read-only host views (`Workspace`, `Document`, `Editor`, `Preview`, `FindBar`, `Dialogs`, `Chrome`, `Appearance`, `Layout`).
+   - Public entry points are `IWorkbenchFactory` and `IWorkbench`, which is strictly command-and-input driven (`Dispatch(InputEvent)`, `Tick()`, `Execute(WorkbenchCommand)`, `RequestQuit(bool)`, `DrainEffects()`) and exposes 9 read-only host views (`Workspace`, `Document`, `Editor`, `Preview`, `FindBar`, `Dialogs`, `Chrome`, `Appearance`, `Layout`).
    - Do not promote internal workbench plumbing (`*Controller`, `*Router`, `*Mutator`, `*Storage`, `*Coordinator`) into `.Abstractions`.
 4. **`src/EscMark.Workbench/`**
    - References only `EscMark.Workbench.Abstractions` and `EscMark.Markdown.Abstractions` (zero Markdig, zero SDL/Linux interop).
@@ -37,7 +37,7 @@ Dependencies point strictly inward. Never invert a dependency or leak an impleme
 ## Critical Invariants
 
 - **Workspace path containment:** Every mutating workspace operation (`CreateFile`, `CreateDirectory`, `RenameSelected`, `MoveSelected`, `DeleteSelected`) in `src/EscMark.Workbench/Workspace/Tree/WorkspaceFileOperations.cs` must verify canonical paths with `PathContainment.IsInsideRoot(...)`.
-- **Universal cursor following:** `src/EscMark.Workbench/Input/Keyboard/KeyboardRouter.cs` enforces `FollowEditorCursorIfMoved(...)` centrally after every key press, text entry, and paste. Any new cursor navigation or edit command automatically keeps the caret visible vertically, horizontally (in wide table blocks and unwrapped editor mode), and synced with Preview.
+- **Automatic cursor scrolling:** `src/EscMark.Workbench/Input/Keyboard/KeyboardRouter.cs` enforces `FollowEditorCursorIfMoved(...)` centrally after every key press, text entry, and paste. Any new cursor navigation or edit command automatically keeps the caret visible vertically, horizontally (in wide table blocks and unwrapped editor mode), and synced with Preview.
 - **O(1) theme checks:** `ThemePreference` caches the active `ColorPalette`; never call `ThemeResolver.Resolve(...)` on hot render paths.
 - **No silent exception swallows:** Route all recoverable I/O, watcher, settings, and theme-reader failures through `IDiagnosticSink` or return an explicit closed result union (`DocumentLoadResult`, `DocumentSaveResult`, `FileOperationResult`).
 

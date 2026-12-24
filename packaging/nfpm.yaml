@@ -8,7 +8,7 @@ maintainer: "LiteNova Solutions <support@litenova.dev>"
 description: |
   Fast Native AOT Markdown viewer and editor.
   EscMark pairs live side-by-side editing with full-width Preview rendering,
-  syntax highlighting, local image preview with zoom/pan lightbox, and
+  syntax highlighting, local image preview with zoom and pan viewer, and
   keyboard-first navigation in a compact standalone binary.
 vendor: "LiteNova Solutions"
 homepage: "https://github.com/Litenova-Solutions/EscMark"
