@@ -149,7 +149,7 @@ jobs:
             --target "dist/out/escmark-${ESCMARK_VERSION}-1.${RPM_ARCH}.rpm"
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.rid }}
           path: dist/out/*
