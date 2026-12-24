@@ -8,6 +8,7 @@
   <p><strong>Fast, native Markdown viewer and editor built with C# Native AOT.</strong></p>
 
   <p>
+    <a href="https://github.com/Litenova-Solutions/EscMark/releases/latest"><img src="https://img.shields.io/github/v/release/Litenova-Solutions/EscMark?label=Release" alt="Latest Release"></a>
     <a href="https://github.com/Litenova-Solutions/EscMark/actions/workflows/ci.yml"><img src="https://github.com/Litenova-Solutions/EscMark/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
     <a href="#install-on-linux"><img src="https://img.shields.io/badge/Platform-Linux-lightgrey.svg" alt="Platform: Linux"></a>
