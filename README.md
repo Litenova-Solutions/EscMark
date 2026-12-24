@@ -130,6 +130,7 @@ Types: deb
 URIs: https://packages.litenova.solutions/apt
 Suites: stable
 Components: main
+Architectures: amd64 arm64
 Signed-By: /usr/share/keyrings/litenova-archive-keyring.gpg
 EOF
 
