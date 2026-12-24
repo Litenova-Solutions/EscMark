@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="EscMark">
+  <title>EscMark</title>
+  <rect width="240" height="240" rx="53" fill="#0F1B33"/>
+  <g transform="translate(30 30) scale(0.75)">
+    <path fill="#F6F7FA" fill-rule="evenodd" d="M14 0H226A14 14 0 0 1 240 14V226A14 14 0 0 1 226 240H14A14 14 0 0 1 0 226V14A14 14 0 0 1 14 0ZM20 16A4 4 0 0 0 16 20V220A4 4 0 0 0 20 224H220A4 4 0 0 0 224 220V20A4 4 0 0 0 220 16Z"/><path fill="#F6F7FA" d="M38 114H56V184H38ZM85 89L120 128L184 56H202V184H184V83L120 155L71 101Z"/><path fill="#EFA73A" d="M38 56H80V74H56V98H38Z"/>
+  </g>
+</svg>

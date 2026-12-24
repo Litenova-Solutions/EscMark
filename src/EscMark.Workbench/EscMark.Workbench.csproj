@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>EscMark.Workbench</RootNamespace>
+    <AssemblyName>EscMark.Workbench</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EscMark.Workbench.Abstractions\EscMark.Workbench.Abstractions.csproj" />
+    <ProjectReference Include="..\EscMark.Markdown.Abstractions\EscMark.Markdown.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

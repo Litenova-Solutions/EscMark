@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=EscMark
+GenericName=Markdown Viewer and Editor
+Comment=Fast Native AOT Markdown viewer and editor
+Exec=escmark %f
+Icon=escmark
+Terminal=false
+Categories=Utility;TextEditor;Office;
+MimeType=text/markdown;text/x-markdown;
+StartupWMClass=escmark

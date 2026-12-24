@@ -1,0 +1,49 @@
+name: "escmark"
+arch: "${ESCMARK_ARCH}"
+platform: "linux"
+version: "${ESCMARK_VERSION}"
+section: "editors"
+priority: "optional"
+maintainer: "LiteNova Solutions <support@litenova.dev>"
+description: |
+  Fast Native AOT Markdown viewer and editor.
+  EscMark pairs live side-by-side editing with full-width Preview rendering,
+  syntax highlighting, local image preview with zoom/pan lightbox, and
+  keyboard-first navigation in a compact standalone binary.
+vendor: "LiteNova Solutions"
+homepage: "https://github.com/Litenova-Solutions/EscMark"
+license: "MIT"
+
+overrides:
+  deb:
+    depends:
+      - libsdl2-2.0-0
+      - libfreetype6
+      - libfontconfig1
+  rpm:
+    depends:
+      - SDL2
+      - freetype
+      - fontconfig
+
+contents:
+  - src: packaging/stage/escmark
+    dst: /usr/bin/escmark
+    file_info:
+      mode: 0755
+  - src: packaging/linux/escmark.desktop
+    dst: /usr/share/applications/escmark.desktop
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/licenses/escmark/LICENSE
+    file_info:
+      mode: 0644
+  - src: THIRD-PARTY-NOTICES.md
+    dst: /usr/share/licenses/escmark/THIRD-PARTY-NOTICES.md
+    file_info:
+      mode: 0644
+  - src: packaging/linux/escmark.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/escmark.svg
+    file_info:
+      mode: 0644

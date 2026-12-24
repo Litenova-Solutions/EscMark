@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>EscMark.Markdown.Abstractions</RootNamespace>
+    <AssemblyName>EscMark.Markdown.Abstractions</AssemblyName>
+  </PropertyGroup>
+</Project>

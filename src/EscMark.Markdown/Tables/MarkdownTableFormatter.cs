@@ -1,0 +1,170 @@
+using EscMark.Markdown.Abstractions.Tables;
+
+namespace EscMark.Markdown.Tables;
+
+/// <summary>
+/// Locates and formats GitHub Flavored Markdown pipe tables over plain line collections.
+/// </summary>
+internal sealed class MarkdownTableFormatter
+{
+    public IReadOnlyList<EditorTableRegion> FindTables(IReadOnlyList<string> lines)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        if (lines.Count < 2)
+        {
+            return [];
+        }
+
+        List<EditorTableRegion> regions = [];
+        bool inCodeFence = false;
+        char fenceMarker = '\0';
+        int fenceLength = 0;
+        int i = 0;
+
+        while (i < lines.Count)
+        {
+            ReadOnlySpan<char> line = lines[i].AsSpan();
+            if (inCodeFence)
+            {
+                if (GfmTableSyntax.IsFenceClose(line, fenceMarker, fenceLength))
+                {
+                    inCodeFence = false;
+                }
+
+                i++;
+                continue;
+            }
+
+            if (GfmTableSyntax.TryMatchFenceOpen(line, out char openMarker, out int openLength))
+            {
+                inCodeFence = true;
+                fenceMarker = openMarker;
+                fenceLength = openLength;
+                i++;
+                continue;
+            }
+
+            if (IsTableStart(lines, i))
+            {
+                int end = FindTableEnd(lines, i);
+                regions.Add(new EditorTableRegion
+                {
+                    Id = new EditorTableId(regions.Count),
+                    Lines = new LineRange(i, end),
+                    HeaderLine = i,
+                    DelimiterLine = i + 1,
+                });
+                i = end;
+                continue;
+            }
+
+            i++;
+        }
+
+        return regions;
+    }
+
+    public TableFormatResult FormatLines(IReadOnlyList<string> lines)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        IReadOnlyList<EditorTableRegion> tables = FindTables(lines);
+        if (tables.Count == 0)
+        {
+            return TableFormatResult.Unchanged;
+        }
+
+        List<string> output = new(lines.Count);
+        int cursor = 0;
+        int tablesReformatted = 0;
+
+        foreach (EditorTableRegion table in tables)
+        {
+            while (cursor < table.Lines.StartLine)
+            {
+                output.Add(lines[cursor++]);
+            }
+
+            List<string> formatted = GfmTable.Parse(lines, table.Lines).Format();
+            if (HasAnyDifference(formatted, lines, table.Lines.StartLine))
+            {
+                tablesReformatted++;
+            }
+
+            output.AddRange(formatted);
+            cursor = table.Lines.EndLine;
+        }
+
+        if (tablesReformatted == 0)
+        {
+            return TableFormatResult.Unchanged;
+        }
+
+        while (cursor < lines.Count)
+        {
+            output.Add(lines[cursor++]);
+        }
+
+        return new TableFormatResult
+        {
+            FormattedLines = output,
+            TablesFormatted = tablesReformatted,
+        };
+    }
+
+    public TableFormatResult FormatRange(IReadOnlyList<string> lines, LineRange range)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        if (range.LineCount < 2 || range.EndLine > lines.Count)
+        {
+            return TableFormatResult.Unchanged;
+        }
+
+        if (!IsTableStart(lines, range.StartLine))
+        {
+            return TableFormatResult.Unchanged;
+        }
+
+        List<string> formatted = GfmTable.Parse(lines, range).Format();
+        if (!HasAnyDifference(formatted, lines, range.StartLine))
+        {
+            return TableFormatResult.Unchanged;
+        }
+
+        return new TableFormatResult
+        {
+            FormattedLines = formatted,
+            TablesFormatted = 1,
+        };
+    }
+
+    private static bool IsTableStart(IReadOnlyList<string> lines, int index)
+        => index + 1 < lines.Count
+           && GfmTableSyntax.IsPotentialRow(lines[index].AsSpan())
+           && GfmTableSyntax.IsDelimiterRow(lines[index + 1].AsSpan());
+
+    private static int FindTableEnd(IReadOnlyList<string> lines, int startIndex)
+    {
+        int end = startIndex + 2;
+        while (end < lines.Count
+               && GfmTableSyntax.IsPotentialRow(lines[end].AsSpan())
+               && !GfmTableSyntax.IsDelimiterRow(lines[end].AsSpan()))
+        {
+            end++;
+        }
+
+        return end;
+    }
+
+    private static bool HasAnyDifference(List<string> formatted, IReadOnlyList<string> original, int startIndex)
+    {
+        for (int r = 0; r < formatted.Count; r++)
+        {
+            if (!string.Equals(formatted[r], original[startIndex + r], StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

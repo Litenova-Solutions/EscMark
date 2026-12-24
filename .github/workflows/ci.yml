@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Build & Native AOT Smoke (linux-x64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            zlib1g-dev \
+            libsdl2-dev \
+            libfreetype-dev \
+            libfontconfig-dev
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('src/**/*.csproj', 'Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Build solution (Release, warnings as errors)
+        run: dotnet build EscMark.slnx -c Release --warnaserror
+
+      - name: Publish Native AOT (linux-x64)
+        run: >
+          dotnet publish src/EscMark.Linux/EscMark.Linux.csproj
+          -r linux-x64
+          -c Release
+          -o publish/linux-x64
+
+      - name: Run headless Native AOT smoke tests
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: |
+          BIN="./publish/linux-x64/escmark"
+          test -x "$BIN"
+          "$BIN" --help
+          "$BIN" samples/kitchen-sink.md --style islands --theme rider-dark --dump-frame /tmp/ks-dark.ppm
+          "$BIN" samples/kitchen-sink.md --style islands --theme rider-light --dump-frame /tmp/ks-light.ppm
+          "$BIN" README.md --style islands --theme rider-dark --dump-image --dump-frame /tmp/img-viewer.ppm
+          test -s /tmp/ks-dark.ppm
+          test -s /tmp/ks-light.ppm
+          test -s /tmp/img-viewer.ppm
+          SIZE=$(du -h "$BIN" | awk '{print $1}')
+          BYTES=$(stat -c%s "$BIN")
+          echo "### Native AOT Binary Summary (linux-x64)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Size: **$SIZE** ($BYTES bytes)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          ldd "$BIN" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

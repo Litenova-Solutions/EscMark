@@ -1,0 +1,442 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using EscMark.Linux.Abstractions;
+using EscMark.Linux.Imaging;
+using EscMark.Linux.Interop;
+using EscMark.Linux.Typography;
+using EscMark.Workbench.Abstractions;
+using EscMark.Workbench.Abstractions.Input;
+using EscMark.Workbench.Abstractions.Settings;
+using EscMark.Workbench.Abstractions.Theming;
+
+namespace EscMark.Linux.Windowing;
+
+/// <summary>
+/// Owns the native SDL2 window, renderer, FreeType font set, glyph atlas, cursor manager, and borderless hit-test callback.
+/// </summary>
+internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
+{
+    private readonly IWorkbench _workbench;
+    private readonly BorderlessWindowHitTest _hitTest;
+    private readonly ISettingsStore _settingsStore;
+    private readonly ImageTextureCache _imageTextureCache;
+    private readonly string _fontFamily;
+    private readonly int _defaultFontSizePoints;
+    private readonly bool _persistOnChanges;
+    private readonly SdlCursorHost _cursorManager;
+
+    private GCHandle _selfHandle;
+    private nint _window;
+    private nint _renderer;
+    private uint _imageReadyEventType = SdlBindings.EventInvalid;
+    private FontSet? _fonts;
+    private GlyphAtlas? _atlas;
+    private int _fontSizePoints;
+    private float _dpiScale = 1.0f;
+    private bool _closeRequested;
+    private bool _disposed;
+
+    /// <summary>Initializes an SDL2 desktop window surface bound to <paramref name="workbench"/>.</summary>
+    public SdlWindowSurface(
+        IWorkbench workbench,
+        BorderlessWindowHitTest hitTest,
+        ISettingsStore settingsStore,
+        ImageTextureCache imageTextureCache,
+        string fontFamily,
+        int fontSizePoints,
+        int initialWidth,
+        int initialHeight,
+        bool hiddenForDump = false)
+    {
+        ArgumentNullException.ThrowIfNull(workbench);
+        ArgumentNullException.ThrowIfNull(hitTest);
+        ArgumentNullException.ThrowIfNull(settingsStore);
+        ArgumentNullException.ThrowIfNull(imageTextureCache);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fontFamily);
+
+        _workbench = workbench;
+        _hitTest = hitTest;
+        _settingsStore = settingsStore;
+        _imageTextureCache = imageTextureCache;
+        _fontFamily = fontFamily;
+        _defaultFontSizePoints = WorkbenchMetrics.ClampFontSizePoints(fontSizePoints);
+        _fontSizePoints = _defaultFontSizePoints;
+        _persistOnChanges = !hiddenForDump;
+
+        InitializeSdl(hiddenForDump, initialWidth, initialHeight);
+        _imageReadyEventType = SdlBindings.RegisterEvents(1);
+        _imageTextureCache.SetCompletionNotifier(NotifyImageDecoded);
+        _cursorManager = new SdlCursorHost();
+        RebuildTypographyAndLayout();
+    }
+
+    /// <summary>Native SDL2 renderer handle.</summary>
+    public nint Renderer => _renderer;
+
+    /// <summary>Active glyph, corner mask, and icon atlas.</summary>
+    public GlyphAtlas? Atlas => _atlas;
+
+    /// <summary>Current logical-to-physical DPI scale factor.</summary>
+    public float DpiScale => _dpiScale;
+
+    /// <summary>Whether <see cref="RequestClose"/> has been called by a host effect.</summary>
+    public bool CloseRequested => _closeRequested;
+
+    /// <summary>Registered SDL2 user event type pushed when a background image decode finishes.</summary>
+    public uint ImageReadyEventType => _imageReadyEventType;
+
+    /// <summary>Uploads any completed background image decodes on the main thread and returns whether a repaint is required.</summary>
+    public bool DrainDecodedImages()
+        => !_disposed && _renderer != 0 && _imageTextureCache.DrainCompleted(_renderer);
+
+    /// <summary>Waits for all in-flight image decodes to finish uploading on the main thread for headless frame dumps.</summary>
+    /// <param name="timeout">Maximum duration to wait for background image decoding.</param>
+    public bool WaitForPendingImages(TimeSpan timeout)
+        => !_disposed && _renderer != 0 && _imageTextureCache.WaitForPendingUploads(_renderer, timeout);
+
+    /// <summary>Scales a logical SDL coordinate to physical pixels.</summary>
+    /// <param name="logicalCoord">Logical pointer coordinate.</param>
+    public int ScaleCoord(int logicalCoord) => (int)MathF.Round(logicalCoord * _dpiScale);
+
+    /// <summary>Updates the edge resize cursor override for the current logical pointer position.</summary>
+    /// <param name="logicalX">Logical pointer X coordinate.</param>
+    /// <param name="logicalY">Logical pointer Y coordinate.</param>
+    /// <param name="buttonHeld">Whether the primary mouse button is currently held.</param>
+    public void UpdateEdgeCursor(int logicalX, int logicalY, bool buttonHeld)
+    {
+        if (buttonHeld || _workbench.Appearance.UseNativeWindowFrame)
+        {
+            _cursorManager.ClearEdgeOverride();
+            return;
+        }
+
+        SdlBindings.GetWindowSize(_window, out int w, out int h);
+        _hitTest.IsMaximized = (SdlBindings.GetWindowFlags(_window) & SdlBindings.WindowMaximized) != 0;
+        _cursorManager.UpdateEdgeOverride(_hitTest.HitTestEdges(logicalX, logicalY, w, h));
+    }
+
+    /// <summary>Applies the active pointer cursor shape.</summary>
+    public void ApplyCursor() => _cursorManager.Apply(_workbench.Chrome.CursorShape);
+
+    /// <summary>Rebuilds fonts/atlas if DPI or point size changed and dispatches <see cref="InputEvent.ViewportResized"/>.</summary>
+    public void RebuildTypographyAndLayout()
+    {
+        SdlBindings.GetWindowSize(_window, out int winW, out int winH);
+        SdlBindings.GetRendererOutputSize(_renderer, out int outW, out int outH);
+
+        float nextScale = winW > 0 ? outW / (float)winW : 1.0f;
+        int pixelSize = Math.Max(10, (int)MathF.Round(_fontSizePoints * (96f / 72f) * nextScale));
+
+        if (_fonts is null || _fonts.PixelSize != pixelSize || MathF.Abs(nextScale - _dpiScale) > 0.01f)
+        {
+            _dpiScale = nextScale;
+            _hitTest.SetDpiScale(nextScale);
+            _atlas?.Dispose();
+            _fonts?.Dispose();
+            _fonts = new FontSet(_fontFamily, pixelSize, new FontconfigResolver());
+            _atlas = new GlyphAtlas(_renderer, _fonts, new SdfIconRasterizer());
+        }
+
+        _workbench.Dispatch(new InputEvent.ViewportResized
+        {
+            WidthPx = outW,
+            HeightPx = outH,
+            CellWidthPx = _fonts.CellWidthPx,
+            CellHeightPx = _fonts.CellHeightPx,
+            GutterCellWidthPx = _fonts.GutterCellWidthPx,
+            Heading1CellWidthPx = _fonts.GetHeadingMetrics(1).CellWidthPx,
+            Heading2CellWidthPx = _fonts.GetHeadingMetrics(2).CellWidthPx,
+            Heading3CellWidthPx = _fonts.GetHeadingMetrics(3).CellWidthPx,
+        });
+    }
+
+    /// <inheritdoc />
+    public void SetTitle(string title) => SdlBindings.SetWindowTitle(_window, title);
+
+    /// <inheritdoc />
+    public void Minimize() => SdlBindings.MinimizeWindow(_window);
+
+    /// <inheritdoc />
+    public void ToggleMaximize()
+    {
+        if ((SdlBindings.GetWindowFlags(_window) & SdlBindings.WindowMaximized) != 0)
+        {
+            SdlBindings.RestoreWindow(_window);
+        }
+        else
+        {
+            SdlBindings.MaximizeWindow(_window);
+        }
+    }
+
+    /// <inheritdoc />
+    public void RequestClose() => _closeRequested = true;
+
+    /// <inheritdoc />
+    public void SetCursor(PointerCursor cursor) => _cursorManager.Apply(cursor);
+
+    /// <inheritdoc />
+    public void SetClipboardText(string text) => SdlBindings.SetClipboardText(text);
+
+    /// <inheritdoc />
+    public string? GetClipboardText()
+    {
+        nint ptr = SdlBindings.GetClipboardText();
+        if (ptr == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return Marshal.PtrToStringUTF8(ptr);
+        }
+        finally
+        {
+            SdlBindings.Free(ptr);
+        }
+    }
+
+    /// <inheritdoc />
+    public void OpenExternalUrl(string url) => LaunchExternal("xdg-open", url, "open link");
+
+    /// <inheritdoc />
+    public void ShowInFileManager(string path) => LaunchExternal("xdg-open", Path.GetDirectoryName(path) ?? path, "show file");
+
+    /// <inheritdoc />
+    public void SetPalette(ColorPalette palette) => _workbench.IsRepaintRequired = true;
+
+    /// <inheritdoc />
+    public void AdjustFontSize(int deltaPoints)
+    {
+        int next = WorkbenchMetrics.ClampFontSizePoints(_fontSizePoints + deltaPoints);
+        if (next != _fontSizePoints)
+        {
+            _fontSizePoints = next;
+            RebuildTypographyAndLayout();
+            PersistSettings();
+        }
+    }
+
+    /// <inheritdoc />
+    public void ResetFontSize()
+    {
+        _fontSizePoints = _defaultFontSizePoints;
+        RebuildTypographyAndLayout();
+        PersistSettings();
+    }
+
+    /// <inheritdoc />
+    public void SetNativeWindowFrame(bool useNativeFrame)
+    {
+        SdlBindings.SetWindowBordered(_window, useNativeFrame);
+        SdlBindings.SetWindowResizable(_window, true);
+        ConfigureHitTest(!useNativeFrame);
+        if (useNativeFrame)
+        {
+            _cursorManager.ClearEdgeOverride();
+        }
+    }
+
+    /// <inheritdoc />
+    public void PersistSettings()
+    {
+        if (!_persistOnChanges || _window == 0)
+        {
+            return;
+        }
+
+        SdlBindings.GetWindowSize(_window, out int winW, out int winH);
+        _settingsStore.Save(_workbench.Appearance.CaptureSettings(winW, winH, _fontSizePoints));
+    }
+
+    /// <inheritdoc />
+    public void SetStatus(string message) => _workbench.IsRepaintRequired = true;
+
+    /// <inheritdoc />
+    public void DispatchPaste(string text) => _workbench.Dispatch(new InputEvent.PasteText { Text = text });
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _imageTextureCache.SetCompletionNotifier(null);
+        if (_window != 0)
+        {
+            SdlBindings.SetWindowHitTest(_window, null, 0);
+        }
+
+        if (_selfHandle.IsAllocated)
+        {
+            _selfHandle.Free();
+        }
+
+        _imageTextureCache.Dispose();
+        _atlas?.Dispose();
+        _fonts?.Dispose();
+        _cursorManager.Dispose();
+
+        if (_renderer != 0)
+        {
+            SdlBindings.DestroyRenderer(_renderer);
+            _renderer = 0;
+        }
+
+        if (_window != 0)
+        {
+            SdlBindings.DestroyWindow(_window);
+            _window = 0;
+        }
+
+        SdlBindings.Quit();
+    }
+
+    private void InitializeSdl(bool hiddenForDump, int initialWidth, int initialHeight)
+    {
+        SdlBindings.SetHint("SDL_VIDEODRIVER", Environment.GetEnvironmentVariable("SDL_VIDEODRIVER") ?? "wayland,x11");
+        SdlBindings.SetHint("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", _workbench.Appearance.UseNativeWindowFrame ? "1" : "0");
+        SdlBindings.SetHint("SDL_RENDER_SCALE_QUALITY", "0");
+
+        if (SdlBindings.Init(SdlBindings.InitVideo) != 0)
+        {
+            throw new InvalidOperationException($"SDL_Init failed: {ReadSdlError()}");
+        }
+
+        _workbench.PlatformBackendName = Marshal.PtrToStringUTF8(SdlBindings.GetCurrentVideoDriver()) switch
+        {
+            "wayland" => "Linux (Wayland)",
+            "x11" => "Linux (X11)",
+            { Length: > 0 } other => $"Linux ({other})",
+            _ => "Linux",
+        };
+
+        uint windowFlags = SdlBindings.WindowResizable | SdlBindings.WindowAllowHighDpi
+            | (!_workbench.Appearance.UseNativeWindowFrame ? SdlBindings.WindowBorderless : 0u)
+            | (hiddenForDump ? SdlBindings.WindowHidden : 0u);
+
+        _window = SdlBindings.CreateWindow(
+            AppMetadata.Current.Name,
+            SdlBindings.WindowPosCentered,
+            SdlBindings.WindowPosCentered,
+            Math.Clamp(initialWidth, 640, 3840),
+            Math.Clamp(initialHeight, 420, 2160),
+            windowFlags);
+
+        if (_window == 0)
+        {
+            throw new InvalidOperationException($"SDL_CreateWindow failed: {ReadSdlError()}");
+        }
+
+        _selfHandle = GCHandle.Alloc(this);
+        SdlBindings.SetWindowResizable(_window, true);
+        SdlBindings.SetWindowMinimumSize(_window, 640, 420);
+        ConfigureHitTest(!_workbench.Appearance.UseNativeWindowFrame);
+
+        uint rendererFlags = hiddenForDump
+            ? SdlBindings.RendererSoftware
+            : SdlBindings.RendererAccelerated | SdlBindings.RendererPresentVSync;
+
+        _renderer = SdlBindings.CreateRenderer(_window, -1, rendererFlags);
+        if (_renderer == 0)
+        {
+            _renderer = SdlBindings.CreateRenderer(_window, -1, SdlBindings.RendererSoftware);
+        }
+
+        if (_renderer == 0)
+        {
+            throw new InvalidOperationException($"SDL_CreateRenderer failed: {ReadSdlError()}");
+        }
+
+        SdlBindings.SetRenderDrawBlendMode(_renderer, SdlBindings.BlendModeBlend);
+        SdlBindings.StartTextInput();
+    }
+
+    private void ConfigureHitTest(bool enabled)
+    {
+        if (_window == 0)
+        {
+            return;
+        }
+
+        if (enabled && _selfHandle.IsAllocated)
+        {
+            SdlBindings.SetWindowHitTest(_window, &WindowHitTestCallback, GCHandle.ToIntPtr(_selfHandle));
+        }
+        else
+        {
+            SdlBindings.SetWindowHitTest(_window, null, 0);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int WindowHitTestCallback(nint win, SdlBindings.SdlPoint* area, nint data)
+    {
+        if (data == 0 || area is null || GCHandle.FromIntPtr(data).Target is not SdlWindowSurface self)
+        {
+            return SdlBindings.HitTestNormal;
+        }
+
+        SdlBindings.GetWindowSize(win, out int w, out int h);
+        self._hitTest.IsMaximized = (SdlBindings.GetWindowFlags(win) & SdlBindings.WindowMaximized) != 0;
+        return MapHitZone(self._hitTest.HitTest(area->X, area->Y, w, h));
+    }
+
+    private static int MapHitZone(WindowHitZone zone) => zone switch
+    {
+        WindowHitZone.Draggable => SdlBindings.HitTestDraggable,
+        WindowHitZone.ResizeTopLeft => SdlBindings.HitTestResizeTopLeft,
+        WindowHitZone.ResizeTop => SdlBindings.HitTestResizeTop,
+        WindowHitZone.ResizeTopRight => SdlBindings.HitTestResizeTopRight,
+        WindowHitZone.ResizeRight => SdlBindings.HitTestResizeRight,
+        WindowHitZone.ResizeBottomRight => SdlBindings.HitTestResizeBottomRight,
+        WindowHitZone.ResizeBottom => SdlBindings.HitTestResizeBottom,
+        WindowHitZone.ResizeBottomLeft => SdlBindings.HitTestResizeBottomLeft,
+        WindowHitZone.ResizeLeft => SdlBindings.HitTestResizeLeft,
+        _ => SdlBindings.HitTestNormal,
+    };
+
+    private static void LaunchExternal(string command, string argument, string actionLabel)
+    {
+        try
+        {
+            ProcessStartInfo startInfo = new(command)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            startInfo.ArgumentList.Add(argument);
+            Process.Start(startInfo);
+        }
+        catch (Win32Exception ex)
+        {
+            Console.Error.WriteLine($"Could not {actionLabel}: {ex.Message}");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine($"Could not {actionLabel}: {ex.Message}");
+        }
+    }
+
+    private void NotifyImageDecoded()
+    {
+        uint eventType = _imageReadyEventType;
+        if (_disposed || eventType == SdlBindings.EventInvalid)
+        {
+            return;
+        }
+
+        SdlBindings.SdlEvent ev = default;
+        ev.Type = eventType;
+        SdlBindings.PushEvent(&ev);
+    }
+
+    private static string ReadSdlError() => Marshal.PtrToStringUTF8(SdlBindings.GetError()) ?? "unknown";
+}

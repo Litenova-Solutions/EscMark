@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report a bug or rendering issue in EscMark
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: Describe the bug clearly and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open EscMark with `escmark path/to/file.md`
+        2. Switch to ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: EscMark version
+      description: Copy from Help -> About EscMark -> Copy Info.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and display server
+      placeholder: "Ubuntu 24.04 / Wayland / 2x HiDPI"
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sample Markdown or screenshot (optional)
+      description: Paste a minimal Markdown snippet or attach a screenshot if relevant.

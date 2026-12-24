@@ -1,0 +1,85 @@
+# EscMark Agent and Contributor Guide
+
+This guide defines the architecture, invariants, naming conventions, and verification workflow for contributors and coding agents working in the EscMark repository.
+
+## Stack and Compiler Gates
+
+- **Runtime and SDK:** .NET 11 (`net11.0`), `Nullable=enable`, `ImplicitUsings=enable`, `TreatWarningsAsErrors=true`, `CS1591` XML documentation enforced on all public types and members.
+- **Native AOT:** `EscMark.Linux` builds with `PublishAot=true`. Do not introduce reflection-based serialization, runtime code generation, or unannotated reflection. JSON settings use source-generated `SettingsJsonContext`.
+- **Linux Native Interop:** Direct P/Invoke bindings under `src/EscMark.Linux/Interop/` for SDL2, FreeType, and Fontconfig. No browser engine or managed UI toolkit dependencies.
+
+## Five-Project Boundaries and Encapsulation
+
+Dependencies point strictly inward. Never invert a dependency or leak an implementation detail across project boundaries:
+
+1. **`src/EscMark.Markdown.Abstractions/`**
+   - Zero NuGet dependencies and zero project references.
+   - Public center of gravity is `IMarkdownDocumentFactory` and the `IMarkdownDocument` aggregate root (`SourceText`, `SourceLines`, `Blocks`, `Links`, `Tables`, `CreateLayout(DocumentLayoutOptions)`, `Highlight()`, `FormatTables()`, `FormatTable(EditorTableId)`).
+   - Contains only pure Markdown contracts and models (`Layout/`, `Parsing/`, `Styling/`, `Syntax/`, `Tables/`). Never reference EscMark UI, Workbench, or OS concepts in types or XML comments.
+2. **`src/EscMark.Markdown/`**
+   - References only `EscMark.Markdown.Abstractions` and `Markdig`.
+   - **Only `MarkdownDocumentFactory` is `public`.** Every parser, layout strategy, tokenizer, and table helper is `internal` or `internal sealed`.
+   - Internal `MarkdownDocument` lazily evaluates `Blocks`, `Links`, `Tables`, and `DocumentHighlight`, and caches the last `DocumentLayout` by `(MaxColumns, UseScaledHeadings)` so raw typing triggers zero Markdig parses.
+3. **`src/EscMark.Workbench.Abstractions/`**
+   - References only `EscMark.Markdown.Abstractions` (zero NuGet dependencies, zero concrete palettes, zero OS-specific concepts such as KDE Konsole).
+   - Public center of gravity is `IWorkbenchFactory` and `IWorkbench`, which is strictly command-and-input driven (`Dispatch(InputEvent)`, `Tick()`, `Execute(WorkbenchCommand)`, `RequestQuit(bool)`, `DrainEffects()`) and exposes 9 read-only host views (`Workspace`, `Document`, `Editor`, `Preview`, `FindBar`, `Dialogs`, `Chrome`, `Appearance`, `Layout`).
+   - Do not promote internal workbench plumbing (`*Controller`, `*Router`, `*Mutator`, `*Storage`, `*Coordinator`) into `.Abstractions`.
+4. **`src/EscMark.Workbench/`**
+   - References only `EscMark.Workbench.Abstractions` and `EscMark.Markdown.Abstractions` (zero Markdig, zero SDL/Linux interop).
+   - **Only `WorkbenchFactory` is `public`.** All other types are `internal` or `internal sealed`.
+   - Composes true domain aggregates (`Workspace`, `OpenDocument`, `EditorPane`, `PreviewPane`, `FindBar`, `DialogOverlay`, `WorkbenchChrome`, `WorkbenchAppearance`, `WorkspaceLayout`) directly inside `Workbench` without a central `WorkbenchContext` or coordinator middleman layer.
+5. **`src/EscMark.Linux/`**
+   - Single composition root in `src/EscMark.Linux/Program.cs`.
+   - All host-internal interfaces live under `src/EscMark.Linux/Abstractions/` (never beside concrete implementations).
+   - All visual differences between `Flat`, `ClassicTui`, and `Islands` live behind `ISurfaceStyle` in `src/EscMark.Linux/Styles/`. Zero `IsIslands` or `IsClassic` branches are permitted in painters or chrome code.
+   - Linux-specific terminal integration (`KonsoleProfileDiscovery`, `KonsoleThemeReader`) lives under `src/EscMark.Linux/Theming/` and reuses `WorkbenchFactory.AssemblePaletteFromAnsi(...)`.
+
+## Critical Invariants
+
+- **Workspace path containment:** Every mutating workspace operation (`CreateFile`, `CreateDirectory`, `RenameSelected`, `MoveSelected`, `DeleteSelected`) in `src/EscMark.Workbench/Workspace/Tree/WorkspaceFileOperations.cs` must verify canonical paths with `PathContainment.IsInsideRoot(...)`.
+- **Universal cursor following:** `src/EscMark.Workbench/Input/Keyboard/KeyboardRouter.cs` enforces `FollowEditorCursorIfMoved(...)` centrally after every key press, text entry, and paste. Any new cursor navigation or edit command automatically keeps the caret visible vertically, horizontally (in wide table blocks and unwrapped editor mode), and synced with Preview.
+- **O(1) theme checks:** `ThemePreference` caches the active `ColorPalette`; never call `ThemeResolver.Resolve(...)` on hot render paths.
+- **No silent exception swallows:** Route all recoverable I/O, watcher, settings, and theme-reader failures through `IDiagnosticSink` or return an explicit closed result union (`DocumentLoadResult`, `DocumentSaveResult`, `FileOperationResult`).
+
+## Coding Style and Naming Grammar
+
+- **Folder and file budgets:** Keep every folder at or under 10 `.cs` files, one top-level type per file, file-scoped namespaces matching folder paths.
+- **Models vs. value objects:** Use `readonly record struct` strictly for small, immutable value objects (IDs, ranges, colors, text positions, `PaneRect`, `GlyphEntry`, `HeadingMetrics`). Use explicit `sealed class` declarations with `required` and `init` properties for models, snapshots, options, layouts, and results. Use `abstract class` with `sealed class` cases for closed unions (`WorkbenchCommand`, `InputEvent`, `HostEffect`, `ActiveOverlay`, `MarkdownBlock`, `ThemeId`).
+- **Explicit C#:** No primary constructors on classes, no `!` null-forgiving operators, no procedural `static class` dumps (reserve `static class` for extensions, P/Invoke bindings, and `Program`), and no fake pattern names (use `*Builder` only for actual Builders).
+- **Project naming grammar:**
+  - `EscMark.Markdown`: `Layout/` + `IBlockLayout` / `*BlockLayout` / `LayoutComposer`, `Syntax/Tokenizers/` + `ILanguageTokenizer` / `*Tokenizer`, zero-allocation `ref struct LineCursor`, `Tables/GfmTable*`.
+  - `EscMark.Workbench`: plain domain nouns for aggregates (`Workspace`, `OpenDocument`, `EditorPane`, `PreviewPane`, `FindBar`, `DialogOverlay`, `WorkbenchChrome`, `WorkbenchAppearance`, `WorkspaceLayout`), `*CommandHandler`, `*Mode`, `*Drag`, `*Region`, `*Store`, `*Reader`.
+  - `EscMark.Linux`: `*Painter`, `*SurfaceStyle`, `ClipScope` (`ref struct`), `SdlWindowSurface`, `SdlEventLoop`, `SdlCursorHost`.
+- **Documentation prose:** Keyboard ASCII only (no em/en dashes, curly quotes, emojis, or arrow glyphs in prose or XML comments) and one line per Markdown paragraph.
+
+## Build, Install, and Verification Commands
+
+Run a full Release build after every code change (must produce `0 Warning(s)` and `0 Error(s)`):
+
+```bash
+dotnet build -c Release
+```
+
+Publish Native AOT and install locally to `~/.local/bin/escmark`:
+
+```bash
+./scripts/install-local.sh
+```
+
+Run headless visual verification using the built-in frame dump options (creates a hidden SDL window, renders one full frame, writes a PPM image, and exits):
+
+```bash
+escmark samples/kitchen-sink.md --style islands --theme rider-dark --dump-frame /tmp/islands-dark.ppm
+escmark samples/kitchen-sink.md --style islands --theme rider-light --dump-frame /tmp/islands-light.ppm
+escmark samples/kitchen-sink.md --style classic --theme terminal-dark --dump-frame /tmp/classic-dark.ppm
+escmark samples/kitchen-sink.md --style flat --theme rider-dark --dump-menu 2 --dump-frame /tmp/view-menu.ppm
+escmark samples/kitchen-sink.md --style islands --theme rider-dark --dump-find "computeScrollbarThumb" --dump-frame /tmp/find-code.ppm
+escmark README.md --style islands --theme rider-dark --dump-image --dump-frame /tmp/image-viewer.ppm
+escmark README.md --style islands --theme rider-dark --dump-about --dump-frame /tmp/about.ppm
+escmark README.md --style islands --theme rider-dark --dump-unsaved --dump-frame /tmp/unsaved.ppm
+```
+
+## Current Scope Boundaries
+
+- The Linux Native AOT host (`EscMark.Linux`) is the active desktop target.
+- Keep `EscMark.Markdown.*` and `EscMark.Workbench.*` completely OS-agnostic so future hosts (such as a Windows host) require only a thin platform project.

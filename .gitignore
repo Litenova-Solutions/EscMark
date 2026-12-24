@@ -1,0 +1,26 @@
+# .NET build output
+bin/
+obj/
+publish/
+artifacts/
+*.user
+*.suo
+*.cache
+*.log
+*.pdb
+*.dbg
+
+# IDE / editors
+.vs/
+.vscode/
+.idea/
+*.swp
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local agent plans and scratch files
+.agents/
+*.lock

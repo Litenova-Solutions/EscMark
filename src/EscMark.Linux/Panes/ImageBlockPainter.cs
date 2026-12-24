@@ -1,0 +1,182 @@
+using EscMark.Linux.Graphics;
+using EscMark.Linux.Imaging;
+using EscMark.Linux.Interop;
+using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Styling;
+using EscMark.Workbench.Abstractions.Views.Layout;
+using EscMark.Workbench.Abstractions.Views.Preview;
+
+namespace EscMark.Linux.Panes;
+
+/// <summary>
+/// Paints standalone Markdown images and remote or missing-file placeholder cards inside the preview pane.
+/// </summary>
+internal sealed class ImageBlockPainter
+{
+    private readonly ImageTextureCache _textureCache;
+
+    /// <summary>Creates an image block painter backed by <paramref name="textureCache"/>.</summary>
+    /// <param name="textureCache">LRU cache of decoded SDL image textures.</param>
+    public ImageBlockPainter(ImageTextureCache textureCache)
+    {
+        ArgumentNullException.ThrowIfNull(textureCache);
+        _textureCache = textureCache;
+    }
+
+    /// <summary>Paints all visible standalone images within <paramref name="bodyRect"/>.</summary>
+    /// <param name="ctx">Current frame paint context.</param>
+    /// <param name="bodyRect">Scrollable preview body rectangle.</param>
+    public void Paint(PaintContext ctx, PaneRect bodyRect)
+    {
+        IReadOnlyList<ImageRegion> images = ctx.Document.Layout.Images;
+        if (images.Count == 0)
+        {
+            return;
+        }
+
+        IPreviewPaneView preview = ctx.Preview;
+        int cellW = ctx.CellWidthPx;
+        int cellH = ctx.CellHeightPx;
+        int clipInset = Math.Max(1, ctx.Style.GetInnerClipInsetPx(cellW));
+        var bodyClip = new PaneRect(bodyRect.X + clipInset, bodyRect.Y, Math.Max(1, bodyRect.Width - (clipInset * 2)), Math.Max(1, bodyRect.Height));
+        int stroke = ctx.Style.GetBorderThicknessPx(cellW);
+        RgbaColor borderColor = ctx.Style.GetFrameBorderColor(ctx.Palette);
+
+        for (int i = 0; i < images.Count; i++)
+        {
+            ImageRegion image = images[i];
+            if (preview.ComputeImageBounds(image) is not { } bounds)
+            {
+                continue;
+            }
+
+            PaneRect boxRect = bounds.BoxRect;
+            if (boxRect.Bottom < bodyRect.Y - cellH || boxRect.Y > bodyRect.Bottom + cellH)
+            {
+                continue;
+            }
+
+            using (ClipScope.Enter(ctx, bodyClip))
+            {
+                if (bounds.ResolvedLocalPath is { } localPath)
+                {
+                    ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(ctx.Renderer, localPath);
+                    switch (lookup.Status)
+                    {
+                        case ImageTextureStatus.Ready when lookup.Texture != nint.Zero:
+                            PaintLocalImage(ctx, bounds, lookup.Texture, borderColor, stroke);
+                            break;
+
+                        case ImageTextureStatus.Loading:
+                            PaintStatusCard(ctx, image, bounds, borderColor, stroke, "Loading image...", isInteractive: false);
+                            break;
+
+                        default:
+                            PaintPlaceholderCard(ctx, image, bounds, borderColor, stroke);
+                            break;
+                    }
+                }
+                else
+                {
+                    PaintPlaceholderCard(ctx, image, bounds, borderColor, stroke);
+                }
+            }
+        }
+    }
+
+    private static void PaintLocalImage(
+        PaintContext ctx,
+        ImageVisualBounds bounds,
+        nint texture,
+        RgbaColor borderColor,
+        int stroke)
+    {
+        ctx.Batch.Reset();
+        ctx.Batch.AddRect(bounds.ImageRect, ctx.Palette[ColorSlot.Surface].WithAlpha(60));
+        ctx.Flush();
+
+        var dstRect = new SdlBindings.SdlRect
+        {
+            X = bounds.ImageRect.X,
+            Y = bounds.ImageRect.Y,
+            W = bounds.ImageRect.Width,
+            H = bounds.ImageRect.Height,
+        };
+        SdlBindings.RenderCopy(ctx.Renderer, texture, nint.Zero, ref dstRect);
+
+        ctx.Batch.Reset();
+        DrawBorderFrame(ctx, bounds.BoxRect, borderColor, stroke);
+        ctx.Flush();
+    }
+
+    private static void PaintPlaceholderCard(
+        PaintContext ctx,
+        ImageRegion image,
+        ImageVisualBounds bounds,
+        RgbaColor borderColor,
+        int stroke)
+    {
+        string titleText = bounds.IsRemote ? "Remote image (click to open in browser)" : "Image not found";
+        bool isInteractive = bounds.IsRemote || image.LinkTarget is not null;
+        PaintStatusCard(ctx, image, bounds, borderColor, stroke, titleText, isInteractive);
+    }
+
+    private static void PaintStatusCard(
+        PaintContext ctx,
+        ImageRegion image,
+        ImageVisualBounds bounds,
+        RgbaColor borderColor,
+        int stroke,
+        string titleText,
+        bool isInteractive)
+    {
+        PaneRect boxRect = bounds.BoxRect;
+        ctx.Batch.Reset();
+
+        RgbaColor surfaceFill = ctx.Palette[ColorSlot.Surface].WithAlpha(110);
+        if (ctx.Style.HasCardFrames)
+        {
+            ctx.Batch.AddRoundedRect(boxRect.X, boxRect.Y, boxRect.Width, boxRect.Height, CornerRadiusKind.Island, surfaceFill);
+        }
+        else
+        {
+            ctx.Batch.AddRect(boxRect, surfaceFill);
+        }
+
+        DrawBorderFrame(ctx, boxRect, borderColor, stroke);
+
+        int padX = Math.Max(8, ctx.CellWidthPx);
+        int textX = boxRect.X + padX;
+        int maxTextWidth = Math.Max(ctx.CellWidthPx * 4, boxRect.Width - (padX * 2));
+        int smallCellW = Math.Max(1, ctx.Atlas.Fonts.GutterCellWidthPx);
+        int lineH = ctx.CellHeightPx + 2;
+        float topY = boxRect.Y + Math.Max(4f, (boxRect.Height - (lineH * 2)) * 0.5f);
+
+        ReadOnlySpan<char> title = TextTruncator.TruncateToWidth(titleText, maxTextWidth, smallCellW);
+        ctx.Batch.DrawSmallText(title, textX, topY, ctx.Palette[ColorSlot.ForegroundSecondary]);
+
+        string detailText = !string.IsNullOrWhiteSpace(image.AltText) ? image.AltText : image.Source;
+        ReadOnlySpan<char> detail = TextTruncator.TruncateToWidth(detailText, maxTextWidth, smallCellW);
+        RgbaColor detailColor = isInteractive
+            ? ctx.Palette[ColorSlot.AccentBlue]
+            : ctx.Palette[ColorSlot.ForegroundMuted];
+        ctx.Batch.DrawSmallText(detail, textX, topY + lineH, detailColor);
+
+        ctx.Flush();
+    }
+
+    private static void DrawBorderFrame(PaintContext ctx, PaneRect boxRect, RgbaColor borderColor, int stroke)
+    {
+        if (ctx.Style.HasCardFrames)
+        {
+            ctx.Batch.AddRoundedBorder(boxRect.X, boxRect.Y, boxRect.Width, boxRect.Height, CornerRadiusKind.Island, borderColor);
+        }
+        else
+        {
+            ctx.Batch.AddRect(boxRect.X, boxRect.Y, boxRect.Width, stroke, borderColor);
+            ctx.Batch.AddRect(boxRect.X, boxRect.Bottom - stroke, boxRect.Width, stroke, borderColor);
+            ctx.Batch.AddRect(boxRect.X, boxRect.Y, stroke, boxRect.Height, borderColor);
+            ctx.Batch.AddRect(boxRect.Right - stroke, boxRect.Y, stroke, boxRect.Height, borderColor);
+        }
+    }
+}

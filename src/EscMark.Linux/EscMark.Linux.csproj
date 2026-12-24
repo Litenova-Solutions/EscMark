@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>EscMark.Linux</RootNamespace>
+    <AssemblyName>escmark</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <StripSymbols>true</StripSymbols>
+    <EventSourceSupport>false</EventSourceSupport>
+    <DebuggerSupport>false</DebuggerSupport>
+    <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EscMark.Markdown.Abstractions\EscMark.Markdown.Abstractions.csproj" />
+    <ProjectReference Include="..\EscMark.Markdown\EscMark.Markdown.csproj" />
+    <ProjectReference Include="..\EscMark.Workbench.Abstractions\EscMark.Workbench.Abstractions.csproj" />
+    <ProjectReference Include="..\EscMark.Workbench\EscMark.Workbench.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Sdcb.SimdCodecs.Bmp" Version="2.1.0" />
+    <PackageReference Include="Sdcb.SimdCodecs.Gif" Version="2.1.0" />
+    <PackageReference Include="Sdcb.SimdCodecs.Jpeg" Version="2.1.0" />
+    <PackageReference Include="Sdcb.SimdCodecs.Png" Version="2.1.0" />
+    <PackageReference Include="Sdcb.SimdCodecs.Webp" Version="2.1.0" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,43 @@
+# Contributing to EscMark
+
+Thank you for your interest in contributing to EscMark.
+
+## Prerequisites
+
+- .NET 11 SDK (pinned in `global.json`)
+- Linux native development libraries for SDL2, FreeType, Fontconfig, and Native AOT linking: `clang`, `zlib1g-dev`, `libsdl2-dev`, `libfreetype-dev`, `libfontconfig-dev`
+
+## Architecture and Rules
+
+EscMark enforces strict inward dependencies across five projects (`EscMark.Markdown.Abstractions`, `EscMark.Markdown`, `EscMark.Workbench.Abstractions`, `EscMark.Workbench`, `EscMark.Linux`) with `TreatWarningsAsErrors=true`, `Nullable=enable`, XML documentation (`CS1591`), and Native AOT (`PublishAot=true`) compatibility.
+
+Read [AGENTS.md](AGENTS.md) before making structural changes for folder budgets, encapsulation rules, naming conventions, and coding standards.
+
+## Building and Verifying Locally
+
+Run a full Release build (must produce zero warnings and zero errors):
+
+```bash
+dotnet build -c Release
+```
+
+Publish and install the local Native AOT binary to `~/.local/bin/escmark`:
+
+```bash
+./scripts/install-local.sh
+```
+
+Verify rendering changes with headless frame dumps across dark, light, and classic styles:
+
+```bash
+escmark samples/kitchen-sink.md --style islands --theme rider-dark --dump-frame /tmp/islands-dark.ppm
+escmark samples/kitchen-sink.md --style islands --theme rider-light --dump-frame /tmp/islands-light.ppm
+escmark samples/kitchen-sink.md --style classic --theme terminal-dark --dump-frame /tmp/classic-dark.ppm
+escmark README.md --style islands --theme rider-dark --dump-image --dump-frame /tmp/image-viewer.ppm
+```
+
+## Pull Requests
+
+- Keep pull requests focused on one feature or bug fix.
+- Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
+- Verify `dotnet build -c Release` and Native AOT publishing before opening a pull request.

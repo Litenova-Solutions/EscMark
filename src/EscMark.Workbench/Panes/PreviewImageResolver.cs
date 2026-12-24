@@ -1,0 +1,260 @@
+using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Workbench.Abstractions.Platform;
+using EscMark.Workbench.Abstractions.Views.Layout;
+using EscMark.Workbench.Abstractions.Views.Preview;
+using EscMark.Workbench.Layout;
+
+namespace EscMark.Workbench.Panes;
+
+/// <summary>
+/// Resolves standalone Markdown image sources, probes header dimensions, and computes aspect-preserving layout bounds.
+/// </summary>
+internal sealed class PreviewImageResolver
+{
+    private const int ImageMarginPx = 14;
+    private const int PlaceholderMarginPx = 12;
+    private const int BorderThicknessPx = 1;
+
+    private readonly IFileSystem _fileSystem;
+    private readonly IImageSizeReader _imageSizeReader;
+    private readonly Dictionary<string, ResolvedImageSource> _sourceCache = new(StringComparer.Ordinal);
+
+    /// <summary>Initializes a new preview image resolver.</summary>
+    public PreviewImageResolver(IFileSystem fileSystem, IImageSizeReader imageSizeReader)
+    {
+        ArgumentNullException.ThrowIfNull(fileSystem);
+        ArgumentNullException.ThrowIfNull(imageSizeReader);
+        _fileSystem = fileSystem;
+        _imageSizeReader = imageSizeReader;
+    }
+
+    /// <summary>Clears cached source resolutions and image header dimensions.</summary>
+    public void ClearCache() => _sourceCache.Clear();
+
+    /// <summary>Computes the total vertical pixel height reserved for <paramref name="image"/>.</summary>
+    public int ComputeReservedHeightPx(
+        ImageRegion image,
+        WorkspaceLayout geometry,
+        string? activeFilePath,
+        string workspaceRoot,
+        int previewWidthPercent,
+        ViewMode viewMode,
+        int sourceLineCount,
+        bool showLineNumbers)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(geometry);
+
+        ResolvedImageSource resolved = Resolve(image.Source, activeFilePath, workspaceRoot);
+        ImageLayoutMetrics metrics = ComputeMetrics(
+            image,
+            resolved,
+            geometry,
+            previewWidthPercent,
+            viewMode,
+            sourceLineCount,
+            showLineNumbers);
+        return metrics.ReservedHeightPx;
+    }
+
+    /// <summary>Computes physical-pixel card and content bounds for <paramref name="image"/>.</summary>
+    public ImageVisualBounds ComputeVisualBounds(
+        ImageRegion image,
+        WorkspaceLayout geometry,
+        PreviewLineMetrics lineMetrics,
+        float previewScrollPx,
+        string? activeFilePath,
+        string workspaceRoot,
+        int previewWidthPercent,
+        ViewMode viewMode,
+        int sourceLineCount,
+        bool showLineNumbers)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(geometry);
+        ArgumentNullException.ThrowIfNull(lineMetrics);
+
+        ResolvedImageSource resolved = Resolve(image.Source, activeFilePath, workspaceRoot);
+        ImageLayoutMetrics metrics = ComputeMetrics(
+            image,
+            resolved,
+            geometry,
+            previewWidthPercent,
+            viewMode,
+            sourceLineCount,
+            showLineNumbers);
+
+        int cellW = Math.Max(1, geometry.CellWidthPx);
+        (int contentX, _) = geometry.GetPreviewContentBounds(previewWidthPercent, viewMode);
+        int textStartOffsetPx = geometry.GetTextStartOffsetPx(sourceLineCount, showLineNumbers);
+        int boxLeftX = contentX + textStartOffsetPx + (image.BlockquoteColumns * cellW);
+
+        int bodyTop = geometry.PreviewRect.Y + geometry.DocumentHeaderHeightPx + geometry.PanePaddingY - (int)previewScrollPx;
+        int lineY = bodyTop + lineMetrics.GetLineTopY(image.VisualLineIndex);
+        int boxWidth = metrics.DrawWidthPx + (BorderThicknessPx * 2);
+        int boxHeight = metrics.DrawHeightPx + (BorderThicknessPx * 2);
+        int topMargin = Math.Max(0, (metrics.ReservedHeightPx - boxHeight) / 2);
+        int boxTopY = lineY + topMargin;
+
+        PaneRect boxRect = new(boxLeftX, boxTopY, boxWidth, boxHeight);
+        PaneRect imageRect = new(boxLeftX + BorderThicknessPx, boxTopY + BorderThicknessPx, metrics.DrawWidthPx, metrics.DrawHeightPx);
+
+        return new ImageVisualBounds
+        {
+            BoxRect = boxRect,
+            ImageRect = imageRect,
+            ResolvedLocalPath = resolved.ResolvedLocalPath,
+            IsRemote = resolved.IsRemote,
+            IntrinsicSize = resolved.IntrinsicSize,
+        };
+    }
+
+    private ResolvedImageSource Resolve(string source, string? activeFilePath, string workspaceRoot)
+    {
+        string baseDir = !string.IsNullOrWhiteSpace(activeFilePath)
+            ? Path.GetDirectoryName(activeFilePath) ?? workspaceRoot
+            : workspaceRoot;
+        string cacheKey = $"{baseDir}\0{source}";
+        if (_sourceCache.TryGetValue(cacheKey, out ResolvedImageSource cached))
+        {
+            return cached;
+        }
+
+        ResolvedImageSource resolved = ResolveUncached(source, baseDir);
+        _sourceCache[cacheKey] = resolved;
+        return resolved;
+    }
+
+    private ResolvedImageSource ResolveUncached(string source, string baseDir)
+    {
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return new ResolvedImageSource(null, false, null);
+        }
+
+        string trimmed = source.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri))
+        {
+            if (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
+                || uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+            {
+                return new ResolvedImageSource(null, true, null);
+            }
+
+            if (uri.Scheme.Equals("file", StringComparison.OrdinalIgnoreCase))
+            {
+                string? localPath = TryGetLocalFilePath(uri);
+                if (localPath is not null)
+                {
+                    return ProbeLocalPath(localPath, baseDir);
+                }
+
+                return new ResolvedImageSource(null, false, null);
+            }
+        }
+
+        string unescaped = TryUnescape(trimmed);
+        ResolvedImageSource result = ProbeLocalPath(unescaped, baseDir);
+        if (result.ResolvedLocalPath is null && !string.Equals(unescaped, trimmed, StringComparison.Ordinal))
+        {
+            return ProbeLocalPath(trimmed, baseDir);
+        }
+
+        return result;
+    }
+
+    private ResolvedImageSource ProbeLocalPath(string candidate, string baseDir)
+    {
+        string? fullPath = TryResolveFullPath(candidate, baseDir);
+        if (fullPath is null || !_fileSystem.FileExists(fullPath))
+        {
+            return new ResolvedImageSource(null, false, null);
+        }
+
+        ImageDimensions? dimensions = _imageSizeReader.TryReadSize(fullPath);
+        if (dimensions is not { IsValid: true })
+        {
+            dimensions = null;
+        }
+
+        return new ResolvedImageSource(fullPath, false, dimensions);
+    }
+
+    private static ImageLayoutMetrics ComputeMetrics(
+        ImageRegion image,
+        ResolvedImageSource resolved,
+        WorkspaceLayout geometry,
+        int previewWidthPercent,
+        ViewMode viewMode,
+        int sourceLineCount,
+        bool showLineNumbers)
+    {
+        int cellW = Math.Max(1, geometry.CellWidthPx);
+        int cellH = Math.Max(8, geometry.CellHeightPx);
+        (_, int contentWidthPx) = geometry.GetPreviewContentBounds(previewWidthPercent, viewMode);
+        int textStartOffsetPx = geometry.GetTextStartOffsetPx(sourceLineCount, showLineNumbers);
+
+        int maxW = Math.Max(80, contentWidthPx - textStartOffsetPx - (image.BlockquoteColumns * cellW) - 24);
+        int maxH = Math.Clamp((int)(geometry.PreviewRect.Height * 0.65f), 260, 720);
+
+        if (resolved.IntrinsicSize is { IsValid: true } size)
+        {
+            float scale = Math.Min(1.0f, Math.Min((float)maxW / size.WidthPx, (float)maxH / size.HeightPx));
+            int drawW = Math.Max(16, (int)MathF.Round(size.WidthPx * scale));
+            int drawH = Math.Max(16, (int)MathF.Round(size.HeightPx * scale));
+            return new ImageLayoutMetrics(drawW, drawH, drawH + ImageMarginPx);
+        }
+
+        int placeholderW = Math.Min(maxW, Math.Max(cellW * 32, 320));
+        int placeholderH = Math.Max((cellH * 2) + 12, 48);
+        return new ImageLayoutMetrics(placeholderW, placeholderH, placeholderH + PlaceholderMarginPx);
+    }
+
+    private static string? TryGetLocalFilePath(Uri uri)
+    {
+        try
+        {
+            return TryUnescape(uri.LocalPath);
+        }
+        catch (UriFormatException)
+        {
+            return null;
+        }
+    }
+
+    private static string TryUnescape(string value)
+    {
+        try
+        {
+            return Uri.UnescapeDataString(value);
+        }
+        catch (UriFormatException)
+        {
+            return value;
+        }
+    }
+
+    private static string? TryResolveFullPath(string path, string baseDir)
+    {
+        try
+        {
+            return Path.IsPathRooted(path)
+                ? Path.GetFullPath(path)
+                : Path.GetFullPath(Path.Combine(baseDir, path));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+    }
+
+    private readonly record struct ResolvedImageSource(
+        string? ResolvedLocalPath,
+        bool IsRemote,
+        ImageDimensions? IntrinsicSize);
+
+    private readonly record struct ImageLayoutMetrics(
+        int DrawWidthPx,
+        int DrawHeightPx,
+        int ReservedHeightPx);
+}
