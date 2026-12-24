@@ -148,7 +148,7 @@ sudo dnf install escmark
 You can also download `.deb`, `.rpm`, or `.tar.gz` packages (`x64` and `arm64`) directly from [GitHub Releases](https://github.com/Litenova-Solutions/EscMark/releases):
 
 - **Debian / Ubuntu (`.deb`):** `sudo apt install ./escmark_<version>_amd64.deb`
-- **Fedora / RHEL (`.rpm`):** `sudo dnf install ./escmark-<version>-1.amd64.rpm`
+- **Fedora / RHEL (`.rpm`):** `sudo dnf install ./escmark-<version>-1.x86_64.rpm`
 - **Tarball (`.tar.gz`):** Extract and run `./install.sh` to install into `~/.local/bin/escmark` with desktop entry and `text/markdown` registration.
 
 ### Build and Install from Source

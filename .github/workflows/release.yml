@@ -61,10 +61,14 @@ jobs:
           - rid: linux-x64
             arch: x64
             nfpm_arch: amd64
+            nfpm_bin_arch: x86_64
+            rpm_arch: x86_64
             runner: ubuntu-latest
           - rid: linux-arm64
             arch: arm64
             nfpm_arch: arm64
+            nfpm_bin_arch: arm64
+            rpm_arch: aarch64
             runner: ubuntu-24.04-arm
     steps:
       - name: Checkout
@@ -123,32 +127,26 @@ jobs:
           install -m 644 README.md "$STAGE/README.md"
           tar -C dist -czf "dist/out/escmark-${VERSION}-${RID}.tar.gz" "escmark-${VERSION}-${RID}"
 
-      - name: Prepare nFPM package inputs
+      - name: Install nFPM and build .deb and .rpm packages
         env:
-          RID: ${{ matrix.rid }}
+          NFPM_VERSION: "2.49.2"
+          NFPM_BIN_ARCH: ${{ matrix.nfpm_bin_arch }}
+          ESCMARK_VERSION: ${{ needs.prepare.outputs.version }}
+          ESCMARK_ARCH: ${{ matrix.nfpm_arch }}
+          RPM_ARCH: ${{ matrix.rpm_arch }}
         run: |
-          mkdir -p packaging/stage
-          install -m 755 "publish/${RID}/escmark" packaging/stage/escmark
-
-      - name: Build .deb package
-        uses: goreleaser/nfpm-action@v2
-        env:
-          ESCMARK_VERSION: ${{ needs.prepare.outputs.version }}
-          ESCMARK_ARCH: ${{ matrix.nfpm_arch }}
-        with:
-          config: packaging/nfpm.yaml
-          packager: deb
-          target: dist/out/escmark_${{ needs.prepare.outputs.version }}_${{ matrix.nfpm_arch }}.deb
-
-      - name: Build .rpm package
-        uses: goreleaser/nfpm-action@v2
-        env:
-          ESCMARK_VERSION: ${{ needs.prepare.outputs.version }}
-          ESCMARK_ARCH: ${{ matrix.nfpm_arch }}
-        with:
-          config: packaging/nfpm.yaml
-          packager: rpm
-          target: dist/out/escmark-${{ needs.prepare.outputs.version }}-1.${{ matrix.nfpm_arch }}.rpm
+          mkdir -p packaging/stage dist/out "$RUNNER_TEMP/nfpm"
+          install -m 755 "publish/${{ matrix.rid }}/escmark" packaging/stage/escmark
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_${NFPM_BIN_ARCH}.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/nfpm" nfpm
+          "$RUNNER_TEMP/nfpm/nfpm" package \
+            --config packaging/nfpm.yaml \
+            --packager deb \
+            --target "dist/out/escmark_${ESCMARK_VERSION}_${ESCMARK_ARCH}.deb"
+          "$RUNNER_TEMP/nfpm/nfpm" package \
+            --config packaging/nfpm.yaml \
+            --packager rpm \
+            --target "dist/out/escmark-${ESCMARK_VERSION}-1.${RPM_ARCH}.rpm"
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -205,11 +203,15 @@ jobs:
           files: release-assets/*
 
       - name: Trigger LiteNova package repository publish
-        if: ${{ !needs.prepare.outputs.is_prerelease && env.PACKAGES_DISPATCH_TOKEN != '' }}
+        if: ${{ needs.prepare.outputs.is_prerelease == 'false' }}
         env:
           PACKAGES_DISPATCH_TOKEN: ${{ secrets.PACKAGES_DISPATCH_TOKEN }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
+          if [ -z "${PACKAGES_DISPATCH_TOKEN:-}" ]; then
+            echo "PACKAGES_DISPATCH_TOKEN not configured; packages repo will sync on schedule or manual dispatch."
+            exit 0
+          fi
           curl -fsSL -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${PACKAGES_DISPATCH_TOKEN}" \
