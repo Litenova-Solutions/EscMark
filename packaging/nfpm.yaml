@@ -47,3 +47,27 @@ contents:
     dst: /usr/share/icons/hicolor/scalable/apps/escmark.svg
     file_info:
       mode: 0644
+  - src: packaging/linux/icons/escmark-48.png
+    dst: /usr/share/icons/hicolor/48x48/apps/escmark.png
+    file_info:
+      mode: 0644
+  - src: packaging/linux/icons/escmark-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/escmark.png
+    file_info:
+      mode: 0644
+  - src: packaging/linux/icons/escmark-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/escmark.png
+    file_info:
+      mode: 0644
+  - src: packaging/linux/icons/escmark-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/escmark.png
+    file_info:
+      mode: 0644
+  - src: packaging/linux/icons/escmark-256.png
+    dst: /usr/share/pixmaps/escmark.png
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: packaging/linux/postinstall.sh
+  postremove: packaging/linux/postinstall.sh

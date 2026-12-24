@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-24
+
+### Fixed
+
+- Added explicit SVG dimensions (`240x240`), multi-size rounded PNG app icons (`48x48`, `128x128`, `256x256`, `512x512`, and `/usr/share/pixmaps/escmark.png`), and post-install icon/desktop cache refresh scripts in `.deb` and `.rpm` packages so KDE Plasma, KRunner, Discover, and GNOME launchers display the EscMark icon reliably.
+- Set SDL2 `SDL_APP_ID`, `SDL_APP_NAME`, `SDL_VIDEO_WAYLAND_WMCLASS`, and `SDL_VIDEO_X11_WMCLASS` hints so Wayland and X11 window managers match running EscMark windows to `escmark.desktop` for taskbar and Alt+Tab icons.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

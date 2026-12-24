@@ -300,6 +300,10 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
 
     private void InitializeSdl(bool hiddenForDump, int initialWidth, int initialHeight)
     {
+        SdlBindings.SetHint("SDL_APP_ID", "escmark");
+        SdlBindings.SetHint("SDL_APP_NAME", AppMetadata.Current.Name);
+        SdlBindings.SetHint("SDL_VIDEO_WAYLAND_WMCLASS", "escmark");
+        SdlBindings.SetHint("SDL_VIDEO_X11_WMCLASS", "escmark");
         SdlBindings.SetHint("SDL_VIDEODRIVER", Environment.GetEnvironmentVariable("SDL_VIDEODRIVER") ?? "wayland,x11");
         SdlBindings.SetHint("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", _workbench.Appearance.UseNativeWindowFrame ? "1" : "0");
         SdlBindings.SetHint("SDL_RENDER_SCALE_QUALITY", "0");

@@ -15,6 +15,12 @@ mv -f "$BIN_DIR/escmark.new" "$BIN_DIR/escmark"
 if [ -f "$SCRIPT_DIR/escmark.svg" ]; then
   install -m 644 "$SCRIPT_DIR/escmark.svg" "$ICON_DIR/escmark.svg"
 fi
+for SIZE in 48 128 256 512; do
+  if [ -f "$SCRIPT_DIR/icons/escmark-${SIZE}.png" ]; then
+    install -d -m 755 "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/${SIZE}x${SIZE}/apps"
+    install -m 644 "$SCRIPT_DIR/icons/escmark-${SIZE}.png" "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/${SIZE}x${SIZE}/apps/escmark.png"
+  fi
+done
 
 sed "s|^Exec=escmark %f|Exec=$BIN_DIR/escmark %f|" "$SCRIPT_DIR/escmark.desktop" > "$APP_DIR/escmark.desktop"
 

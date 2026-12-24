@@ -19,6 +19,12 @@ mv -f "$BIN_DIR/escmark.new" "$BIN_DIR/escmark"
 if [ -f "$REPO_ROOT/packaging/linux/escmark.svg" ]; then
     install -m 644 "$REPO_ROOT/packaging/linux/escmark.svg" "$ICON_DIR/escmark.svg"
 fi
+for SIZE in 48 128 256 512; do
+    if [ -f "$REPO_ROOT/packaging/linux/icons/escmark-${SIZE}.png" ]; then
+        install -d -m 755 "$HOME/.local/share/icons/hicolor/${SIZE}x${SIZE}/apps"
+        install -m 644 "$REPO_ROOT/packaging/linux/icons/escmark-${SIZE}.png" "$HOME/.local/share/icons/hicolor/${SIZE}x${SIZE}/apps/escmark.png"
+    fi
+done
 
 cat << EOF > "$APP_DIR/escmark.desktop"
 [Desktop Entry]

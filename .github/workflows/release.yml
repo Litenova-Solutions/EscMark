@@ -121,6 +121,10 @@ jobs:
           if [ -f packaging/linux/escmark.svg ]; then
             install -m 644 packaging/linux/escmark.svg "$STAGE/escmark.svg"
           fi
+          if [ -d packaging/linux/icons ]; then
+            mkdir -p "$STAGE/icons"
+            install -m 644 packaging/linux/icons/*.png "$STAGE/icons/"
+          fi
           install -m 755 scripts/install-release.sh "$STAGE/install.sh"
           install -m 644 LICENSE "$STAGE/LICENSE"
           install -m 644 THIRD-PARTY-NOTICES.md "$STAGE/THIRD-PARTY-NOTICES.md"
