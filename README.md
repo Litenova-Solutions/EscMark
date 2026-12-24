@@ -2,7 +2,7 @@
 
 EscMark is a fast, Native AOT desktop Markdown viewer and editor written in C# (.NET 11) with SDL2 and FreeType GPU atlas rendering, developed by LiteNova Solutions. It pairs live side-by-side editing with full-width Preview rendering, pure-C# SIMD local image viewing, semantic syntax highlighting, keyboard-first navigation, and full mouse support in a ~6 MB standalone binary.
 
-![EscMark in Split Horizontal mode with Rider Dark Islands style, scaled headings, proportional-width Preview table, and scrollable Editor table block](docs/screenshots/escmark-islands-dark.png)
+![EscMark in Split Horizontal mode with Rider Dark Islands style, scaled headings, inline formatting, and live Markdown syntax highlighting](docs/screenshots/escmark-islands-dark.png)
 
 ## Screenshots
 
