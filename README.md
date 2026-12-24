@@ -1,6 +1,11 @@
 # EscMark
 
-EscMark is a fast, Native AOT desktop Markdown viewer and editor written in C# (.NET 11) with SDL2 and FreeType GPU atlas rendering, developed by LiteNova Solutions. It pairs live side-by-side editing with full-width Preview rendering, pure-C# SIMD local image viewing, semantic syntax highlighting, keyboard-first navigation, and full mouse support in a ~6 MB standalone binary.
+[![CI](https://github.com/Litenova-Solutions/EscMark/actions/workflows/ci.yml/badge.svg)](https://github.com/Litenova-Solutions/EscMark/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platform: Linux](https://img.shields.io/badge/Platform-Linux-lightgrey.svg)](#install-on-linux)
+[![C# Native AOT](https://img.shields.io/badge/C%23-Native%20AOT-512BD4.svg)](#tech-stack-and-architecture)
+
+EscMark is a fast, native Markdown viewer and editor built with C# Native AOT. It ships as a ~6 MB standalone binary that opens in ~200 ms, pairing a live side-by-side editor and preview with syntax highlighting, local image viewing, formatted tables, and keyboard-first navigation.
 
 ![EscMark in Split Horizontal mode with Rider Dark Islands style, scaled headings, inline formatting, and live Markdown syntax highlighting](docs/screenshots/escmark-islands-dark.png)
 
@@ -20,20 +25,20 @@ EscMark is a fast, Native AOT desktop Markdown viewer and editor written in C# (
 
 ### Image Viewer
 
-![EscMark Image Viewer dialog showing zoom, Fit and 1:1 controls, panning, and multi-image navigation](docs/screenshots/escmark-image-viewer.png)
+![EscMark Image Viewer displaying an architecture diagram with zoom, Fit and 1:1 controls, and panning](docs/screenshots/escmark-image-viewer.png)
 
 ## Features
 
 - **Flexible Layouts:** Switch between Preview, Split Horizontal, Split Vertical, and Editor views from the bottom status bar, `View` menu, or keyboard shortcuts, with draggable pane dividers and double-click 50/50 reset.
-- **Bidirectional Scroll and Selection Sync:** Scrolling in either pane keeps the opposite pane aligned (toggleable), and selecting text in Editor or Preview highlights the matching source span live in the opposite pane.
-- **Local Image Preview and Image Viewer:** Pure-C# SIMD decoding (`Sdcb.SimdCodecs`) for PNG, JPEG, WebP, GIF, and BMP runs asynchronously on background workers with pooled buffers and pre-sized loading placeholders that prevent layout shift. Click any local image in Preview (or right-click linked images) to open it in the Image Viewer dialog with cursor-anchored wheel zoom (`10%` to `1600%`), click-and-drag panning, Fit and `1:1` toggles, and Prev/Next document navigation.
-- **Automatic Cursor Scrolling:** Moving the caret with arrows, `Home`, `End`, `PageUp`, `PageDown`, `Ctrl+Home`, `Ctrl+End`, Vim motions, or search jumps automatically scrolls the active pane (and any wide table or code block) to keep the caret visible.
-- **Syntax Highlighting:** Live highlighting in both Preview code blocks and the raw Markdown editor for C#, TypeScript, JavaScript, JSON, YAML, TOML, Diff, HTML/XML, Markdown, and generic grammar-driven languages.
-- **Markdown Tables:** Preview uses proportional column sizing so narrow columns stay readable beside wide prose columns. Editor displays wide tables inside non-wrapping, horizontally scrollable bordered blocks (toggleable via `View`, `Scrollable Tables`), with hover `Format` buttons and `Ctrl+Alt+L` GFM pipe-table alignment.
+- **Bidirectional Scroll and Selection Sync:** Scrolling in either pane keeps the opposite pane aligned (toggleable), and selecting text in Editor or Preview highlights the matching text live in the opposite pane.
+- **Local Image Preview and Image Viewer:** Renders local PNG, JPEG, WebP, GIF, and BMP images asynchronously so text appears immediately without layout shift. Click any local image in Preview (or right-click linked images) to open the Image Viewer with cursor-anchored wheel zoom (`10%` to `1600%`), click-and-drag panning, Fit and `1:1` toggles, and Prev/Next navigation.
+- **Automatic Cursor Scrolling:** Moving the caret with arrows, `Home`, `End`, `PageUp`, `PageDown`, `Ctrl+Home`, `Ctrl+End`, Vim motions, or search jumps keeps the cursor visible in the active pane, including inside wide tables and code blocks.
+- **Syntax Highlighting:** Live highlighting in both Preview code blocks and the raw Markdown editor for C#, TypeScript, JavaScript, JSON, YAML, TOML, Diff, HTML/XML, Markdown, and other common languages.
+- **Markdown Tables:** Preview sizes columns proportionally so narrow columns stay readable beside wide text. Editor displays wide tables inside non-wrapping, horizontally scrollable blocks (toggleable via `View`, `Scrollable Tables`), with hover `Format` buttons and `Ctrl+Alt+L` pipe-table alignment.
 - **Fenced Code Blocks:** Bordered code blocks with subtle language labels, one-click Copy buttons with visual confirmation, and horizontal scrolling for wide lines.
-- **Themes and UI Styles:** Built-in JetBrains Rider Dark, Rider Light, Terminal Dark, and Terminal Light palettes, plus KDE Konsole `.colorscheme` and Windows Terminal `.json` support. Switch between `Flat`, `Classic TUI`, and `Islands` styles from the `View` menu or the clickable Theme/Style button in the bottom-left bar.
-- **Workspace File Explorer and Navigation:** Sidebar with workspace header, file count, open-file indicator, inline filter (`/`), fuzzy Quick File Finder (`Ctrl+P`), Link Picker (`o`), Find Bar (`Ctrl+F`) with Match Case (`Aa`), and canonical workspace-root path containment for file creation, rename, move, and delete.
-- **Safe Editing:** Full undo/redo history, Vim Normal and Insert modes, `Alt+Drag` box selection, automatic reload on external disk changes, persisted preferences in `~/.config/escmark/settings.json`, and an Unsaved Changes guard when closing or switching files.
+- **Themes and UI Styles:** Built-in JetBrains Rider Dark, Rider Light, Terminal Dark, and Terminal Light palettes, plus KDE Konsole `.colorscheme` and Windows Terminal `.json` support. Switch between `Flat`, `Classic TUI`, and `Islands` styles from the `View` menu or the bottom-left Theme/Style button.
+- **Workspace File Explorer and Search:** Sidebar with file count, open-file indicator, inline filter (`/`), fuzzy Quick File Finder (`Ctrl+P`), Link Picker (`o`), Find Bar (`Ctrl+F`) with Match Case (`Aa`), and workspace-scoped file creation, rename, move, and delete.
+- **Safe Editing:** Full undo/redo history, Vim Normal and Insert modes, `Alt+Drag` box selection, automatic reload on external disk changes, persisted preferences in `~/.config/escmark/settings.json`, and an Unsaved Changes prompt when closing or switching files.
 
 ## Performance
 
@@ -68,9 +73,11 @@ Measured in-process on the Native AOT Release engine (medians after warmup):
 | Image header probe (PNG / JPEG / WebP) | `1920x1024` | 7.1 us / 12.9 us / 6.6 us | 9.0 us / 15.3 us / 7.1 us |
 | Full RGBA decode (`Sdcb.SimdCodecs`) | `1920x1024` JPEG (318 KB) / PNG (575 KB) / WebP (193 KB) | 6.74 ms / 9.36 ms / 19.1 ms | 8.35 ms / 9.86 ms / 19.4 ms |
 
-## Architecture
+## Tech Stack and Architecture
 
-EscMark separates pure Markdown processing, UI-agnostic workbench state, and the thin Linux host across five projects with strict inward dependencies:
+EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown parsing uses `Markdig`, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`), and the Linux desktop host renders directly with SDL2, FreeType, and Fontconfig without a browser engine or managed UI toolkit.
+
+The solution separates pure Markdown processing, UI-agnostic workbench state, and the Linux desktop host across five projects with strict inward dependencies:
 
 | Project | Responsibility | Public Entry Point |
 |---|---|---|
@@ -151,4 +158,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for architectu
 
 ## License
 
-[MIT](LICENSE). Third-party dependency licenses and notices are documented in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Developed by LiteNova Solutions.
+[MIT](LICENSE). Third-party dependency licenses and notices are documented in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
