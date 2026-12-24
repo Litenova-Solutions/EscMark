@@ -11,7 +11,7 @@
     <a href="https://github.com/Litenova-Solutions/EscMark/releases/latest"><img src="https://img.shields.io/github/v/release/Litenova-Solutions/EscMark?label=Release" alt="Latest Release"></a>
     <a href="https://github.com/Litenova-Solutions/EscMark/actions/workflows/ci.yml"><img src="https://github.com/Litenova-Solutions/EscMark/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
-    <a href="#install-on-linux"><img src="https://img.shields.io/badge/Platform-Linux-lightgrey.svg" alt="Platform: Linux"></a>
+    <a href="#install"><img src="https://img.shields.io/badge/Platform-Linux-lightgrey.svg" alt="Platform: Linux"></a>
     <a href="#tech-stack-and-architecture"><img src="https://img.shields.io/badge/C%23-Native%20AOT-512BD4.svg" alt="C# Native AOT"></a>
   </p>
 
@@ -19,7 +19,7 @@
     <a href="#screenshots">Screenshots</a> &middot;
     <a href="#features">Features</a> &middot;
     <a href="#performance">Performance</a> &middot;
-    <a href="#install-on-linux">Install</a> &middot;
+    <a href="#install">Install</a> &middot;
     <a href="#keyboard-shortcuts">Shortcuts</a>
   </p>
 </div>
@@ -94,32 +94,19 @@ Measured in-process on the Native AOT Release engine (medians after warmup):
 | Image header probe (PNG / JPEG / WebP) | `1920x1024` | 7.1 us / 12.9 us / 6.6 us | 9.0 us / 15.3 us / 7.1 us |
 | Full RGBA decode (`Sdcb.SimdCodecs`) | `1920x1024` JPEG (318 KB) / PNG (575 KB) / WebP (193 KB) | 6.74 ms / 9.36 ms / 19.1 ms | 8.35 ms / 9.86 ms / 19.4 ms |
 
-## Tech Stack and Architecture
-
-EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown parsing uses `Markdig`, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`), and the Linux desktop host renders directly with SDL2, FreeType, and Fontconfig without a browser engine or managed UI toolkit.
-
-The solution separates pure Markdown processing, UI-agnostic workbench state, and the Linux desktop host across five projects with strict inward dependencies:
-
-| Project | Responsibility | Public Entry Point |
-|---|---|---|
-| `EscMark.Markdown.Abstractions` | Pure Markdown contracts, `IMarkdownDocument` aggregate root, `DocumentLayout`, `DocumentHighlight`, blocks, styling, and table models (zero NuGet dependencies) | `IMarkdownDocumentFactory`, `IMarkdownDocument` |
-| `EscMark.Markdown` | Lazy Markdig parsing, block layout strategies, `ILanguageTokenizer` syntax highlighters, and GFM table formatting | `MarkdownDocumentFactory` |
-| `EscMark.Workbench.Abstractions` | Host-facing workbench contracts, scoped `WorkbenchCommand` unions, `InputEvent`/`HostEffect`, settings/theme ports, and 9 read-only `I*View` pane contracts | `IWorkbenchFactory`, `IWorkbench` |
-| `EscMark.Workbench` | Domain aggregates (`Workspace`, `OpenDocument`, `EditorPane`, `PreviewPane`, `FindBar`, `DialogOverlay`, `WorkbenchChrome`, `WorkbenchAppearance`, `WorkspaceLayout`), command handlers, and keyboard/pointer routers | `WorkbenchFactory` |
-| `EscMark.Linux` | Native AOT Linux desktop host using SDL2, FreeType, Fontconfig, pure-C# SIMD image codecs, GPU vertex batching, `ISurfaceStyle` strategies, and KDE Konsole theme discovery | `Program` |
-
-## Install on Linux
+## Install
 
 ### Ubuntu, Kubuntu, and Debian (APT)
 
-Add the signed LiteNova Solutions package repository once so `escmark` installs and updates natively with `apt upgrade` and KDE Discover:
+Add the signed repository once and install natively. Future releases update automatically through `sudo apt upgrade` and desktop updaters like KDE Discover:
 
 ```bash
 curl -fsSL https://packages.litenova.solutions/apt/setup.sh | sudo sh
 sudo apt install escmark
 ```
 
-Or add the Deb822 source manually:
+<details>
+<summary>Manual APT setup (Deb822)</summary>
 
 ```bash
 curl -fsSL https://packages.litenova.solutions/gpg.asc \
@@ -137,6 +124,8 @@ EOF
 sudo apt update && sudo apt install escmark
 ```
 
+</details>
+
 ### Fedora and RHEL (DNF)
 
 ```bash
@@ -145,25 +134,36 @@ sudo curl -fsSL https://packages.litenova.solutions/rpm/litenova.repo \
 sudo dnf install escmark
 ```
 
-### Direct Release Packages
+### Direct Packages and Tarball
 
-You can also download `.deb`, `.rpm`, or `.tar.gz` packages (`x64` and `arm64`) directly from [GitHub Releases](https://github.com/Litenova-Solutions/EscMark/releases):
+Download `.deb`, `.rpm`, or `.tar.gz` archives (`x64` and `arm64`) directly from [GitHub Releases](https://github.com/Litenova-Solutions/EscMark/releases):
 
 - **Debian / Ubuntu (`.deb`):** `sudo apt install ./escmark_<version>_amd64.deb`
 - **Fedora / RHEL (`.rpm`):** `sudo dnf install ./escmark-<version>-1.x86_64.rpm`
-- **Tarball (`.tar.gz`):** Extract and run `./install.sh` to install into `~/.local/bin/escmark` with desktop entry and `text/markdown` registration.
+- **Tarball (`.tar.gz`):** Extract and run `./install.sh` to install into `~/.local/bin/escmark` with desktop entry, icons, and `text/markdown` registration.
 
-### Build and Install from Source
+### Build from Source
 
-Prerequisites:
-
-- .NET 11 SDK (`dotnet --version`)
-- Native C development libraries for SDL2, FreeType, Fontconfig, and Native AOT linking (`clang` or `gcc`, `zlib1g-dev`, `libsdl2-dev`, `libfreetype-dev`, `libfontconfig-dev`)
+Prerequisites: `.NET 11` SDK (`dotnet --version`) and native development libraries (`clang` or `gcc`, `zlib1g-dev`, `libsdl2-dev`, `libfreetype-dev`, `libfontconfig-dev`).
 
 ```bash
 dotnet build -c Release
 ./scripts/install-local.sh
 ```
+
+## Tech Stack and Architecture
+
+EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown parsing uses `Markdig`, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`), and the Linux desktop host renders directly with SDL2, FreeType, and Fontconfig without a browser engine or managed UI toolkit.
+
+The solution separates pure Markdown processing, UI-agnostic workbench state, and the Linux desktop host across five projects with strict inward dependencies:
+
+| Project | Responsibility | Public Entry Point |
+|---|---|---|
+| `EscMark.Markdown.Abstractions` | Pure Markdown contracts, `IMarkdownDocument` aggregate root, `DocumentLayout`, `DocumentHighlight`, blocks, styling, and table models (zero NuGet dependencies) | `IMarkdownDocumentFactory`, `IMarkdownDocument` |
+| `EscMark.Markdown` | Lazy Markdig parsing, block layout strategies, `ILanguageTokenizer` syntax highlighters, and GFM table formatting | `MarkdownDocumentFactory` |
+| `EscMark.Workbench.Abstractions` | Host-facing workbench contracts, scoped `WorkbenchCommand` unions, `InputEvent`/`HostEffect`, settings/theme ports, and 9 read-only `I*View` pane contracts | `IWorkbenchFactory`, `IWorkbench` |
+| `EscMark.Workbench` | Domain aggregates (`Workspace`, `OpenDocument`, `EditorPane`, `PreviewPane`, `FindBar`, `DialogOverlay`, `WorkbenchChrome`, `WorkbenchAppearance`, `WorkspaceLayout`), command handlers, and keyboard/pointer routers | `WorkbenchFactory` |
+| `EscMark.Linux` | Native AOT Linux desktop host using SDL2, FreeType, Fontconfig, pure-C# SIMD image codecs, GPU vertex batching, `ISurfaceStyle` strategies, and KDE Konsole theme discovery | `Program` |
 
 ## CLI Usage
 
