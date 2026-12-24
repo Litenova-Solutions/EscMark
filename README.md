@@ -1,11 +1,31 @@
-# EscMark
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/escmark-lockup-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/escmark-lockup-light.png">
+    <img src="docs/assets/escmark-lockup-light.png" alt="EscMark" height="72">
+  </picture>
 
-[![CI](https://github.com/Litenova-Solutions/EscMark/actions/workflows/ci.yml/badge.svg)](https://github.com/Litenova-Solutions/EscMark/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform: Linux](https://img.shields.io/badge/Platform-Linux-lightgrey.svg)](#install-on-linux)
-[![C# Native AOT](https://img.shields.io/badge/C%23-Native%20AOT-512BD4.svg)](#tech-stack-and-architecture)
+  <p><strong>Fast, native Markdown viewer and editor built with C# Native AOT.</strong></p>
 
-EscMark is a fast, native Markdown viewer and editor built with C# Native AOT. It ships as a ~6 MB standalone binary that opens in ~200 ms, pairing a live side-by-side editor and preview with syntax highlighting, local image viewing, formatted tables, and keyboard-first navigation.
+  <p>
+    <a href="https://github.com/Litenova-Solutions/EscMark/actions/workflows/ci.yml"><img src="https://github.com/Litenova-Solutions/EscMark/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+    <a href="#install-on-linux"><img src="https://img.shields.io/badge/Platform-Linux-lightgrey.svg" alt="Platform: Linux"></a>
+    <a href="#tech-stack-and-architecture"><img src="https://img.shields.io/badge/C%23-Native%20AOT-512BD4.svg" alt="C# Native AOT"></a>
+  </p>
+
+  <p>
+    <a href="#screenshots">Screenshots</a> &middot;
+    <a href="#features">Features</a> &middot;
+    <a href="#performance">Performance</a> &middot;
+    <a href="#install-on-linux">Install</a> &middot;
+    <a href="#keyboard-shortcuts">Shortcuts</a>
+  </p>
+</div>
+
+<br>
+
+EscMark ships as a ~6 MB standalone binary that opens in ~200 ms, pairing a live side-by-side editor and preview with syntax highlighting, local image viewing, formatted tables, and keyboard-first navigation.
 
 ![EscMark in Split Horizontal mode with Rider Dark Islands style, scaled headings, inline formatting, and live Markdown syntax highlighting](docs/screenshots/escmark-islands-dark.png)
 
