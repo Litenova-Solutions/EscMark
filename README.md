@@ -51,15 +51,20 @@ EscMark ships as a 5.6 MiB standalone binary that opens in ~20 ms on Wayland (an
 ## Features
 
 - **Flexible Layouts:** Switch between Preview, Split Horizontal, Split Vertical, and Editor views from the bottom status bar, `View` menu, or keyboard shortcuts, with draggable pane dividers and double-click 50/50 reset.
-- **Bidirectional Scroll and Selection Sync:** Scrolling in either pane keeps the opposite pane aligned (toggleable), and selecting text in Editor or Preview highlights the matching text live in the opposite pane.
+- **Direct Wayland SHM + SIMD Compositor (with X11 SDL2 Fallback):** Renders directly through `LiteWayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `wl_surface.frame` VSync pacing, and a hardware SIMD 2D compositor) for ~20 ms cold startup and ~27 MiB RAM on Wayland without flicker, falling back automatically to SDL2 on X11.
+- **Native Ahead-of-Time HTML Preview:** Renders common GitHub and Markdown HTML natively with zero browser engine and zero reflection, including `<div align="center">`, `<picture>` with dark/light `<source media="(prefers-color-scheme: ...)">` logo switching, `<img>` with `width`/`height`, clickable remote badge pills (`<a href><img alt></a>`), `<details>`/`<summary>`, `<table>`, headings, lists, blockquotes, `<hr>`, `<br>`, hidden `<!-- -->` comments, and inline `<strong>`, `<em>`, `<code>`, `<kbd>`, `<del>`, `<u>`, `<mark>`, `<sup>`, and `<sub>`.
+- **Bidirectional Scroll and Selection Sync:** Scrolling in either pane keeps the opposite pane aligned with proportional viewport anchoring (toggleable), and clicking, moving the caret, or selecting text in Editor or Preview highlights and reveals the matching text live in the opposite pane.
+- **Clean Content-Only Selection and Copy:** Dragging inside wrapped table cells stays scoped to the active cell; dragging across multiple cells or rows highlights only cell text and copies clean tab-separated values without box-drawing borders. Preview decorative chrome (code block frames, blockquote bars, horizontal rules, list bullets, task checkboxes, and alignment padding) is never highlighted or copied.
 - **Local Image Preview and Image Viewer:** Renders local PNG, JPEG, WebP, GIF, and BMP images asynchronously so text appears immediately without layout shift. Click any local image in Preview (or right-click linked images) to open the Image Viewer with cursor-anchored wheel zoom (`10%` to `1600%`), click-and-drag panning, Fit and `1:1` toggles, and Prev/Next navigation.
 - **Automatic Cursor Scrolling:** Moving the caret with arrows, `Home`, `End`, `PageUp`, `PageDown`, `Ctrl+Home`, `Ctrl+End`, Vim motions, or search jumps keeps the cursor visible in the active pane, including inside wide tables and code blocks.
-- **Syntax Highlighting:** Live highlighting in both Preview code blocks and the raw Markdown editor for C#, TypeScript, JavaScript, JSON, YAML, TOML, Diff, HTML/XML, Markdown, and other common languages.
-- **Markdown Tables:** Preview sizes columns proportionally so narrow columns stay readable beside wide text. Editor displays wide tables inside non-wrapping, horizontally scrollable blocks (toggleable via `View`, `Scrollable Tables`), with hover `Format` buttons and `Ctrl+Alt+L` pipe-table alignment.
-- **Fenced Code Blocks:** Bordered code blocks with subtle language labels, one-click Copy buttons with visual confirmation, and horizontal scrolling for wide lines.
+- **Syntax Highlighting:** Live zero-allocation highlighting in both Preview code blocks and the raw Markdown editor for 16 built-in languages: C#, TypeScript, JavaScript, Rust, Go, Python, SQL, Bash, CSS, Diff, JSON, YAML, TOML, HTML, XML, and Markdown.
+- **Scrollable Editor Blocks and Smart Table Formatting:** Preview sizes table columns proportionally so narrow columns stay readable beside wide prose. Editor renders both Markdown pipe tables and fenced code blocks as non-wrapping, horizontally scrollable framed boxes (toggleable via `View`, `Scrollable Blocks`) with O(1) incremental editing. The hover `Format` pill appears only on unaligned pipe tables and formats in place without losing scroll position (`Ctrl+Alt+L` aligns all tables).
+- **Fenced Code Blocks:** Bordered code blocks in Preview with subtle language labels, one-click Copy buttons with visual confirmation, and horizontal scrolling for wide lines.
 - **Themes and UI Styles:** Built-in JetBrains Rider Dark, Rider Light, Terminal Dark, and Terminal Light palettes, plus KDE Konsole `.colorscheme` and Windows Terminal `.json` support. Switch between `Flat`, `Classic TUI`, and `Islands` styles from the `View` menu or the bottom-left Theme/Style button.
 - **Workspace File Explorer and Search:** Sidebar with file count, open-file indicator, inline filter (`/`), fuzzy Quick File Finder (`Ctrl+P`), Link Picker (`o`), Find Bar (`Ctrl+F`) with Match Case (`Aa`), and workspace-scoped file creation, rename, move, and delete.
 - **Safe Editing:** Full undo/redo history, Vim Normal and Insert modes, `Alt+Drag` box selection, automatic reload on external disk changes, persisted preferences in `~/.config/escmark/settings.json`, and an Unsaved Changes prompt when closing or switching files.
+
+To try every feature and edge case interactively in one file (all 16 syntax highlighters, aligned vs. unaligned vs. wide tables, scrollable code fences, native HTML and dark/light `<picture>` switching, local images, non-selectable chrome, selection sync, and scroll anchoring), open `samples/kitchen-sink.md` in EscMark.
 
 ## Performance
 
@@ -209,7 +214,7 @@ escmark samples/kitchen-sink.md --style classic --theme terminal-dark
 | `o` | Open document Link Picker (when browsing Preview) |
 | `[[` / `]]` | Jump to previous / next heading in Preview |
 | `Alt+Drag` | Rectangular box selection in Editor |
-| `Shift+Wheel` | Horizontal scroll over wide Preview code blocks or Editor table blocks |
+| `Shift+Wheel` | Horizontal scroll over wide Preview code blocks or Editor table and code blocks |
 | `Click image` | Open local image in Image Viewer (`Wheel` zoom, drag pan, `0` Fit, `1` 100%, `[`/`]` prev/next) |
 | `?` | Open Keyboard Shortcuts help dialog |
 

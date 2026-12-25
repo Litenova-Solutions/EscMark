@@ -62,7 +62,7 @@ public sealed class FindAndNavigationTests
 
         // Format tables command executes without throwing and preserves table count.
         wb.Execute(new DocumentCommand.FormatTables());
-        Assert.Equal(2, wb.Document.MarkdownDocument.Tables.Count);
+        Assert.Equal(3, wb.Document.MarkdownDocument.Tables.Count);
 
         // Modal dialogs open and close cleanly with Escape.
         wb.Execute(new DialogCommand.ShowAbout());

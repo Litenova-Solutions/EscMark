@@ -30,14 +30,21 @@ public sealed class HtmlAndPreviewRenderingTests
         Assert.True(logo.Centered);
         Assert.Equal(72, logo.PreferredHeightPx);
 
-        // No raw HTML wrapper tags or HTML comments should leak into the rendered Preview text.
+        // No raw HTML wrapper tags or HTML comments should leak outside inline code spans.
+        string nonCodePlain = string.Join(
+            '\n',
+            layout.Lines.Select(static l => string.Concat(
+                l.Spans.ToArray()
+                    .Where(static s => s.Style.Background != ColorSlot.Surface)
+                    .Select(static s => s.Text))));
+        Assert.DoesNotContain("<div", nonCodePlain, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<picture", nonCodePlain, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<source", nonCodePlain, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<details", nonCodePlain, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<summary", nonCodePlain, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<!--", nonCodePlain, StringComparison.Ordinal);
+
         string allPlain = string.Join('\n', layout.Lines.Select(static l => l.ExtractPlainText()));
-        Assert.DoesNotContain("<div", allPlain, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("<picture", allPlain, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("<source", allPlain, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("<details", allPlain, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("<summary", allPlain, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("<!--", allPlain, StringComparison.Ordinal);
 
         // Centered tagline, badge pills, and <details>/<summary> title must render as readable text and clickable links.
         Assert.Contains("Fast, native Markdown viewer and editor built with C# Native AOT.", allPlain, StringComparison.Ordinal);
