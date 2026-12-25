@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using EscMark.Linux.Abstractions;
 using EscMark.Linux.Chrome;
 using EscMark.Linux.Dialogs;
@@ -30,25 +31,20 @@ internal static class Program
     /// <param name="args">Command-line arguments passed to the process.</param>
     public static int Main(string[] args)
     {
+        long startTimestamp = Stopwatch.GetTimestamp();
         IFileSystem fileSystem = WorkbenchFactory.CreateDefaultFileSystem();
         IEnvironment environment = WorkbenchFactory.CreateDefaultEnvironment();
-        var konsoleDiscovery = new KonsoleProfileDiscovery(fileSystem, environment);
-        KonsoleProfileSettings konsole = konsoleDiscovery.Discover();
         var konsoleReader = new KonsoleThemeReader(fileSystem);
-        ThemeId? defaultHostTheme = !string.IsNullOrWhiteSpace(konsole.ColorSchemePath)
-            ? new ThemeId.ExternalFile { FilePath = konsole.ColorSchemePath }
-            : null;
-
         IMarkdownDocumentFactory markdownDocuments = MarkdownDocumentFactory.CreateDefault();
         var imageDecoder = new SimdImageDecoder();
         var imageSizeReader = new ImageSizeReader(imageDecoder);
-        IWorkbenchFactory workbenchFactory = WorkbenchFactory.CreateDefault(
+
+        IWorkbenchFactory bootstrapFactory = WorkbenchFactory.CreateDefault(
             markdownDocuments,
             extraThemeReaders: [konsoleReader],
-            defaultHostTheme: defaultHostTheme,
             imageSizeReader: imageSizeReader);
 
-        var cliParser = new CliOptionsParser(workbenchFactory.StyleParser, workbenchFactory.ViewModeParser);
+        var cliParser = new CliOptionsParser(bootstrapFactory.StyleParser, bootstrapFactory.ViewModeParser);
         if (!cliParser.TryParse(args, out CliOptions? options, out string? errorMessage))
         {
             Console.Error.WriteLine(errorMessage);
@@ -61,7 +57,24 @@ internal static class Program
             return 0;
         }
 
-        WorkbenchSettings saved = workbenchFactory.SettingsStore.Load();
+        KonsoleProfileSettings konsole = options.IgnoreSavedSettings
+            ? new KonsoleProfileSettings()
+            : new KonsoleProfileDiscovery(fileSystem, environment).Discover();
+        ThemeId? defaultHostTheme = !string.IsNullOrWhiteSpace(konsole.ColorSchemePath)
+            ? new ThemeId.ExternalFile { FilePath = konsole.ColorSchemePath }
+            : null;
+
+        IWorkbenchFactory workbenchFactory = defaultHostTheme is null
+            ? bootstrapFactory
+            : WorkbenchFactory.CreateDefault(
+                markdownDocuments,
+                extraThemeReaders: [konsoleReader],
+                defaultHostTheme: defaultHostTheme,
+                imageSizeReader: imageSizeReader);
+
+        WorkbenchSettings saved = options.IgnoreSavedSettings
+            ? WorkbenchSettings.Default
+            : workbenchFactory.SettingsStore.Load();
         if (options.Style is { } styleOverride)
         {
             saved = saved.With(style: styleOverride);
@@ -70,6 +83,13 @@ internal static class Program
         if (options.ViewMode is { } requestedView)
         {
             saved = saved.With(viewMode: requestedView);
+        }
+
+        if (options.WindowWidth.HasValue || options.WindowHeight.HasValue)
+        {
+            saved = saved.With(
+                windowWidth: options.WindowWidth ?? saved.WindowWidth,
+                windowHeight: options.WindowHeight ?? saved.WindowHeight);
         }
 
         string? initialTheme = options.Theme ?? saved.Theme;
@@ -127,10 +147,19 @@ internal static class Program
                 saved.WindowHeight,
                 saved.UseNativeWindowFrame,
                 hiddenForDump: options.DumpFramePath is not null,
+                persistOnChanges: !options.IgnoreSavedSettings && !options.BenchmarkFirstFrame,
                 prebakedAtlasTask: prebakedAtlasTask);
 
             IWorkbench activeWorkbench = workbench ?? workbenchTask.GetAwaiter().GetResult();
             var eventLoop = new SdlEventLoop(activeWorkbench, surface, painter, keyMapper, effectExecutor, dumpWriter);
+
+            if (options.BenchmarkFirstFrame)
+            {
+                eventLoop.RenderFirstFrame();
+                double elapsedMs = (Stopwatch.GetTimestamp() - startTimestamp) * 1000.0 / Stopwatch.Frequency;
+                Console.WriteLine(FormattableString.Invariant($"first-frame-ms={elapsedMs:F2}"));
+                return 0;
+            }
 
             if (options.DumpFramePath is { } dumpPath)
             {
@@ -255,6 +284,92 @@ internal static class Program
         {
             PaneRect header = workbench.Chrome.Snapshot.MenuHeaders[menuIdx].Bounds;
             workbench.Dispatch(new InputEvent.PointerDown { X = header.X + 4, Y = header.Y + 4, ClickCount = 1, Modifiers = KeyModifiers.None });
+        }
+        else if (options.DumpScenario is { Length: > 0 } scenario)
+        {
+            ApplyDumpScenario(workbench, scenario);
+        }
+    }
+
+    private static void ApplyDumpScenario(IWorkbench workbench, string scenario)
+    {
+        if (string.Equals(scenario, "table-cell-select", StringComparison.OrdinalIgnoreCase))
+        {
+            workbench.Execute(new ViewCommand.SetViewMode { Mode = ViewMode.Preview });
+            var layout = workbench.Document.Layout;
+            int line1 = -1;
+            for (int i = 0; i + 1 < layout.Lines.Count; i++)
+            {
+                string t1 = layout.Lines[i].ExtractPlainText();
+                string t2 = layout.Lines[i + 1].ExtractPlainText();
+                if (t1.Contains("Proportional", StringComparison.Ordinal)
+                    && t1.Contains("0.4 ms", StringComparison.Ordinal)
+                    && t2.Contains('│'))
+                {
+                    line1 = i;
+                    break;
+                }
+            }
+
+            if (line1 >= 0)
+            {
+                string text1 = layout.Lines[line1].ExtractPlainText();
+                int colStart = text1.IndexOf("Proportional", StringComparison.Ordinal);
+                int borderBefore = text1.LastIndexOf('│', colStart);
+                int borderAfter = text1.IndexOf('│', colStart);
+                int endCol2 = Math.Min(borderAfter - 2, borderBefore + 24);
+
+                int previewTopY = workbench.Layout.PreviewRect.Y + workbench.Layout.DocumentHeaderHeightPx + workbench.Layout.PanePaddingY;
+                int desiredY = workbench.Layout.PreviewRect.Y + 260;
+                for (int step = 0; step < 30; step++)
+                {
+                    int curY = previewTopY + workbench.Preview.LineMetrics.GetLineTopY(line1) - workbench.Preview.ScrollOffsetPx;
+                    if (curY <= desiredY)
+                    {
+                        break;
+                    }
+
+                    workbench.Dispatch(new InputEvent.MouseWheel
+                    {
+                        X = workbench.Layout.PreviewRect.X + 100,
+                        Y = workbench.Layout.PreviewRect.Y + 100,
+                        DeltaLines = -3f,
+                        DeltaHorizontalLines = 0f,
+                        Modifiers = KeyModifiers.None,
+                    });
+                }
+
+                int textStartX = workbench.Layout.PreviewContentOriginX + workbench.Layout.PreviewTextStartOffsetPx;
+                int cellW = workbench.Preview.LineMetrics.GetLineCellWidth(line1);
+                int y1 = previewTopY + workbench.Preview.LineMetrics.GetLineTopY(line1) + 4 - workbench.Preview.ScrollOffsetPx;
+                int y2 = previewTopY + workbench.Preview.LineMetrics.GetLineTopY(line1 + 1) + 4 - workbench.Preview.ScrollOffsetPx;
+                int x1 = textStartX + (colStart * cellW);
+                int x2 = textStartX + (endCol2 * cellW);
+                workbench.Dispatch(new InputEvent.PointerDown { X = x1, Y = y1, ClickCount = 1, Modifiers = KeyModifiers.None });
+                workbench.Dispatch(new InputEvent.PointerMoved { X = x2, Y = y2, PrimaryButtonHeld = true });
+                workbench.Dispatch(new InputEvent.PointerUp { X = x2, Y = y2 });
+            }
+        }
+        else if (string.Equals(scenario, "split-sync", StringComparison.OrdinalIgnoreCase))
+        {
+            workbench.Execute(new ViewCommand.SetViewMode { Mode = ViewMode.SplitHorizontal });
+            var layout = workbench.Document.Layout;
+            for (int i = 0; i < layout.Lines.Count; i++)
+            {
+                string t = layout.Lines[i].ExtractPlainText();
+                int idx = t.IndexOf("native", StringComparison.Ordinal);
+                if (idx >= 0)
+                {
+                    int previewTopY = workbench.Layout.PreviewRect.Y + workbench.Layout.DocumentHeaderHeightPx + workbench.Layout.PanePaddingY;
+                    int textStartX = workbench.Layout.PreviewContentOriginX + workbench.Layout.PreviewTextStartOffsetPx;
+                    int cellW = workbench.Preview.LineMetrics.GetLineCellWidth(i);
+                    int y = previewTopY + workbench.Preview.LineMetrics.GetLineTopY(i) + 4 - workbench.Preview.ScrollOffsetPx;
+                    int x = textStartX + ((idx + 2) * cellW);
+                    workbench.Dispatch(new InputEvent.PointerDown { X = x, Y = y, ClickCount = 2, Modifiers = KeyModifiers.None });
+                    workbench.Dispatch(new InputEvent.PointerUp { X = x, Y = y });
+                    break;
+                }
+            }
         }
     }
 }

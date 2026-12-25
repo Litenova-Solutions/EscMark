@@ -6,4 +6,7 @@
     <Project Path="src/EscMark.Workbench/EscMark.Workbench.csproj" />
     <Project Path="src/EscMark.Linux/EscMark.Linux.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/EscMark.Tests/EscMark.Tests.csproj" />
+  </Folder>
 </Solution>

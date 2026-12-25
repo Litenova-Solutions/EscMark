@@ -84,6 +84,15 @@ internal sealed unsafe class SdlEventLoop
         _surface.PersistSettings();
     }
 
+    /// <summary>Renders and presents the first interactive frame, then returns immediately for startup latency measurement.</summary>
+    public void RenderFirstFrame()
+    {
+        _effectExecutor.Execute(_workbench.DrainEffects(), _surface);
+        _surface.DrainDecodedImages();
+        _workbench.IsRepaintRequired = true;
+        RenderIfDirty();
+    }
+
     /// <summary>Renders a single frame and writes it as a binary PPM image.</summary>
     /// <param name="ppmPath">Output PPM file path.</param>
     public void RenderAndDumpFrame(string ppmPath)

@@ -78,7 +78,8 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         int initialHeight,
         bool useNativeWindowFrame,
         bool hiddenForDump,
-        Task<PrebakedAtlas>? prebakedAtlasTask)
+        bool persistOnChanges = true,
+        Task<PrebakedAtlas>? prebakedAtlasTask = null)
     {
         ArgumentNullException.ThrowIfNull(resolveWorkbench);
         ArgumentNullException.ThrowIfNull(createHitTest);
@@ -91,7 +92,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         _fontFamily = fontFamily;
         _defaultFontSizePoints = WorkbenchMetrics.ClampFontSizePoints(fontSizePoints);
         _fontSizePoints = _defaultFontSizePoints;
-        _persistOnChanges = !hiddenForDump;
+        _persistOnChanges = persistOnChanges && !hiddenForDump;
 
         InitializeSdl(hiddenForDump, useNativeWindowFrame, initialWidth, initialHeight, out string platformBackendName);
 

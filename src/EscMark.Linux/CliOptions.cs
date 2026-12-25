@@ -52,4 +52,19 @@ internal sealed class CliOptions
 
     /// <summary>Gets the optional Find Bar query to populate before dumping a frame.</summary>
     public string? DumpFindQuery { get; init; }
+
+    /// <summary>Gets the optional named interaction scenario to replay before dumping a frame.</summary>
+    public string? DumpScenario { get; init; }
+
+    /// <summary>Gets a value indicating whether to ignore persisted user settings and host terminal profile defaults.</summary>
+    public bool IgnoreSavedSettings { get; init; }
+
+    /// <summary>Gets the optional initial logical window width override in pixels.</summary>
+    public int? WindowWidth { get; init; }
+
+    /// <summary>Gets the optional initial logical window height override in pixels.</summary>
+    public int? WindowHeight { get; init; }
+
+    /// <summary>Gets a value indicating whether to render and present the first frame and immediately exit for startup benchmarking.</summary>
+    public bool BenchmarkFirstFrame { get; init; }
 }
