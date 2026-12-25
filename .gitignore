@@ -24,3 +24,4 @@ Thumbs.db
 # Local agent plans and scratch files
 .agents/
 *.lock
+tests/EscMark.Tests/TestArtifacts/

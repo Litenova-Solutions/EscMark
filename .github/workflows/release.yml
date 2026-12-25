@@ -25,7 +25,10 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
     steps:
-      - name: Resolve version and tag
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve and validate version and tag
         id: meta
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -41,9 +44,18 @@ jobs:
             exit 1
           fi
 
+          PROPS_VERSION=$(sed -n 's|.*<Version>\([^<]*\)</Version>.*|\1|p' Directory.Build.props | head -n 1 | tr -d '[:space:]')
+          if [ "$PROPS_VERSION" != "$VERSION" ]; then
+            echo "Version mismatch: release tag is '$VERSION' but Directory.Build.props has '$PROPS_VERSION'." >&2
+            exit 1
+          fi
+
           IS_PRERELEASE="false"
           if [[ "$VERSION" == *-* ]]; then
             IS_PRERELEASE="true"
+          elif ! grep -q "^## \[${VERSION}\]" CHANGELOG.md; then
+            echo "CHANGELOG.md is missing an entry for '## [${VERSION}]'." >&2
+            exit 1
           fi
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"

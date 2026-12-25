@@ -48,6 +48,11 @@ internal sealed class CliOptionsParser
         bool dumpAbout = false;
         bool dumpImage = false;
         string? dumpFindQuery = null;
+        string? dumpScenario = null;
+        bool ignoreSavedSettings = false;
+        int? windowWidth = null;
+        int? windowHeight = null;
+        bool benchmarkFirstFrame = false;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -59,6 +64,17 @@ internal sealed class CliOptionsParser
                     options = new CliOptions
                     {
                         ShowHelp = true,
+                        TargetPath = targetPath,
+                        MaxFileSizeBytes = maxFileSizeBytes,
+                    };
+                    errorMessage = null;
+                    return true;
+
+                case "-v":
+                case "--version":
+                    options = new CliOptions
+                    {
+                        ShowVersion = true,
                         TargetPath = targetPath,
                         MaxFileSizeBytes = maxFileSizeBytes,
                     };
@@ -188,6 +204,49 @@ internal sealed class CliOptionsParser
 
                     break;
 
+                case "--dump-scenario":
+                    if (!TryReadValue(args, ref i, arg, out dumpScenario, out errorMessage))
+                    {
+                        options = null;
+                        return false;
+                    }
+
+                    break;
+
+                case "--no-settings":
+                    ignoreSavedSettings = true;
+                    break;
+
+                case "--size":
+                    if (!TryReadValue(args, ref i, arg, out string? sizeSpec, out errorMessage))
+                    {
+                        options = null;
+                        return false;
+                    }
+
+                    int xPos = sizeSpec.IndexOfAny(['x', 'X']);
+                    if (xPos <= 0
+                        || xPos >= sizeSpec.Length - 1
+                        || !int.TryParse(sizeSpec.AsSpan(0, xPos), CultureInfo.InvariantCulture, out int w)
+                        || !int.TryParse(sizeSpec.AsSpan(xPos + 1), CultureInfo.InvariantCulture, out int h)
+                        || w < 640
+                        || h < 420
+                        || w > 3840
+                        || h > 2160)
+                    {
+                        options = null;
+                        errorMessage = "Invalid value for --size (expected WxH between 640x420 and 3840x2160).";
+                        return false;
+                    }
+
+                    windowWidth = w;
+                    windowHeight = h;
+                    break;
+
+                case "--benchmark-first-frame":
+                    benchmarkFirstFrame = true;
+                    break;
+
                 default:
                     if (arg.StartsWith('-'))
                     {
@@ -218,6 +277,11 @@ internal sealed class CliOptionsParser
             DumpAbout = dumpAbout,
             DumpImage = dumpImage,
             DumpFindQuery = dumpFindQuery,
+            DumpScenario = dumpScenario,
+            IgnoreSavedSettings = ignoreSavedSettings,
+            WindowWidth = windowWidth,
+            WindowHeight = windowHeight,
+            BenchmarkFirstFrame = benchmarkFirstFrame,
         };
         errorMessage = null;
         return true;
@@ -237,6 +301,7 @@ internal sealed class CliOptionsParser
         output.WriteLine("  --theme <name|path>             Built-in palette (rider, rider-light, terminal, terminal-light), Konsole .colorscheme, or WT .json");
         output.WriteLine("  --font <family>                 Monospace font family resolved via fontconfig");
         output.WriteLine($"  --font-size <pt>                Base font size in points ({WorkbenchMetrics.MinFontSizePoints}..{WorkbenchMetrics.MaxFontSizePoints})");
+        output.WriteLine("  -v, --version                   Show application version");
         output.WriteLine("  -h, --help                      Show this help text");
     }
 

@@ -52,6 +52,14 @@ Dependencies point strictly inward. Never invert a dependency or leak an impleme
   - `EscMark.Linux`: `*Painter`, `*SurfaceStyle`, `ClipScope` (`ref struct`), `SdlWindowSurface`, `SdlEventLoop`, `SdlCursorHost`.
 - **Documentation prose:** Keyboard ASCII only (no em/en dashes, curly quotes, emojis, or arrow glyphs in prose or XML comments) and one line per Markdown paragraph.
 
+## Testing Policy
+
+EscMark uses realistic functional scenarios and rendered visual end-to-end tests instead of isolated mocked unit tests. Read [docs/TESTING.md](docs/TESTING.md) before adding tests, fixing bugs, or replacing platform backends:
+
+- Test exclusively through public boundaries (`IMarkdownDocumentFactory`, `IWorkbenchFactory`/`IWorkbench`, and the compiled `escmark` Native AOT binary). Never add `InternalsVisibleTo` or mock internal components.
+- Reproduce every bug fix with a realistic input scenario or visual frame case rather than a white-box test on private helpers.
+- Verify visual changes by inspecting actual and diff images; never blindly overwrite golden frames to silence a failure.
+
 ## Build, Install, and Verification Commands
 
 Run a full Release build after every code change (must produce `0 Warning(s)` and `0 Error(s)`):

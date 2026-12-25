@@ -11,7 +11,7 @@ Thank you for your interest in contributing to EscMark.
 
 EscMark enforces strict inward dependencies across five projects (`EscMark.Markdown.Abstractions`, `EscMark.Markdown`, `EscMark.Workbench.Abstractions`, `EscMark.Workbench`, `EscMark.Linux`) with `TreatWarningsAsErrors=true`, `Nullable=enable`, XML documentation (`CS1591`), and Native AOT (`PublishAot=true`) compatibility.
 
-Read [AGENTS.md](AGENTS.md) before making structural changes for folder budgets, encapsulation rules, naming conventions, and coding standards.
+Read [AGENTS.md](AGENTS.md) before making structural changes for folder budgets, encapsulation rules, naming conventions, and coding standards. Read [docs/TESTING.md](docs/TESTING.md) for EscMark's end-to-end functional and visual testing architecture before writing tests.
 
 ## Building and Verifying Locally
 
