@@ -423,7 +423,7 @@ internal sealed class DocumentPointerRegion : IPointerRegion
         IActiveDrag? drag = null;
         if (down.ClickCount >= 3)
         {
-            _workbench.Preview.Selection.SelectLineAt(pos.Line, _workbench.Document.Layout);
+            _workbench.Preview.Selection.SelectLineAt(pos, _workbench.Document.Layout);
             _workbench.SyncPreviewSelectionToEditor();
         }
         else if (down.ClickCount == 2)

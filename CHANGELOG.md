@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- When dragging across wrapped lines inside a table cell in Preview, selection previously swept horizontally across column dividers into adjacent cells on the same row. Selection, `Ctrl+C` copy, triple-click, and Editor selection sync now stay scoped to the active cell when both endpoints remain in that cell, while dragging across columns or row dividers still selects multiple cells or rows.
 - When typing on a line in the raw Markdown editor, syntax highlighting previously trailed by one keystroke because `EditorPane` rebuilt wrap rows before `OpenDocument` refreshed the document snapshot. `Workbench` now updates `OpenDocument` before wrapping so every keystroke highlights on the same frame.
 - When parsing GFM task list items (`- [x] item` and `- [ ] item`), Preview previously rendered a double space after the checkbox indicator. Preview now emits a single space after task checkbox markers.
 

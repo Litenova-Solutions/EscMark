@@ -84,7 +84,7 @@ Measured in-process on the Native AOT Release engine (medians after warmup):
 
 | Operation | Input | Median | p95 |
 | --- | --- | ---: | ---: |
-| Parse, layout, and syntax highlight | `README.md` (13 KB, 217 lines) | 0.28 ms | 0.33 ms |
+| Parse, layout, and syntax highlight | `README.md` (13 KB, 218 lines) | 0.28 ms | 0.33 ms |
 | Parse, layout, and syntax highlight | `samples/kitchen-sink.md` (12 KB, 9 languages) | 0.23 ms | 0.57 ms |
 | Parse, layout, and syntax highlight | 260 KB (6,048 lines) | 2.29 ms | 8.86 ms |
 | Parse, layout, and syntax highlight | 1.0 MB (24,195 lines) | 14.1 ms | 22.6 ms |
