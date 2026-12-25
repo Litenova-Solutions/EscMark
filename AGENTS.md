@@ -6,9 +6,9 @@ This guide defines the architecture, invariants, naming conventions, and verific
 
 - **Runtime and SDK:** .NET 11 (`net11.0`), `Nullable=enable`, `ImplicitUsings=enable`, `TreatWarningsAsErrors=true`, `CS1591` XML documentation enforced on all public types and members.
 - **Native AOT:** `EscMark.Linux` builds with `PublishAot=true`. Do not introduce reflection-based serialization, runtime code generation, or unannotated reflection. JSON settings use source-generated `SettingsJsonContext`.
-- **Linux Native Interop:** Direct P/Invoke bindings under `src/EscMark.Linux/Interop/` for SDL2, FreeType, and Fontconfig. No browser engine or managed UI toolkit dependencies.
+- **Linux Native Interop:** Direct P/Invoke bindings under `src/LiteWayland/Interop/` (`libwayland-client`, `libwayland-cursor`, `libxkbcommon`, `libc`) and `src/EscMark.Linux/Interop/` (FreeType, Fontconfig, and SDL2 X11 fallback). No browser engine or managed UI toolkit dependencies.
 
-## Five-Project Boundaries and Encapsulation
+## Seven-Project Boundaries and Encapsulation
 
 Dependencies point strictly inward. Never invert a dependency or leak an implementation detail across project boundaries:
 
@@ -28,9 +28,15 @@ Dependencies point strictly inward. Never invert a dependency or leak an impleme
    - References only `EscMark.Workbench.Abstractions` and `EscMark.Markdown.Abstractions` (zero NuGet dependencies, zero SDL/Linux interop).
    - **Only `WorkbenchFactory` is `public`.** All other types are `internal` or `internal sealed`.
    - Composes true domain aggregates (`Workspace`, `OpenDocument`, `EditorPane`, `PreviewPane`, `FindBar`, `DialogOverlay`, `WorkbenchChrome`, `WorkbenchAppearance`, `WorkspaceLayout`) directly inside `Workbench` without a central `WorkbenchContext` or coordinator middleman layer.
-5. **`src/EscMark.Linux/`**
+5. **`src/LiteWayland.Abstractions/`**
+   - Zero NuGet dependencies and zero EscMark project references (designed as a standalone reusable Wayland/2D surface contract library).
+   - Public entry points are `IWindowSurfaceFactory`, `IWindowSurface`, `ISurfaceCanvas`, `WindowOptions`, and the closed `WindowEvent` union.
+6. **`src/LiteWayland/`**
+   - References only `LiteWayland.Abstractions` (zero NuGet dependencies, zero EscMark references).
+   - **Only `WaylandSurfaceFactory` is `public`.** All Wayland protocol interop, `wl_shm` buffer pools, `libxkbcommon` key mapping, clipboard, cursor, and SIMD BGRA8888 compositor types are `internal` or `internal sealed`.
+7. **`src/EscMark.Linux/`**
    - Single composition root in `src/EscMark.Linux/Program.cs`.
-   - All host-internal interfaces live under `src/EscMark.Linux/Abstractions/` (never beside concrete implementations).
+   - All host-internal interfaces live under `src/EscMark.Linux/Abstractions/` (never beside concrete implementations), including `Abstractions/Rendering/IRenderTarget.cs` which decouples all 20+ UI painters from both `FramebufferRenderTarget` (`LiteWayland`) and `SdlRenderTarget` (SDL2 fallback).
    - All visual differences between `Flat`, `ClassicTui`, and `Islands` live behind `ISurfaceStyle` in `src/EscMark.Linux/Styles/`. Zero `IsIslands` or `IsClassic` branches are permitted in painters or chrome code.
    - Linux-specific terminal integration (`KonsoleProfileDiscovery`, `KonsoleThemeReader`) lives under `src/EscMark.Linux/Theming/` and reuses `WorkbenchFactory.AssemblePaletteFromAnsi(...)`.
 

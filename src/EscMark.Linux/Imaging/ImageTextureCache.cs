@@ -1,13 +1,13 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
-using EscMark.Linux.Interop;
+using EscMark.Linux.Abstractions.Rendering;
 using EscMark.Workbench.Abstractions.Platform;
 
 namespace EscMark.Linux.Imaging;
 
 /// <summary>
-/// Asynchronous bounded LRU cache of decoded local image <c>SDL_Texture</c> objects.
-/// Image files are decoded off the UI thread with <see cref="SimdImageDecoder"/> and uploaded to SDL2 on the main thread.
+/// Asynchronous bounded LRU cache of decoded local image textures owned by an <see cref="IRenderTarget"/>.
+/// Image files are decoded off the UI thread with <see cref="SimdImageDecoder"/> and uploaded on the main thread.
 /// </summary>
 internal sealed class ImageTextureCache : IDisposable
 {
@@ -77,12 +77,12 @@ internal sealed class ImageTextureCache : IDisposable
 
         if (added)
         {
-            EnqueueJob(new DecodeJob(fullPath, nint.Zero));
+            EnqueueJob(new DecodeJob(fullPath, null));
         }
     }
 
     /// <summary>Registers a thread-safe callback invoked whenever a background decode completes and is ready for upload.</summary>
-    /// <param name="notifier">Callback used to wake the main SDL event loop, or <see langword="null"/> to detach.</param>
+    /// <param name="notifier">Callback used to wake the main event loop, or <see langword="null"/> to detach.</param>
     public void SetCompletionNotifier(Action? notifier)
         => Volatile.Write(ref _onDecodeCompleted, notifier);
 
@@ -90,11 +90,11 @@ internal sealed class ImageTextureCache : IDisposable
     /// Returns the cached texture state for <paramref name="fullPath"/> without blocking the UI thread,
     /// enqueueing an asynchronous decode when not yet loaded.
     /// </summary>
-    /// <param name="renderer">Native SDL2 renderer owning uploaded textures.</param>
+    /// <param name="renderTarget">Render target owning uploaded textures.</param>
     /// <param name="fullPath">Absolute local image file path.</param>
-    public ImageTextureLookup GetOrRequestTexture(nint renderer, string fullPath)
+    public ImageTextureLookup GetOrRequestTexture(IRenderTarget renderTarget, string fullPath)
     {
-        if (_disposed || renderer == 0 || string.IsNullOrWhiteSpace(fullPath))
+        if (_disposed || renderTarget is null || string.IsNullOrWhiteSpace(fullPath))
         {
             return ImageTextureLookup.Unavailable;
         }
@@ -102,7 +102,7 @@ internal sealed class ImageTextureCache : IDisposable
         long nowMs = Environment.TickCount64;
         if (_entries.TryGetValue(fullPath, out CacheEntry? existing))
         {
-            if (existing.Renderer == renderer)
+            if (ReferenceEquals(existing.RenderTarget, renderTarget))
             {
                 TouchLru(existing);
                 if (nowMs - existing.LastVerifiedMs >= StalenessCheckIntervalMs)
@@ -126,7 +126,7 @@ internal sealed class ImageTextureCache : IDisposable
 
                     if (enqueueStale)
                     {
-                        EnqueueJob(new DecodeJob(fullPath, renderer));
+                        EnqueueJob(new DecodeJob(fullPath, renderTarget));
                     }
                 }
 
@@ -162,20 +162,20 @@ internal sealed class ImageTextureCache : IDisposable
 
         if (started)
         {
-            EnqueueJob(new DecodeJob(fullPath, renderer));
+            EnqueueJob(new DecodeJob(fullPath, renderTarget));
         }
 
         return ImageTextureLookup.Loading;
     }
 
     /// <summary>
-    /// Uploads all completed background decodes to SDL2 textures on the main thread and releases their pooled RGBA buffers.
+    /// Uploads all completed background decodes to textures on the main thread and releases their pooled RGBA buffers.
     /// Returns <see langword="true"/> when at least one image state changed and a repaint is needed.
     /// </summary>
-    /// <param name="renderer">Active main-thread SDL2 renderer handle.</param>
-    public bool DrainCompleted(nint renderer)
+    /// <param name="renderTarget">Active main-thread render target.</param>
+    public bool DrainCompleted(IRenderTarget renderTarget)
     {
-        if (_disposed || renderer == 0)
+        if (_disposed || renderTarget is null)
         {
             return false;
         }
@@ -191,14 +191,14 @@ internal sealed class ImageTextureCache : IDisposable
                 _inFlight.Remove(item.FullPath);
             }
 
-            if ((item.Renderer != renderer && item.Renderer != nint.Zero) || buffer is null || !buffer.Dimensions.IsValid)
+            if ((item.RenderTarget is not null && !ReferenceEquals(item.RenderTarget, renderTarget)) || buffer is null || !buffer.Dimensions.IsValid)
             {
                 _failedUntilMs[item.FullPath] = nowMs + FailedRetryIntervalMs;
                 changed = true;
                 continue;
             }
 
-            nint texture = UploadRgbaTexture(renderer, buffer.Pixels, buffer.Dimensions.WidthPx, buffer.Dimensions.HeightPx);
+            nint texture = renderTarget.CreateRgbaImage(buffer.Dimensions.WidthPx, buffer.Dimensions.HeightPx, buffer.Pixels);
             if (texture == nint.Zero)
             {
                 _failedUntilMs[item.FullPath] = nowMs + FailedRetryIntervalMs;
@@ -209,14 +209,14 @@ internal sealed class ImageTextureCache : IDisposable
             long byteSize = (long)buffer.Dimensions.WidthPx * buffer.Dimensions.HeightPx * 4;
             if (byteSize > MaxCacheBytes)
             {
-                SdlBindings.DestroyTexture(texture);
+                renderTarget.DestroyTexture(texture);
                 _failedUntilMs[item.FullPath] = nowMs + FailedRetryIntervalMs;
                 changed = true;
                 continue;
             }
 
             _failedUntilMs.Remove(item.FullPath);
-            StoreEntry(item.FullPath, renderer, texture, buffer.Dimensions, item.LastWriteTimeUtc, item.FileLength, byteSize, nowMs);
+            StoreEntry(item.FullPath, renderTarget, texture, buffer.Dimensions, item.LastWriteTimeUtc, item.FileLength, byteSize, nowMs);
             changed = true;
         }
 
@@ -227,11 +227,11 @@ internal sealed class ImageTextureCache : IDisposable
     /// Waits on the main thread until all in-flight background decodes finish and are uploaded, or <paramref name="timeout"/> elapses.
     /// Intended for headless frame dumps where all visible images must appear in a single exported frame.
     /// </summary>
-    /// <param name="renderer">Active main-thread SDL2 renderer handle.</param>
+    /// <param name="renderTarget">Active main-thread render target.</param>
     /// <param name="timeout">Maximum duration to wait for pending decodes.</param>
-    public bool WaitForPendingUploads(nint renderer, TimeSpan timeout)
+    public bool WaitForPendingUploads(IRenderTarget renderTarget, TimeSpan timeout)
     {
-        if (_disposed || renderer == 0)
+        if (_disposed || renderTarget is null)
         {
             return false;
         }
@@ -241,7 +241,7 @@ internal sealed class ImageTextureCache : IDisposable
 
         while (HasPendingWork)
         {
-            if (DrainCompleted(renderer))
+            if (DrainCompleted(renderTarget))
             {
                 anyChanged = true;
             }
@@ -302,7 +302,7 @@ internal sealed class ImageTextureCache : IDisposable
         {
             if (entry.Texture != 0)
             {
-                SdlBindings.DestroyTexture(entry.Texture);
+                entry.RenderTarget.DestroyTexture(entry.Texture);
             }
         }
 
@@ -384,16 +384,16 @@ internal sealed class ImageTextureCache : IDisposable
             || fileLength <= 0
             || fileLength > MaxFileSizeBytes)
         {
-            return new CompletedDecode(job.FullPath, job.Renderer, default, 0, null);
+            return new CompletedDecode(job.FullPath, job.RenderTarget, default, 0, null);
         }
 
         DecodedImageBuffer? buffer = _decoder.TryDecodeRgba(job.FullPath, MaxFileSizeBytes, MaxCacheBytes);
-        return new CompletedDecode(job.FullPath, job.Renderer, lastWriteUtc, fileLength, buffer);
+        return new CompletedDecode(job.FullPath, job.RenderTarget, lastWriteUtc, fileLength, buffer);
     }
 
     private void StoreEntry(
         string fullPath,
-        nint renderer,
+        IRenderTarget renderTarget,
         nint texture,
         ImageDimensions dimensions,
         DateTime lastWriteUtc,
@@ -412,7 +412,7 @@ internal sealed class ImageTextureCache : IDisposable
         _entries[fullPath] = new CacheEntry
         {
             Node = node,
-            Renderer = renderer,
+            RenderTarget = renderTarget,
             Texture = texture,
             Dimensions = dimensions,
             LastWriteTimeUtc = lastWriteUtc,
@@ -443,7 +443,7 @@ internal sealed class ImageTextureCache : IDisposable
         _totalBytes = Math.Max(0, _totalBytes - removed.ByteSize);
         if (removed.Texture != 0)
         {
-            SdlBindings.DestroyTexture(removed.Texture);
+            removed.RenderTarget.DestroyTexture(removed.Texture);
         }
     }
 
@@ -473,34 +473,11 @@ internal sealed class ImageTextureCache : IDisposable
         }
     }
 
-    private static unsafe nint UploadRgbaTexture(nint renderer, ReadOnlySpan<byte> pixels, int width, int height)
-    {
-        nint texture = SdlBindings.CreateTexture(renderer, SdlBindings.PixelFormatAbgr8888, SdlBindings.TextureAccessStatic, width, height);
-        if (texture == 0)
-        {
-            return nint.Zero;
-        }
-
-        int pitch = width * 4;
-        fixed (byte* rgbaPtr = pixels)
-        {
-            if (SdlBindings.UpdateTexture(texture, null, rgbaPtr, pitch) != 0)
-            {
-                SdlBindings.DestroyTexture(texture);
-                return nint.Zero;
-            }
-        }
-
-        SdlBindings.SetTextureBlendMode(texture, SdlBindings.BlendModeBlend);
-        SdlBindings.SetTextureScaleMode(texture, SdlBindings.ScaleModeLinear);
-        return texture;
-    }
-
-    private readonly record struct DecodeJob(string FullPath, nint Renderer);
+    private readonly record struct DecodeJob(string FullPath, IRenderTarget? RenderTarget);
 
     private readonly record struct CompletedDecode(
         string FullPath,
-        nint Renderer,
+        IRenderTarget? RenderTarget,
         DateTime LastWriteTimeUtc,
         long FileLength,
         DecodedImageBuffer? Buffer);
@@ -509,7 +486,7 @@ internal sealed class ImageTextureCache : IDisposable
     {
         public required LinkedListNode<string> Node { get; init; }
 
-        public required nint Renderer { get; init; }
+        public required IRenderTarget RenderTarget { get; init; }
 
         public required nint Texture { get; init; }
 

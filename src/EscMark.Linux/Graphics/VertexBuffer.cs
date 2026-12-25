@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using EscMark.Linux.Abstractions.Rendering;
 using EscMark.Linux.Interop;
 using EscMark.Markdown.Abstractions.Styling;
 
@@ -96,18 +97,23 @@ internal sealed unsafe class VertexBuffer
         WriteQuadIndices(baseIdx);
     }
 
-    /// <summary>Submits all queued geometry to <paramref name="renderer"/> using <paramref name="texture"/> and resets counts.</summary>
-    public void Flush(nint renderer, nint texture)
+    /// <summary>Submits all queued geometry to <paramref name="target"/> using <paramref name="texture"/> and resets counts.</summary>
+    public void Flush(IRenderTarget target, nint texture, int textureWidth = 0, int textureHeight = 0)
     {
         if (_indexCount <= 0)
         {
             return;
         }
 
-        fixed (SdlBindings.SdlVertex* vPtr = _vertices)
-        fixed (int* iPtr = _indices)
+        ReadOnlySpan<SdlBindings.SdlVertex> verts = _vertices.AsSpan(0, _vertexCount);
+        ReadOnlySpan<int> indices = _indices.AsSpan(0, _indexCount);
+        if (texture == 0)
         {
-            SdlBindings.RenderGeometry(renderer, texture, vPtr, _vertexCount, iPtr, _indexCount);
+            target.DrawSolidGeometry(verts, indices);
+        }
+        else
+        {
+            target.DrawTexturedGeometry(texture, textureWidth, textureHeight, verts, indices);
         }
 
         Reset();

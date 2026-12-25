@@ -26,7 +26,7 @@
 
 <br>
 
-EscMark ships as a 5.5 MiB standalone binary that opens in ~190-210 ms even on 1 MB Markdown files, pairing a live side-by-side editor and preview with syntax highlighting, local image viewing, formatted tables, and keyboard-first navigation.
+EscMark ships as a 5.6 MiB standalone binary that opens in ~20 ms on Wayland (and under 50 ms even on 1 MB Markdown files) using ~27 MiB RAM, pairing a live side-by-side editor and preview with syntax highlighting, local image viewing, formatted tables, and keyboard-first navigation.
 
 ![EscMark in Split Horizontal mode with Rider Dark Islands style, scaled headings, inline formatting, and live Markdown syntax highlighting](docs/screenshots/escmark-islands-dark.png)
 
@@ -63,20 +63,20 @@ EscMark ships as a 5.5 MiB standalone binary that opens in ~190-210 ms even on 1
 
 ## Performance
 
-Measured on Linux x64 (Ubuntu 26.04, AMD Ryzen Threadripper PRO 5955WX, `.NET 11` Native AOT Release, stripped standalone binary `5.5 MiB`).
+Measured on Linux x64 (Ubuntu 26.04, AMD Ryzen Threadripper PRO 5955WX, `.NET 11` Native AOT Release, stripped standalone binary `5.6 MiB`).
 
 ### Application Footprint and Startup
 
-Measured end-to-end from process launch through SDL2 and FreeType initialization, document parsing, layout, and first rendered frame (`escmark <file> --style islands --theme rider-dark --dump-frame`), median of 15 headless (`SDL_VIDEODRIVER=dummy`) and 10 native desktop (Wayland) runs:
+Measured end-to-end from process launch through window creation, compositor configure, FreeType font loading, document parsing, layout, and first presented frame (`escmark <file> --no-settings --size 1440x900 --style islands --theme rider-dark --benchmark-first-frame`), median of 5 runs on a live Wayland desktop comparing the default direct Wayland SHM + SIMD backend (`LiteWayland`) against the SDL2 fallback (`--backend sdl2`):
 
-| Workload | Headless Startup | Desktop Startup | Peak RSS (Headless / Desktop) |
+| Workload | Wayland Direct (`--backend wayland`) | SDL2 Fallback (`--backend sdl2`) | Peak RSS (Wayland Direct / SDL2) |
 | --- | ---: | ---: | ---: |
-| `samples/kitchen-sink.md` (12 KB, 259 lines) | 122 ms | 192 ms | 62 MiB / 178 MiB |
-| `README.md` (13 KB + 5 `1840x1020` PNGs, waiting for visible image upload) | 148 ms | 239 ms | 76 MiB / 193 MiB |
-| Large Markdown file (260 KB, 6,048 lines) | 126 ms | 198 ms | 69 MiB / 185 MiB |
-| Very large Markdown file (1.0 MB, 24,195 lines) | 126 ms | 209 ms | 79 MiB / 195 MiB |
+| `samples/kitchen-sink.md` (12 KB, 259 lines) | 20.8 ms (min 19.1 ms) | 108.5 ms (min 85.2 ms) | 27.1 MiB / 91.5 MiB |
+| `README.md` (13 KB + 5 `1840x1020` PNGs) | 26.3 ms (min 22.2 ms) | 83.7 ms (min 76.9 ms) | 26.7 MiB / 92.5 MiB |
+| Large Markdown file (260 KB, 6,048 lines) | 28.6 ms (min 25.9 ms) | 91.4 ms (min 86.6 ms) | 36.7 MiB / 101.4 MiB |
+| Very large Markdown file (1.0 MB, 24,195 lines) | 48.2 ms (min 43.8 ms) | 98.6 ms (min 96.5 ms) | 62.0 MiB / 127.4 MiB |
 
-Startup measurements using `--dump-frame` include reading back the rendered frame and writing an uncompressed PPM image to disk. On warm starts, font paths are cached in `~/.cache/escmark/fonts.v1`, and document parsing, syntax highlighting, leading hero-image decoding, and glyph atlas rasterization overlap concurrently with SDL2 window and GPU context initialization.
+On Wayland desktops, EscMark bypasses SDL2 and Mesa OpenGL by talking directly to `libwayland-client`, `xdg-shell`, `wp_fractional_scale_v1`, `wp_viewporter`, `libxkbcommon`, and double-buffered `wl_shm` via the reusable `LiteWayland` library, cutting interactive startup latency by 2x-5x and peak RSS by 51%-71%. On X11 sessions (or with `--backend sdl2`), EscMark falls back automatically to SDL2. On warm starts, font paths are cached in `~/.cache/escmark/fonts.v1`, and document parsing, syntax highlighting, leading hero-image decoding, and glyph atlas rasterization overlap concurrently with compositor startup.
 
 ### Markdown Engine and Image Decoding
 
@@ -154,9 +154,9 @@ dotnet build -c Release
 
 ## Tech Stack and Architecture
 
-EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown parsing uses a custom zero-allocation, SIMD-accelerated CommonMark and GFM parser with zero NuGet dependencies, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`) with an optional `libwebp.so.7` fast path, and the Linux desktop host renders directly with SDL2, FreeType, and Fontconfig without a browser engine or managed UI toolkit.
+EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown parsing uses a custom zero-allocation, SIMD-accelerated CommonMark and GFM parser with zero NuGet dependencies, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`) with an optional `libwebp.so.7` fast path, and the Linux desktop host renders directly via `LiteWayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `libxkbcommon`, and a hardware SIMD 2D compositor) with automatic SDL2 fallback on X11, plus FreeType and Fontconfig without a browser engine or managed UI toolkit.
 
-The solution separates pure Markdown processing, UI-agnostic workbench state, and the Linux desktop host across five projects with strict inward dependencies:
+The solution separates pure Markdown processing, UI-agnostic workbench state, reusable Wayland windowing/rendering, and the Linux desktop host across seven projects with strict inward dependencies:
 
 | Project | Responsibility | Public Entry Point |
 |---|---|---|
@@ -164,7 +164,9 @@ The solution separates pure Markdown processing, UI-agnostic workbench state, an
 | `EscMark.Markdown` | Custom SIMD CommonMark/GFM parser, slab-allocated parallel layout strategies, `ILanguageTokenizer` syntax highlighters, O(1) incremental line highlighting, and GFM table formatting (zero NuGet dependencies) | `MarkdownDocumentFactory` |
 | `EscMark.Workbench.Abstractions` | Host-facing workbench contracts, scoped `WorkbenchCommand` unions, `InputEvent`/`HostEffect`, settings/theme ports, and 9 read-only `I*View` pane contracts | `IWorkbenchFactory`, `IWorkbench` |
 | `EscMark.Workbench` | Domain aggregates (`Workspace`, `OpenDocument`, `EditorPane`, `PreviewPane`, `FindBar`, `DialogOverlay`, `WorkbenchChrome`, `WorkbenchAppearance`, `WorkspaceLayout`), command handlers, and keyboard/pointer routers | `WorkbenchFactory` |
-| `EscMark.Linux` | Native AOT Linux desktop host using SDL2, FreeType, Fontconfig, pure-C# SIMD image codecs, GPU vertex batching, `ISurfaceStyle` strategies, and KDE Konsole theme discovery | `Program` |
+| `LiteWayland.Abstractions` | Reusable, EscMark-independent Wayland/2D surface contracts (`IWindowSurfaceFactory`, `IWindowSurface`, `ISurfaceCanvas`, `WindowEvent`, `WindowOptions`) with zero NuGet dependencies | `IWindowSurfaceFactory`, `IWindowSurface`, `ISurfaceCanvas` |
+| `LiteWayland` | Reusable Native AOT direct `libwayland-client` + `xdg-shell` + `wl_shm` + `libxkbcommon` host and SIMD BGRA8888 2D software compositor (zero NuGet dependencies) | `WaylandSurfaceFactory` |
+| `EscMark.Linux` | Native AOT Linux desktop host composing `LiteWayland` (Wayland SHM and headless offscreen) and SDL2 (X11 fallback) behind `IRenderTarget`, with FreeType, Fontconfig, pure-C# SIMD image codecs, `ISurfaceStyle` strategies, and KDE Konsole theme discovery | `Program` |
 
 ## CLI Usage
 
@@ -178,6 +180,7 @@ Options:
   --theme <name|path>             Built-in palette (rider, rider-light, terminal, terminal-light), Konsole .colorscheme, or WT .json
   --font <family>                 Monospace font family resolved via fontconfig
   --font-size <pt>                Base font size in points (8..36)
+  --backend <mode>                Display backend: auto, wayland, sdl2, or offscreen
   -v, --version                   Show application version
   -h, --help                      Show this help text
 ```

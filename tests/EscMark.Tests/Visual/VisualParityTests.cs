@@ -58,4 +58,28 @@ public sealed class VisualParityTests
         VisualComparisonResult result = VisualFrameRunner.RenderAndCompare(binaryPath, scenarioName, targetFile, extraArgs);
         Assert.True(result.Matched, result.Message ?? $"Visual mismatch on '{scenarioName}'.");
     }
+
+    public static TheoryData<string, string, string[]> CrossBackendScenarios => new()
+    {
+        { "islands-dark", RepoPaths.KitchenSinkPath, ["--backend", "sdl2", "--style", "islands", "--theme", "rider-dark"] },
+        { "table-cell-select", RepoPaths.KitchenSinkPath, ["--backend", "sdl2", "--style", "islands", "--theme", "rider-dark", "--dump-scenario", "table-cell-select"] },
+        { "image-viewer", RepoPaths.ReadmePath, ["--backend", "sdl2", "--style", "islands", "--theme", "rider-dark", "--dump-image"] },
+        { "unsaved", RepoPaths.ReadmePath, ["--backend", "sdl2", "--style", "islands", "--theme", "rider-dark", "--dump-unsaved"] },
+    };
+
+    [Theory]
+    [MemberData(nameof(CrossBackendScenarios))]
+    public void Sdl2BackendMatchesLiteWaylandGoldensWithinRoundingTolerance(string scenarioName, string targetFile, string[] extraArgs)
+    {
+        string? binaryPath = RepoPaths.FindPublishedBinary();
+        Assert.True(binaryPath is not null, "Published escmark binary not found.");
+
+        VisualComparisonResult result = VisualFrameRunner.RenderAndCompare(
+            binaryPath,
+            scenarioName,
+            targetFile,
+            extraArgs,
+            channelToleranceOverride: 4);
+        Assert.True(result.Matched, result.Message ?? $"SDL2 cross-backend mismatch on '{scenarioName}'.");
+    }
 }

@@ -30,7 +30,9 @@ internal static class VisualFrameRunner
         string binaryPath,
         string scenarioName,
         string targetFile,
-        string[] extraArgs)
+        string[] extraArgs,
+        int? channelToleranceOverride = null,
+        double? percentToleranceOverride = null)
     {
         string tempPpm = Path.Combine(Path.GetTempPath(), $"escmark-vis-{scenarioName}-{Guid.NewGuid():N}.ppm");
         try
@@ -134,8 +136,8 @@ internal static class VisualFrameRunner
                 };
             }
 
-            int maxAllowedChannelDelta = ParseEnvInt("ESCMARK_VISUAL_CHANNEL_TOLERANCE", defaultValue: 0);
-            double maxAllowedDiffPercent = ParseEnvDouble("ESCMARK_VISUAL_PERCENT_TOLERANCE", defaultValue: 0.0);
+            int maxAllowedChannelDelta = channelToleranceOverride ?? ParseEnvInt("ESCMARK_VISUAL_CHANNEL_TOLERANCE", defaultValue: 0);
+            double maxAllowedDiffPercent = percentToleranceOverride ?? ParseEnvDouble("ESCMARK_VISUAL_PERCENT_TOLERANCE", defaultValue: 0.0);
 
             int totalPixels = actual.Width * actual.Height;
             int differingPixels = 0;

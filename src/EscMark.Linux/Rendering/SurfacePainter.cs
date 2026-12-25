@@ -1,9 +1,9 @@
 using EscMark.Linux.Abstractions;
+using EscMark.Linux.Abstractions.Rendering;
 using EscMark.Linux.Chrome;
 using EscMark.Linux.Dialogs;
 using EscMark.Linux.Finding;
 using EscMark.Linux.Graphics;
-using EscMark.Linux.Interop;
 using EscMark.Linux.Panes;
 using EscMark.Linux.Styles;
 using EscMark.Linux.Typography;
@@ -75,18 +75,19 @@ internal sealed class SurfacePainter : ISurfacePainter
     }
 
     /// <inheritdoc />
-    public void Paint(nint renderer, GlyphAtlas atlas, IWorkbench workbench)
+    public void Paint(IRenderTarget target, GlyphAtlas atlas, IWorkbench workbench)
     {
+        ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(atlas);
         ArgumentNullException.ThrowIfNull(workbench);
 
         ISurfaceStyle style = SurfaceStyleCatalog.Get(workbench.Appearance.Style);
-        _batch.BeginFrame(renderer, atlas);
+        _batch.BeginFrame(target, atlas);
         _batch.HeavyBoxDrawing = style.HeavyBoxDrawing;
 
         var ctx = new PaintContext
         {
-            Renderer = renderer,
+            RenderTarget = target,
             Atlas = atlas,
             Batch = _batch,
             Workbench = workbench,
@@ -94,8 +95,7 @@ internal sealed class SurfacePainter : ISurfacePainter
         };
 
         RgbaColor backdrop = style.GetBackdropColor(ctx.Palette);
-        SdlBindings.SetRenderDrawColor(renderer, backdrop.Red, backdrop.Green, backdrop.Blue, 255);
-        SdlBindings.RenderClear(renderer);
+        target.Clear(backdrop);
 
         IWorkspaceLayoutView layout = workbench.Layout;
         IChromeView chrome = workbench.Chrome;

@@ -1,4 +1,5 @@
 using EscMark.Linux.Abstractions;
+using EscMark.Linux.Abstractions.Rendering;
 using EscMark.Linux.Typography;
 using EscMark.Workbench.Abstractions;
 using EscMark.Workbench.Abstractions.Settings;
@@ -18,8 +19,8 @@ namespace EscMark.Linux.Graphics;
 /// </summary>
 internal sealed class PaintContext
 {
-    /// <summary>Native SDL2 renderer handle.</summary>
-    public required nint Renderer { get; init; }
+    /// <summary>Active backend render target.</summary>
+    public required IRenderTarget RenderTarget { get; init; }
 
     /// <summary>Glyph, rounded corner mask, and icon atlas.</summary>
     public required GlyphAtlas Atlas { get; init; }

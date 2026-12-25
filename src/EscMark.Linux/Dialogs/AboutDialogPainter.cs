@@ -80,7 +80,7 @@ internal sealed class AboutDialogPainter : IModalPainter
         ReadOnlySpan<(string Key, string Value)> infoRows =
         [
             ("Runtime", metadata.Runtime),
-            ("Renderer", metadata.Renderer),
+            ("Renderer", ctx.RenderTarget.DisplayName),
             ("Platform", OperatingSystem.IsLinux() ? "Linux" : Environment.OSVersion.Platform.ToString()),
             ("License", metadata.License),
         ];

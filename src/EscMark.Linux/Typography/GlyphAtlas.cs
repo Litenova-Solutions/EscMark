@@ -1,13 +1,14 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using EscMark.Linux.Abstractions;
+using EscMark.Linux.Abstractions.Rendering;
 using EscMark.Linux.Interop;
 using EscMark.Workbench.Abstractions.Views.Chrome;
 
 namespace EscMark.Linux.Typography;
 
 /// <summary>
-/// Shelf-packed GPU <c>SDL_Texture</c> glyph, rounded-corner mask, and SDF icon cache.
+/// Shelf-packed glyph, rounded-corner mask, and SDF icon texture cache backed by an <see cref="IRenderTarget"/>.
 /// Supports instant single-upload construction from an off-thread <see cref="PrebakedAtlas"/>.
 /// </summary>
 internal sealed unsafe class GlyphAtlas : IDisposable
@@ -15,6 +16,7 @@ internal sealed unsafe class GlyphAtlas : IDisposable
     private const int AtlasWidth = PrebakedAtlas.AtlasWidth;
     private const int AtlasHeight = PrebakedAtlas.AtlasHeight;
 
+    private readonly IRenderTarget _renderTarget;
     private readonly FontSet _fonts;
     private readonly ShelfPacker _packer;
     private readonly GlyphEntry[] _asciiCache;
@@ -25,24 +27,26 @@ internal sealed unsafe class GlyphAtlas : IDisposable
     private bool _disposed;
 
     /// <summary>
-    /// Creates an atlas texture on <paramref name="renderer"/>, baking corners, icons, and ASCII glyphs in a single upload.
+    /// Creates an atlas texture on <paramref name="renderTarget"/>, baking corners, icons, and ASCII glyphs in a single upload.
     /// </summary>
     public GlyphAtlas(
-        nint renderer,
+        IRenderTarget renderTarget,
         FontSet fonts,
         ISdfIconRasterizer? iconRasterizer = null,
         CornerMaskRasterizer? cornerRasterizer = null)
-        : this(renderer, PrebakedAtlas.BakeForFonts(fonts, iconRasterizer, cornerRasterizer))
+        : this(renderTarget, PrebakedAtlas.BakeForFonts(fonts, iconRasterizer, cornerRasterizer))
     {
     }
 
     /// <summary>
-    /// Creates an atlas texture on <paramref name="renderer"/> from an already CPU-baked <see cref="PrebakedAtlas"/>
-    /// using a single <c>SDL_UpdateTexture</c> call.
+    /// Creates an atlas texture on <paramref name="renderTarget"/> from an already CPU-baked <see cref="PrebakedAtlas"/>
+    /// using a single sub-rectangle upload.
     /// </summary>
-    public GlyphAtlas(nint renderer, PrebakedAtlas prebaked)
+    public GlyphAtlas(IRenderTarget renderTarget, PrebakedAtlas prebaked)
     {
+        ArgumentNullException.ThrowIfNull(renderTarget);
         ArgumentNullException.ThrowIfNull(prebaked);
+        _renderTarget = renderTarget;
         _fonts = prebaked.Fonts;
         _packer = prebaked.Packer;
         _asciiCache = prebaked.AsciiCache;
@@ -54,19 +58,11 @@ internal sealed unsafe class GlyphAtlas : IDisposable
         PillCornerFill = prebaked.PillCornerFill;
         PillCornerStroke = prebaked.PillCornerStroke;
 
-        Texture = SdlBindings.CreateTexture(
-            renderer,
-            SdlBindings.PixelFormatArgb8888,
-            SdlBindings.TextureAccessStatic,
-            AtlasWidth,
-            AtlasHeight);
-
+        Texture = _renderTarget.CreateAtlasTexture(AtlasWidth, AtlasHeight);
         if (Texture == 0)
         {
-            throw new InvalidOperationException("Failed to create SDL glyph atlas texture.");
+            throw new InvalidOperationException("Failed to create glyph atlas texture.");
         }
-
-        SdlBindings.SetTextureBlendMode(Texture, SdlBindings.BlendModeBlend);
 
         uint[]? staging = prebaked.DetachStagingPixels();
         if (staging is not null)
@@ -76,11 +72,7 @@ internal sealed unsafe class GlyphAtlas : IDisposable
                 if (prebaked.StagingMaxY > 0)
                 {
                     int uploadH = Math.Min(AtlasHeight, prebaked.StagingMaxY + 1);
-                    SdlBindings.SdlRect rect = new() { X = 0, Y = 0, W = AtlasWidth, H = uploadH };
-                    fixed (uint* ptr = staging)
-                    {
-                        SdlBindings.UpdateTexture(Texture, &rect, ptr, AtlasWidth * 4);
-                    }
+                    _renderTarget.UpdateAtlasTexture(Texture, 0, 0, AtlasWidth, uploadH, staging.AsSpan(0, AtlasWidth * uploadH));
                 }
             }
             finally
@@ -90,8 +82,14 @@ internal sealed unsafe class GlyphAtlas : IDisposable
         }
     }
 
-    /// <summary>Underlying SDL GPU texture handle.</summary>
+    /// <summary>Underlying render target texture handle.</summary>
     public nint Texture { get; private set; }
+
+    /// <summary>Atlas texture width in pixels.</summary>
+    public int Width => AtlasWidth;
+
+    /// <summary>Atlas texture height in pixels.</summary>
+    public int Height => AtlasHeight;
 
     /// <summary>Associated font faces and cell metrics.</summary>
     public FontSet Fonts => _fonts;
@@ -147,7 +145,7 @@ internal sealed unsafe class GlyphAtlas : IDisposable
         _disposed = true;
         if (Texture != 0)
         {
-            SdlBindings.DestroyTexture(Texture);
+            _renderTarget.DestroyTexture(Texture);
             Texture = 0;
         }
     }
@@ -216,11 +214,7 @@ internal sealed unsafe class GlyphAtlas : IDisposable
 
     private GlyphEntry UploadRegion(int x, int y, int width, int height, int bearingX, int bearingY)
     {
-        SdlBindings.SdlRect destRect = new() { X = x, Y = y, W = width, H = height };
-        fixed (uint* pixelsPtr = _uploadBuffer)
-        {
-            SdlBindings.UpdateTexture(Texture, &destRect, pixelsPtr, width * 4);
-        }
+        _renderTarget.UpdateAtlasTexture(Texture, x, y, width, height, _uploadBuffer.AsSpan(0, width * height));
 
         const float invW = 1f / AtlasWidth;
         const float invH = 1f / AtlasHeight;

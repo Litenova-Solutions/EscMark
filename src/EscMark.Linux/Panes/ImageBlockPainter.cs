@@ -1,6 +1,5 @@
 using EscMark.Linux.Graphics;
 using EscMark.Linux.Imaging;
-using EscMark.Linux.Interop;
 using EscMark.Markdown.Abstractions.Layout;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Workbench.Abstractions.Views.Layout;
@@ -89,11 +88,11 @@ internal sealed class ImageBlockPainter
             {
                 if (bounds.ResolvedLocalPath is { } localPath)
                 {
-                    ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(ctx.Renderer, localPath);
+                    ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(ctx.RenderTarget, localPath);
                     switch (lookup.Status)
                     {
                         case ImageTextureStatus.Ready when lookup.Texture != nint.Zero:
-                            PaintLocalImage(ctx, bounds, lookup.Texture, borderColor, stroke);
+                            PaintLocalImage(ctx, bounds, lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, borderColor, stroke);
                             break;
 
                         case ImageTextureStatus.Loading:
@@ -117,6 +116,8 @@ internal sealed class ImageBlockPainter
         PaintContext ctx,
         ImageVisualBounds bounds,
         nint texture,
+        int srcWidth,
+        int srcHeight,
         RgbaColor borderColor,
         int stroke)
     {
@@ -124,14 +125,7 @@ internal sealed class ImageBlockPainter
         ctx.Batch.AddRect(bounds.ImageRect, ctx.Palette[ColorSlot.Surface].WithAlpha(60));
         ctx.Flush();
 
-        var dstRect = new SdlBindings.SdlRect
-        {
-            X = bounds.ImageRect.X,
-            Y = bounds.ImageRect.Y,
-            W = bounds.ImageRect.Width,
-            H = bounds.ImageRect.Height,
-        };
-        SdlBindings.RenderCopy(ctx.Renderer, texture, nint.Zero, ref dstRect);
+        ctx.RenderTarget.DrawImage(texture, srcWidth, srcHeight, bounds.ImageRect);
 
         ctx.Batch.Reset();
         DrawBorderFrame(ctx, bounds.BoxRect, borderColor, stroke);

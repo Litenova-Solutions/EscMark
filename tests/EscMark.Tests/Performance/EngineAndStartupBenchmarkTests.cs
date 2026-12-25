@@ -97,6 +97,8 @@ public sealed class EngineAndStartupBenchmarkTests
         string lddOut = RunProcess("ldd", [binaryPath], env: null);
         _output.WriteLine(lddOut.Trim());
         Assert.DoesNotContain("libSDL2", lddOut, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("libwayland", lddOut, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("libxkbcommon", lddOut, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("libfreetype", lddOut, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("libfontconfig", lddOut, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("libwebp", lddOut, StringComparison.OrdinalIgnoreCase);
