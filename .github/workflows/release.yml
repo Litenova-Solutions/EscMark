@@ -206,18 +206,28 @@ jobs:
           prerelease: ${{ needs.prepare.outputs.is_prerelease }}
           files: release-assets/*
 
+      - name: Mint GitHub App token for package repository dispatch
+        id: packages-app-token
+        if: ${{ needs.prepare.outputs.is_prerelease == 'false' && vars.PACKAGES_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.PACKAGES_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PACKAGES_APP_PRIVATE_KEY }}
+          owner: Litenova-Solutions
+          repositories: packages
+
       - name: Trigger LiteNova package repository publish
         if: ${{ needs.prepare.outputs.is_prerelease == 'false' }}
         env:
-          PACKAGES_DISPATCH_TOKEN: ${{ secrets.PACKAGES_DISPATCH_TOKEN }}
+          DISPATCH_TOKEN: ${{ steps.packages-app-token.outputs.token || secrets.PACKAGES_DISPATCH_TOKEN }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          if [ -z "${PACKAGES_DISPATCH_TOKEN:-}" ]; then
-            echo "PACKAGES_DISPATCH_TOKEN not configured; packages repo will sync on schedule or manual dispatch."
+          if [ -z "${DISPATCH_TOKEN:-}" ]; then
+            echo "Neither PACKAGES_APP_CLIENT_ID/PACKAGES_APP_PRIVATE_KEY nor PACKAGES_DISPATCH_TOKEN is configured; packages repo will sync on schedule or manual dispatch."
             exit 0
           fi
           curl -fsSL -X POST \
             -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${PACKAGES_DISPATCH_TOKEN}" \
+            -H "Authorization: Bearer ${DISPATCH_TOKEN}" \
             https://api.github.com/repos/Litenova-Solutions/packages/dispatches \
             -d "{\"event_type\":\"publish-release\",\"client_payload\":{\"repo\":\"${GITHUB_REPOSITORY}\",\"tag\":\"${TAG}\"}}"
