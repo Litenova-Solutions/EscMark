@@ -85,7 +85,7 @@ internal sealed class WaylandEventLoop
         _effectExecutor.Execute(_workbench.DrainEffects(), _surface);
         _surface.DrainDecodedImages();
         _workbench.IsRepaintRequired = true;
-        RenderIfDirty();
+        RenderIfDirty(ignoreFramePacing: true);
     }
 
     /// <summary>Renders a single frame and writes it as a binary PPM image.</summary>
@@ -95,12 +95,12 @@ internal sealed class WaylandEventLoop
         ArgumentException.ThrowIfNullOrWhiteSpace(ppmPath);
         _surface.DrainDecodedImages();
         _workbench.IsRepaintRequired = true;
-        RenderIfDirty();
+        RenderIfDirty(ignoreFramePacing: true);
 
         if (_surface.WaitForPendingImages(TimeSpan.FromSeconds(5)))
         {
             _workbench.IsRepaintRequired = true;
-            RenderIfDirty();
+            RenderIfDirty(ignoreFramePacing: true);
         }
 
         _dumpWriter.WritePpm(_surface.RenderTarget, ppmPath);
@@ -239,14 +239,15 @@ internal sealed class WaylandEventLoop
             || _workbench.Chrome.Mode is SessionMode.EditInsert or SessionMode.Command or SessionMode.Search;
     }
 
-    private void RenderIfDirty()
+    private void RenderIfDirty(bool ignoreFramePacing = false)
     {
-        if (!_workbench.IsRepaintRequired || _surface.Atlas is null)
+        if (!_workbench.IsRepaintRequired || _surface.Atlas is null || (!ignoreFramePacing && _surface.WindowSurface.IsFramePending))
         {
             return;
         }
 
         _workbench.IsRepaintRequired = false;
+        _surface.WindowSurface.PrepareFrame();
         _painter.Paint(_surface.RenderTarget, _surface.Atlas, _workbench);
         _surface.RenderTarget.Present();
     }

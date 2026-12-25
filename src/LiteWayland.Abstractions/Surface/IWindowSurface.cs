@@ -25,6 +25,17 @@ public interface IWindowSurface : IDisposable
     /// <summary>Whether the window is currently maximized.</summary>
     bool IsMaximized { get; }
 
+    /// <summary>
+    /// Whether the compositor has not yet signaled readiness for the next frame via its frame pacing callback.
+    /// Interactive event loops should coalesce input and defer redraws while this is <see langword="true"/>.
+    /// </summary>
+    bool IsFramePending { get; }
+
+    /// <summary>
+    /// Acquires a guaranteed-free backbuffer from the surface pool and binds <see cref="Canvas"/> to it before drawing a frame.
+    /// </summary>
+    void PrepareFrame();
+
     /// <summary>Registers a hit-test classifier used for borderless client-side window dragging and edge resizing.</summary>
     /// <param name="classifier">Callback classifying logical coordinates (x, y, logicalWidth, logicalHeight) into a <see cref="WindowHitRegion"/>, or <see langword="null"/> to disable.</param>
     void SetHitTestClassifier(Func<int, int, int, int, WindowHitRegion>? classifier);

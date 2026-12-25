@@ -62,6 +62,14 @@ internal sealed class OffscreenWindowSurface : IWindowSurface
     /// <summary>Whether the window is currently maximized.</summary>
     public bool IsMaximized { get; private set; }
 
+    /// <inheritdoc />
+    public bool IsFramePending => false;
+
+    /// <inheritdoc />
+    public void PrepareFrame()
+    {
+    }
+
     /// <summary>Current window title text.</summary>
     internal string Title => _title;
 

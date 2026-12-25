@@ -11,7 +11,8 @@ namespace LiteWayland.Wayland;
 /// </summary>
 internal sealed unsafe class ShmBufferPool : IDisposable
 {
-    private const int SlotCount = 2;
+    private const int InitialSlotCount = 2;
+    private const int MaxSlotCount = 4;
 
     private readonly nint _wlShm;
     private readonly nint[] _buffers;
@@ -22,6 +23,7 @@ internal sealed unsafe class ShmBufferPool : IDisposable
     private readonly bool[] _busy;
     private readonly GCHandle _selfHandle;
 
+    private int _allocatedSlots;
     private int _currentIndex;
     private bool _disposed;
 
@@ -30,13 +32,13 @@ internal sealed unsafe class ShmBufferPool : IDisposable
     public ShmBufferPool(nint wlShm)
     {
         _wlShm = wlShm;
-        _buffers = new nint[SlotCount];
-        _pools = new nint[SlotCount];
-        _mappings = new nint[SlotCount];
-        _fileDescriptors = new int[SlotCount];
-        _byteSizes = new int[SlotCount];
-        _busy = new bool[SlotCount];
-        for (int i = 0; i < SlotCount; i++)
+        _buffers = new nint[MaxSlotCount];
+        _pools = new nint[MaxSlotCount];
+        _mappings = new nint[MaxSlotCount];
+        _fileDescriptors = new int[MaxSlotCount];
+        _byteSizes = new int[MaxSlotCount];
+        _busy = new bool[MaxSlotCount];
+        for (int i = 0; i < MaxSlotCount; i++)
         {
             _fileDescriptors[i] = -1;
         }
@@ -56,13 +58,13 @@ internal sealed unsafe class ShmBufferPool : IDisposable
 
     /// <summary>Pixel pointer of the currently acquired backbuffer, or null when none is acquired.</summary>
     public uint* CurrentPixels =>
-        _disposed == false && _currentIndex >= 0 && _currentIndex < SlotCount
+        _disposed == false && _currentIndex >= 0 && _currentIndex < MaxSlotCount
             ? _mappings[_currentIndex] != 0 ? (uint*)_mappings[_currentIndex] : null
             : null;
 
     /// <summary>
-    /// Ensures two backbuffer slots exist at the given size. Calling with the
-    /// current size while both buffers are valid is a no-op.
+    /// Ensures at least two backbuffer slots exist at the given size. Calling with the
+    /// current size while buffers are valid is a no-op.
     /// </summary>
     /// <param name="width">Backbuffer width in pixels.</param>
     /// <param name="height">Backbuffer height in pixels.</param>
@@ -73,7 +75,7 @@ internal sealed unsafe class ShmBufferPool : IDisposable
             return;
         }
 
-        if (Width == width && Height == height && _buffers[0] != 0 && _buffers[SlotCount - 1] != 0)
+        if (Width == width && Height == height && _allocatedSlots >= InitialSlotCount && _buffers[0] != 0)
         {
             return;
         }
@@ -87,7 +89,7 @@ internal sealed unsafe class ShmBufferPool : IDisposable
         int byteSize = (int)byteSizeLong;
         int strideBytes = width * 4;
 
-        for (int i = 0; i < SlotCount; i++)
+        for (int i = 0; i < MaxSlotCount; i++)
         {
             DestroySlot(i);
         }
@@ -95,37 +97,43 @@ internal sealed unsafe class ShmBufferPool : IDisposable
         Width = width;
         Height = height;
         StridePixels = width;
+        _allocatedSlots = 0;
         _currentIndex = -1;
 
-        for (int i = 0; i < SlotCount; i++)
+        for (int i = 0; i < InitialSlotCount; i++)
         {
             AllocateSlot(i, width, height, strideBytes, byteSize);
+            if (_buffers[i] != 0)
+            {
+                _allocatedSlots = i + 1;
+            }
         }
     }
 
     /// <summary>
-    /// Acquires a free backbuffer in round-robin order. When every slot is
-    /// busy, slot 0 is returned so rendering never deadlocks.
+    /// Acquires a guaranteed-free (non-busy) backbuffer in round-robin order, growing the pool
+    /// up to <see cref="MaxSlotCount"/> slots on demand so a compositor-owned buffer is never overwritten.
+    /// Returns <see langword="false"/> only when all <see cref="MaxSlotCount"/> slots are simultaneously busy.
     /// </summary>
     /// <param name="wlBuffer">The acquired <c>wl_buffer</c> proxy on success.</param>
     /// <param name="pixels">First pixel of the acquired backbuffer on success.</param>
     /// <param name="stridePixels">Stride of the acquired backbuffer in pixels.</param>
-    /// <returns>True when a backbuffer was acquired.</returns>
-    public bool TryAcquireBackBuffer(out nint wlBuffer, out uint* pixels, out int stridePixels)
+    /// <returns><see langword="true"/> when a free backbuffer was acquired; <see langword="false"/> when all slots are busy.</returns>
+    public bool TryAcquireFreeBackBuffer(out nint wlBuffer, out uint* pixels, out int stridePixels)
     {
         wlBuffer = 0;
         pixels = null;
         stridePixels = StridePixels;
 
-        if (_disposed || Width <= 0 || Height <= 0)
+        if (_disposed || Width <= 0 || Height <= 0 || _allocatedSlots <= 0)
         {
             return false;
         }
 
         int chosen = -1;
-        for (int offset = 0; offset < SlotCount; offset++)
+        for (int offset = 0; offset < _allocatedSlots; offset++)
         {
-            int candidate = (_currentIndex + 1 + offset) % SlotCount;
+            int candidate = (_currentIndex + 1 + offset) % _allocatedSlots;
             if (_buffers[candidate] != 0 && _busy[candidate] == false)
             {
                 chosen = candidate;
@@ -133,19 +141,17 @@ internal sealed unsafe class ShmBufferPool : IDisposable
             }
         }
 
-        if (chosen < 0 && _buffers[0] != 0)
+        if (chosen < 0 && _allocatedSlots < MaxSlotCount)
         {
-            chosen = 0;
-        }
-
-        if (chosen < 0)
-        {
-            for (int i = 0; i < SlotCount; i++)
+            int newSlot = _allocatedSlots;
+            long byteSizeLong = (long)Width * Height * 4;
+            if (byteSizeLong > 0 && byteSizeLong <= int.MaxValue)
             {
-                if (_buffers[i] != 0)
+                AllocateSlot(newSlot, Width, Height, Width * 4, (int)byteSizeLong);
+                if (_buffers[newSlot] != 0)
                 {
-                    chosen = i;
-                    break;
+                    _allocatedSlots = newSlot + 1;
+                    chosen = newSlot;
                 }
             }
         }
@@ -165,7 +171,7 @@ internal sealed unsafe class ShmBufferPool : IDisposable
     /// <summary>Marks the currently acquired slot busy after it has been attached and committed.</summary>
     public void MarkCurrentBusy()
     {
-        if (_disposed || _currentIndex < 0 || _currentIndex >= SlotCount)
+        if (_disposed || _currentIndex < 0 || _currentIndex >= MaxSlotCount)
         {
             return;
         }
@@ -184,7 +190,7 @@ internal sealed unsafe class ShmBufferPool : IDisposable
         _disposed = true;
         GC.SuppressFinalize(this);
 
-        for (int i = 0; i < SlotCount; i++)
+        for (int i = 0; i < MaxSlotCount; i++)
         {
             DestroySlot(i);
         }
@@ -192,6 +198,7 @@ internal sealed unsafe class ShmBufferPool : IDisposable
         Width = 0;
         Height = 0;
         StridePixels = 0;
+        _allocatedSlots = 0;
         _currentIndex = -1;
 
         if (_selfHandle.IsAllocated)
@@ -370,7 +377,10 @@ internal sealed unsafe class ShmBufferPool : IDisposable
             return 0;
         }
 
-        self._busy[slotIndex] = false;
+        if (self._buffers[slotIndex] == (nint)target)
+        {
+            self._busy[slotIndex] = false;
+        }
         return 0;
     }
 }

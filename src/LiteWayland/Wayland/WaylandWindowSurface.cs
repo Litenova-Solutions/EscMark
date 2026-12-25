@@ -23,6 +23,7 @@ internal sealed unsafe class WaylandWindowSurface : IWindowSurface
     private const int TargetPointer = 8;
     private const int TargetKeyboard = 9;
     private const int TargetDecoration = 10;
+    private const int TargetFrameCallback = 11;
 
     private readonly Queue<WindowEvent> _events = new();
     private readonly Lock _eventLock = new();
@@ -58,6 +59,8 @@ internal sealed unsafe class WaylandWindowSurface : IWindowSurface
 
     private ShmBufferPool? _shmPool;
     private nint _currentWlBuffer;
+    private nint _frameCallback;
+    private bool _framePrepared;
     private WaylandClipboard? _clipboard;
     private WaylandCursorController? _cursorController;
 
@@ -144,6 +147,77 @@ internal sealed unsafe class WaylandWindowSurface : IWindowSurface
 
     /// <inheritdoc />
     public bool IsMaximized => _isMaximized;
+
+    /// <inheritdoc />
+    public bool IsFramePending => _frameCallback != 0;
+
+    /// <inheritdoc />
+    public void PrepareFrame()
+    {
+        if (_disposed || _shmPool is null)
+        {
+            return;
+        }
+
+        if (_needsBufferRebind)
+        {
+            ReallocateAndBindBackbuffer();
+        }
+
+        if (_framePrepared && _currentWlBuffer != 0)
+        {
+            return;
+        }
+
+        if (_display != 0)
+        {
+            WaylandBindings.DisplayDispatchPending(_display);
+        }
+
+        if (AcquireAndBindFreeBackbuffer())
+        {
+            return;
+        }
+
+        // All 4 pool slots are still held by the compositor: wait briefly for wl_buffer.release
+        // so we never mutate pixels currently being scanned out.
+        long deadlineMs = Environment.TickCount64 + 100;
+        while (!_disposed && Environment.TickCount64 < deadlineMs)
+        {
+            if (_display != 0)
+            {
+                if (WaylandBindings.DisplayPrepareRead(_display) == 0)
+                {
+                    WaylandBindings.DisplayFlush(_display);
+                    LibcBindings.PollFd pfd = new()
+                    {
+                        Fd = WaylandBindings.DisplayGetFd(_display),
+                        Events = LibcBindings.PollIn,
+                    };
+                    if (LibcBindings.Poll(&pfd, 1, 8) > 0 && (pfd.Revents & LibcBindings.PollIn) != 0)
+                    {
+                        if (WaylandBindings.DisplayReadEvents(_display) == 0)
+                        {
+                            WaylandBindings.DisplayDispatchPending(_display);
+                        }
+                    }
+                    else
+                    {
+                        WaylandBindings.DisplayCancelRead(_display);
+                    }
+                }
+                else
+                {
+                    WaylandBindings.DisplayDispatchPending(_display);
+                }
+            }
+
+            if (AcquireAndBindFreeBackbuffer())
+            {
+                return;
+            }
+        }
+    }
 
     /// <inheritdoc />
     public void SetHitTestClassifier(Func<int, int, int, int, WindowHitRegion>? classifier)
@@ -290,12 +364,7 @@ internal sealed unsafe class WaylandWindowSurface : IWindowSurface
             return;
         }
 
-        if (_needsBufferRebind)
-        {
-            ReallocateAndBindBackbuffer();
-        }
-
-        if (_currentWlBuffer == 0)
+        if (!_framePrepared || _currentWlBuffer == 0)
         {
             return;
         }
@@ -308,6 +377,19 @@ internal sealed unsafe class WaylandWindowSurface : IWindowSurface
         }
 
         ApplyViewportOrScale();
+
+        // Request compositor VSync pacing callback before commit so continuous scrolling/motion
+        // coalesces cleanly to the display refresh rate with zero mid-scanout tearing or flashing.
+        if (_frameCallback == 0)
+        {
+            Span<WaylandBindings.WlArgument> frameArgs = stackalloc WaylandBindings.WlArgument[1];
+            frameArgs[0].O = 0;
+            _frameCallback = WaylandBindings.MarshalArgs(_surface, 3u, _tables.WlCallback, 1u, 0u, frameArgs);
+            if (_frameCallback != 0)
+            {
+                AttachDispatcher(_frameCallback, TargetFrameCallback);
+            }
+        }
 
         // wl_surface.attach(buffer, 0, 0) - opcode 1
         Span<WaylandBindings.WlArgument> attachArgs = stackalloc WaylandBindings.WlArgument[3];
@@ -338,14 +420,9 @@ internal sealed unsafe class WaylandWindowSurface : IWindowSurface
         // wl_surface.commit - opcode 6
         WaylandBindings.MarshalVoid(_surface, 6u);
         _shmPool.MarkCurrentBusy();
+        _framePrepared = false;
+        _currentWlBuffer = 0;
         WaylandBindings.DisplayFlush(_display);
-
-        // Bind next free backbuffer for upcoming draw calls
-        if (_shmPool.TryAcquireBackBuffer(out nint nextBuffer, out uint* nextPixels, out int nextStride))
-        {
-            _currentWlBuffer = nextBuffer;
-            _canvas.BindUnmanagedBuffer(nextPixels, _physicalWidth, _physicalHeight, nextStride);
-        }
     }
 
     /// <inheritdoc />
@@ -453,6 +530,7 @@ internal sealed unsafe class WaylandWindowSurface : IWindowSurface
         _shmPool?.Dispose();
         _keyboard.Dispose();
 
+        DestroyProxy(ref _frameCallback, releaseOpcode: 0u, hasDestructor: false);
         DestroyProxy(ref _pointer, releaseOpcode: 1u, hasDestructor: _seatVersion >= 3u);
         DestroyProxy(ref _keyboardProxy, releaseOpcode: 0u, hasDestructor: _seatVersion >= 3u);
         DestroyProxy(ref _decoration, releaseOpcode: 0u, hasDestructor: true);
@@ -620,20 +698,65 @@ internal sealed unsafe class WaylandWindowSurface : IWindowSurface
             return;
         }
 
+        DestroyProxy(ref _frameCallback, releaseOpcode: 0u, hasDestructor: false);
         _physicalWidth = Math.Max(1, (int)MathF.Round(_logicalWidth * _dpiScale));
         _physicalHeight = Math.Max(1, (int)MathF.Round(_logicalHeight * _dpiScale));
         _shmPool.EnsureSize(_physicalWidth, _physicalHeight);
-        if (_shmPool.TryAcquireBackBuffer(out nint wlBuffer, out uint* pixels, out int stride))
+        UpdateOpaqueRegion();
+        _framePrepared = false;
+        _currentWlBuffer = 0;
+        _ = AcquireAndBindFreeBackbuffer();
+        _needsBufferRebind = false;
+    }
+
+    private bool AcquireAndBindFreeBackbuffer()
+    {
+        if (_shmPool is null)
         {
-            _currentWlBuffer = wlBuffer;
-            _canvas.BindUnmanagedBuffer(pixels, _physicalWidth, _physicalHeight, stride);
-        }
-        else
-        {
-            _currentWlBuffer = 0;
+            return false;
         }
 
-        _needsBufferRebind = false;
+        if (_shmPool.TryAcquireFreeBackBuffer(out nint wlBuffer, out uint* pixels, out int stride))
+        {
+            _currentWlBuffer = wlBuffer;
+            _framePrepared = true;
+            _canvas.BindUnmanagedBuffer(pixels, _physicalWidth, _physicalHeight, stride);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void UpdateOpaqueRegion()
+    {
+        if (_compositor == 0 || _surface == 0 || _tables.WlRegion == null)
+        {
+            return;
+        }
+
+        Span<WaylandBindings.WlArgument> createArgs = stackalloc WaylandBindings.WlArgument[1];
+        createArgs[0].O = 0;
+        nint region = WaylandBindings.MarshalArgs(_compositor, 1u, _tables.WlRegion, 1u, 0u, createArgs);
+        if (region == 0)
+        {
+            return;
+        }
+
+        // wl_region.add(0, 0, logicalWidth, logicalHeight) - opcode 1
+        Span<WaylandBindings.WlArgument> addArgs = stackalloc WaylandBindings.WlArgument[4];
+        addArgs[0].I = 0;
+        addArgs[1].I = 0;
+        addArgs[2].I = _logicalWidth;
+        addArgs[3].I = _logicalHeight;
+        WaylandBindings.MarshalArgs(region, 1u, null, 1u, 0u, addArgs);
+
+        // wl_surface.set_opaque_region(region) - opcode 4
+        Span<WaylandBindings.WlArgument> setArgs = stackalloc WaylandBindings.WlArgument[1];
+        setArgs[0].O = region;
+        WaylandBindings.MarshalArgs(_surface, 4u, null, WaylandBindings.ProxyGetVersion(_surface), 0u, setArgs);
+
+        // wl_region.destroy - opcode 0
+        WaylandBindings.MarshalVoid(region, 0u, WaylandBindings.MarshalFlagDestroy);
     }
 
     private void ApplyViewportOrScale()
@@ -716,9 +839,28 @@ internal sealed unsafe class WaylandWindowSurface : IWindowSurface
                 break;
             case TargetDecoration:
                 break;
+            case TargetFrameCallback:
+                self.HandleFrameCallbackEvent((nint)target, opcode);
+                break;
         }
 
         return 0;
+    }
+
+    private void HandleFrameCallbackEvent(nint callbackProxy, uint opcode)
+    {
+        if (opcode != 0u)
+        {
+            return;
+        }
+
+        if (_frameCallback == callbackProxy)
+        {
+            _frameCallback = 0;
+        }
+
+        WaylandBindings.ProxyDestroy(callbackProxy);
+        EnqueueEvent(new WindowEvent.Wakeup());
     }
 
     private void HandleRegistryEvent(uint opcode, WaylandBindings.WlArgument* args)
@@ -997,6 +1139,11 @@ internal sealed unsafe class WaylandWindowSurface : IWindowSurface
                 else if (args[1].U == WaylandProtocolTables.AxisHorizontalScroll)
                 {
                     _pendingScrollH += (float)(val / 15.0);
+                }
+
+                if (_seatVersion < 5u)
+                {
+                    FlushPendingScroll();
                 }
 
                 break;

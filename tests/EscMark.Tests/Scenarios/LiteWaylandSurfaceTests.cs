@@ -99,6 +99,43 @@ public sealed class LiteWaylandSurfaceTests
         Assert.IsType<WindowEvent.Wakeup>(ev);
     }
 
+    [Fact]
+    public void WaylandWindowFramePacingAndBufferReuseWorkWithoutStalling()
+    {
+        IWindowSurfaceFactory factory = WaylandSurfaceFactory.CreateDefault();
+        if (!factory.IsWaylandAvailable
+            || string.Equals(Environment.GetEnvironmentVariable("SDL_VIDEODRIVER"), "dummy", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        using IWindowSurface surface = factory.CreateWaylandWindow(new WindowOptions
+        {
+            Title = "LiteWayland Pacing Test",
+            AppId = "escmark-test",
+            LogicalWidth = 400,
+            LogicalHeight = 300,
+        });
+
+        Assert.False(surface.IsFramePending);
+
+        for (int frame = 0; frame < 6; frame++)
+        {
+            surface.PrepareFrame();
+            surface.Canvas.Clear(new SurfaceColor((byte)(30 + (frame * 15)), 40, 50, 255));
+            surface.Present();
+            Assert.True(surface.IsFramePending);
+
+            long deadline = Environment.TickCount64 + 500;
+            while (surface.IsFramePending && Environment.TickCount64 < deadline)
+            {
+                surface.WaitEvent(50, out _);
+            }
+
+            Assert.False(surface.IsFramePending);
+        }
+    }
+
     private static void AssertPixel(byte[] rgb, int width, int x, int y, byte r, byte g, byte b)
     {
         int i = ((y * width) + x) * 3;
