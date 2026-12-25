@@ -70,6 +70,17 @@ internal sealed class CliOptionsParser
                     errorMessage = null;
                     return true;
 
+                case "-v":
+                case "--version":
+                    options = new CliOptions
+                    {
+                        ShowVersion = true,
+                        TargetPath = targetPath,
+                        MaxFileSizeBytes = maxFileSizeBytes,
+                    };
+                    errorMessage = null;
+                    return true;
+
                 case "--max-file-size":
                     if (!TryReadValue(args, ref i, arg, out string? sizeValue, out errorMessage))
                     {
@@ -290,6 +301,7 @@ internal sealed class CliOptionsParser
         output.WriteLine("  --theme <name|path>             Built-in palette (rider, rider-light, terminal, terminal-light), Konsole .colorscheme, or WT .json");
         output.WriteLine("  --font <family>                 Monospace font family resolved via fontconfig");
         output.WriteLine($"  --font-size <pt>                Base font size in points ({WorkbenchMetrics.MinFontSizePoints}..{WorkbenchMetrics.MaxFontSizePoints})");
+        output.WriteLine("  -v, --version                   Show application version");
         output.WriteLine("  -h, --help                      Show this help text");
     }
 

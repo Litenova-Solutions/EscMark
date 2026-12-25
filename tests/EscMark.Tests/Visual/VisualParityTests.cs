@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using EscMark.Tests.Fixtures;
+using EscMark.Tests.Scenarios;
 using Xunit;
 
 namespace EscMark.Tests.Visual;
@@ -20,6 +22,29 @@ public sealed class VisualParityTests
         { "table-cell-select", RepoPaths.KitchenSinkPath, ["--style", "islands", "--theme", "rider-dark", "--dump-scenario", "table-cell-select"] },
         { "split-sync", RepoPaths.KitchenSinkPath, ["--style", "islands", "--theme", "rider-dark", "--dump-scenario", "split-sync"] },
     };
+
+    [Fact]
+    public void PublishedNativeAotBinaryReportsMatchingVersion()
+    {
+        string? binaryPath = RepoPaths.FindPublishedBinary();
+        Assert.True(binaryPath is not null, "Published escmark binary not found.");
+
+        string expectedVersion = VersionConsistencyTests.ReadDirectoryBuildPropsVersion();
+        var psi = new ProcessStartInfo
+        {
+            FileName = binaryPath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.ArgumentList.Add("--version");
+
+        using Process? proc = Process.Start(psi);
+        Assert.NotNull(proc);
+        string stdout = proc.StandardOutput.ReadToEnd().Trim();
+        Assert.True(proc.WaitForExit(10_000) && proc.ExitCode == 0);
+        Assert.Equal($"EscMark {expectedVersion}", stdout);
+    }
 
     [Theory]
     [MemberData(nameof(Scenarios))]

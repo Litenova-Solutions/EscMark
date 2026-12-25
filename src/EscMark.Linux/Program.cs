@@ -57,6 +57,12 @@ internal static class Program
             return 0;
         }
 
+        if (options.ShowVersion)
+        {
+            Console.WriteLine($"{AppMetadata.Current.Name} {AppMetadata.Current.Version}");
+            return 0;
+        }
+
         KonsoleProfileSettings konsole = options.IgnoreSavedSettings
             ? new KonsoleProfileSettings()
             : new KonsoleProfileDiscovery(fileSystem, environment).Discover();

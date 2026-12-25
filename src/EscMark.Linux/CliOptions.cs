@@ -11,6 +11,9 @@ internal sealed class CliOptions
     /// <summary>Gets a value indicating whether to print usage information and exit.</summary>
     public bool ShowHelp { get; init; }
 
+    /// <summary>Gets a value indicating whether to print the application version and exit.</summary>
+    public bool ShowVersion { get; init; }
+
     /// <summary>Gets the initial file or workspace directory path.</summary>
     public required string TargetPath { get; init; }
 

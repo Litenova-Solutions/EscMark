@@ -7,7 +7,7 @@ namespace EscMark.Workbench.Abstractions.Settings;
 /// </summary>
 public sealed class AppMetadata
 {
-    private const string FallbackVersion = "0.1.0";
+    private const string FallbackVersion = "0.0.0-dev";
 
     /// <summary>Product display name.</summary>
     public required string Name { get; init; }
