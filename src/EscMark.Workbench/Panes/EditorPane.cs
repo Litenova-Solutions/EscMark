@@ -110,7 +110,16 @@ internal sealed class EditorPane : IEditorPaneView
         }
 
         int columns = _layout.GetEditorColumns(buffer.LineCount, _appearance.ShowLineNumbers);
-        _document.EditorWrap.EnsureUpdated(buffer, _document.MarkdownDocument, columns, _appearance.EditorWordWrap, _appearance.ScrollEditorTables);
+        _document.EditorWrap.EnsureUpdated(
+            buffer,
+            _document.MarkdownDocument,
+            columns,
+            _appearance.EditorWordWrap,
+            _appearance.ScrollEditorTables,
+            buffer.LastEditStartLine,
+            buffer.LastEditOldLineCount,
+            buffer.LastEditNewLineCount,
+            buffer.LastEditMayAffectTables);
     }
 
     /// <summary>Computes the maximum vertical scroll offset in physical pixels.</summary>

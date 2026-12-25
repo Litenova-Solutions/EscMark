@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using EscMark.Linux.Interop;
 using EscMark.Markdown.Abstractions.Styling;
 
@@ -38,11 +39,6 @@ internal sealed unsafe class VertexBuffer
     }
 
     /// <summary>Queues a solid RGBA rectangle.</summary>
-    /// <param name="x">Left coordinate in physical pixels.</param>
-    /// <param name="y">Top coordinate in physical pixels.</param>
-    /// <param name="w">Width in physical pixels.</param>
-    /// <param name="h">Height in physical pixels.</param>
-    /// <param name="color">Fill color.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void AddSolidQuad(float x, float y, float w, float h, RgbaColor color)
     {
@@ -51,28 +47,26 @@ internal sealed unsafe class VertexBuffer
             return;
         }
 
-        EnsureCapacity(4, 6);
+        if (_vertexCount + 4 > _vertices.Length || _indexCount + 6 > _indices.Length)
+        {
+            Grow();
+        }
+
         int baseIdx = _vertexCount;
         SdlBindings.SdlColor c = new() { R = color.Red, G = color.Green, B = color.Blue, A = color.Alpha };
+        ref SdlBindings.SdlVertex v = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_vertices), baseIdx);
+        float x1 = x + w;
+        float y1 = y + h;
 
-        _vertices[baseIdx] = new SdlBindings.SdlVertex { Position = new() { X = x, Y = y }, Color = c };
-        _vertices[baseIdx + 1] = new SdlBindings.SdlVertex { Position = new() { X = x + w, Y = y }, Color = c };
-        _vertices[baseIdx + 2] = new SdlBindings.SdlVertex { Position = new() { X = x + w, Y = y + h }, Color = c };
-        _vertices[baseIdx + 3] = new SdlBindings.SdlVertex { Position = new() { X = x, Y = y + h }, Color = c };
+        v = new SdlBindings.SdlVertex { Position = new() { X = x, Y = y }, Color = c };
+        Unsafe.Add(ref v, 1) = new SdlBindings.SdlVertex { Position = new() { X = x1, Y = y }, Color = c };
+        Unsafe.Add(ref v, 2) = new SdlBindings.SdlVertex { Position = new() { X = x1, Y = y1 }, Color = c };
+        Unsafe.Add(ref v, 3) = new SdlBindings.SdlVertex { Position = new() { X = x, Y = y1 }, Color = c };
 
         WriteQuadIndices(baseIdx);
     }
 
     /// <summary>Queues a textured quad with arbitrary UV orientation.</summary>
-    /// <param name="x0">Left coordinate.</param>
-    /// <param name="y0">Top coordinate.</param>
-    /// <param name="x1">Right coordinate.</param>
-    /// <param name="y1">Bottom coordinate.</param>
-    /// <param name="u0">Left texture coordinate.</param>
-    /// <param name="v0">Top texture coordinate.</param>
-    /// <param name="u1">Right texture coordinate.</param>
-    /// <param name="v1">Bottom texture coordinate.</param>
-    /// <param name="color">Tint color.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void AddTexturedQuad(
         float x0,
@@ -85,21 +79,24 @@ internal sealed unsafe class VertexBuffer
         float v1,
         RgbaColor color)
     {
-        EnsureCapacity(4, 6);
+        if (_vertexCount + 4 > _vertices.Length || _indexCount + 6 > _indices.Length)
+        {
+            Grow();
+        }
+
         int baseIdx = _vertexCount;
         SdlBindings.SdlColor c = new() { R = color.Red, G = color.Green, B = color.Blue, A = color.Alpha };
+        ref SdlBindings.SdlVertex v = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_vertices), baseIdx);
 
-        _vertices[baseIdx] = new SdlBindings.SdlVertex { Position = new() { X = x0, Y = y0 }, Color = c, TexCoord = new() { X = u0, Y = v0 } };
-        _vertices[baseIdx + 1] = new SdlBindings.SdlVertex { Position = new() { X = x1, Y = y0 }, Color = c, TexCoord = new() { X = u1, Y = v0 } };
-        _vertices[baseIdx + 2] = new SdlBindings.SdlVertex { Position = new() { X = x1, Y = y1 }, Color = c, TexCoord = new() { X = u1, Y = v1 } };
-        _vertices[baseIdx + 3] = new SdlBindings.SdlVertex { Position = new() { X = x0, Y = y1 }, Color = c, TexCoord = new() { X = u0, Y = v1 } };
+        v = new SdlBindings.SdlVertex { Position = new() { X = x0, Y = y0 }, Color = c, TexCoord = new() { X = u0, Y = v0 } };
+        Unsafe.Add(ref v, 1) = new SdlBindings.SdlVertex { Position = new() { X = x1, Y = y0 }, Color = c, TexCoord = new() { X = u1, Y = v0 } };
+        Unsafe.Add(ref v, 2) = new SdlBindings.SdlVertex { Position = new() { X = x1, Y = y1 }, Color = c, TexCoord = new() { X = u1, Y = v1 } };
+        Unsafe.Add(ref v, 3) = new SdlBindings.SdlVertex { Position = new() { X = x0, Y = y1 }, Color = c, TexCoord = new() { X = u0, Y = v1 } };
 
         WriteQuadIndices(baseIdx);
     }
 
     /// <summary>Submits all queued geometry to <paramref name="renderer"/> using <paramref name="texture"/> and resets counts.</summary>
-    /// <param name="renderer">Native SDL2 renderer handle.</param>
-    /// <param name="texture">Native SDL2 texture handle, or zero for solid untextured geometry.</param>
     public void Flush(nint renderer, nint texture)
     {
         if (_indexCount <= 0)
@@ -116,27 +113,30 @@ internal sealed unsafe class VertexBuffer
         Reset();
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void WriteQuadIndices(int baseIdx)
     {
-        _indices[_indexCount] = baseIdx;
-        _indices[_indexCount + 1] = baseIdx + 1;
-        _indices[_indexCount + 2] = baseIdx + 2;
-        _indices[_indexCount + 3] = baseIdx;
-        _indices[_indexCount + 4] = baseIdx + 2;
-        _indices[_indexCount + 5] = baseIdx + 3;
+        ref int idx = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_indices), _indexCount);
+        idx = baseIdx;
+        Unsafe.Add(ref idx, 1) = baseIdx + 1;
+        Unsafe.Add(ref idx, 2) = baseIdx + 2;
+        Unsafe.Add(ref idx, 3) = baseIdx;
+        Unsafe.Add(ref idx, 4) = baseIdx + 2;
+        Unsafe.Add(ref idx, 5) = baseIdx + 3;
 
         _vertexCount += 4;
         _indexCount += 6;
     }
 
-    private void EnsureCapacity(int addVertices, int addIndices)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void Grow()
     {
-        if (_vertexCount + addVertices > _vertices.Length)
+        if (_vertexCount + 4 > _vertices.Length)
         {
             Array.Resize(ref _vertices, _vertices.Length * 2);
         }
 
-        if (_indexCount + addIndices > _indices.Length)
+        if (_indexCount + 6 > _indices.Length)
         {
             Array.Resize(ref _indices, _indices.Length * 2);
         }

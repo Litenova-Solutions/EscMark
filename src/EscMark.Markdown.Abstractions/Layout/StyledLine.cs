@@ -1,59 +1,168 @@
+using System.Runtime.CompilerServices;
 using EscMark.Markdown.Abstractions.Parsing;
 
 namespace EscMark.Markdown.Abstractions.Layout;
 
 /// <summary>
-/// A single wrapped visual line in a laid-out Markdown document.
+/// A single wrapped visual line in a laid-out Markdown document, stored compactly as a value type backed by a flat span arena.
 /// </summary>
-public sealed class StyledLine
+public readonly struct StyledLine
 {
+    private const byte FlagHasSourceOffset = 1 << 0;
+    private const byte FlagHasSourceLine = 1 << 1;
+    private const byte FlagHasBottomRule = 1 << 2;
+    private const byte FlagHasCodeBlockId = 1 << 3;
+    private const byte FlagHasImageId = 1 << 4;
+    private const byte FlagIsCodeFrameLine = 1 << 5;
+
+    private readonly ReadOnlyMemory<StyledSpan> _spans;
+    private readonly int _sourceOffset;
+    private readonly int _sourceLineNumber;
+    private readonly int _regionId;
+    private readonly byte _headingLevel;
+    private readonly byte _flags;
+
     /// <summary>
-    /// Shared empty visual line instance.
+    /// Shared empty visual line value.
     /// </summary>
-    public static StyledLine Empty { get; } = new()
+    public static StyledLine Empty => default;
+
+    /// <summary>
+    /// Initializes a packed visual line entry.
+    /// </summary>
+    /// <param name="spans">Ordered styled spans arranged left to right.</param>
+    /// <param name="sourceOffset">Optional zero-based UTF-16 character offset in the raw Markdown source.</param>
+    /// <param name="headingLevel">Markdown heading level (1 to 6), or 0 for non-heading lines.</param>
+    /// <param name="sourceLineNumber">Optional one-based Markdown source line number.</param>
+    /// <param name="hasBottomRule">Whether a divider rule should follow this line.</param>
+    /// <param name="codeBlockId">Optional typed code block identifier.</param>
+    /// <param name="imageId">Optional typed image identifier.</param>
+    /// <param name="isCodeFrameLine">Whether this line is a non-selectable code block frame row.</param>
+    public StyledLine(
+        ReadOnlyMemory<StyledSpan> spans,
+        int? sourceOffset = null,
+        byte headingLevel = 0,
+        int? sourceLineNumber = null,
+        bool hasBottomRule = false,
+        CodeBlockId? codeBlockId = null,
+        ImageId? imageId = null,
+        bool isCodeFrameLine = false)
     {
-        Spans = [],
-    };
+        _spans = spans;
+        _sourceOffset = sourceOffset ?? 0;
+        _sourceLineNumber = sourceLineNumber ?? 0;
+        _headingLevel = headingLevel;
+
+        byte flags = 0;
+        if (sourceOffset.HasValue)
+        {
+            flags |= FlagHasSourceOffset;
+        }
+
+        if (sourceLineNumber.HasValue)
+        {
+            flags |= FlagHasSourceLine;
+        }
+
+        if (hasBottomRule)
+        {
+            flags |= FlagHasBottomRule;
+        }
+
+        if (codeBlockId.HasValue)
+        {
+            flags |= FlagHasCodeBlockId;
+            _regionId = codeBlockId.Value.Value;
+        }
+        else if (imageId.HasValue)
+        {
+            flags |= FlagHasImageId;
+            _regionId = imageId.Value.Value;
+        }
+        else
+        {
+            _regionId = 0;
+        }
+
+        if (isCodeFrameLine)
+        {
+            flags |= FlagIsCodeFrameLine;
+        }
+
+        _flags = flags;
+    }
 
     /// <summary>
     /// Ordered styled spans arranged left to right.
     /// </summary>
-    public required IReadOnlyList<StyledSpan> Spans { get; init; }
+    public ReadOnlyMemory<StyledSpan> Spans
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _spans;
+    }
 
     /// <summary>
     /// Zero-based UTF-16 character offset in the Markdown source where this line originates, or <see langword="null"/> if synthetic.
     /// </summary>
-    public int? SourceOffset { get; init; }
+    public int? SourceOffset
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_flags & FlagHasSourceOffset) != 0 ? _sourceOffset : null;
+    }
 
     /// <summary>
     /// Markdown heading level (1 to 6), or 0 for non-heading lines.
     /// </summary>
-    public byte HeadingLevel { get; init; }
+    public byte HeadingLevel
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _headingLevel;
+    }
 
     /// <summary>
     /// One-based Markdown source line number for this line, or <see langword="null"/> for continuation or synthetic lines.
     /// </summary>
-    public int? SourceLineNumber { get; init; }
+    public int? SourceLineNumber
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_flags & FlagHasSourceLine) != 0 ? _sourceLineNumber : null;
+    }
 
     /// <summary>
     /// Gets whether a divider rule should follow this line (for top-level headings).
     /// </summary>
-    public bool HasBottomRule { get; init; }
+    public bool HasBottomRule
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_flags & FlagHasBottomRule) != 0;
+    }
 
     /// <summary>
     /// Typed code block identifier when this line belongs to a framed code block, or <see langword="null"/> otherwise.
     /// </summary>
-    public CodeBlockId? CodeBlockId { get; init; }
+    public CodeBlockId? CodeBlockId
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_flags & FlagHasCodeBlockId) != 0 ? new CodeBlockId(_regionId) : null;
+    }
 
     /// <summary>
     /// Typed image identifier on the anchor line emitted for a standalone image region, or <see langword="null"/> otherwise.
     /// </summary>
-    public ImageId? ImageId { get; init; }
+    public ImageId? ImageId
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_flags & FlagHasImageId) != 0 ? new ImageId(_regionId) : null;
+    }
 
     /// <summary>
     /// Gets whether this line is the non-selectable top or bottom frame row of a code block.
     /// </summary>
-    public bool IsCodeFrameLine { get; init; }
+    public bool IsCodeFrameLine
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_flags & FlagIsCodeFrameLine) != 0;
+    }
 
     /// <summary>
     /// Gets the total UTF-16 character count across all spans on this line without allocating.
@@ -62,14 +171,34 @@ public sealed class StyledLine
     {
         get
         {
+            ReadOnlySpan<StyledSpan> spans = _spans.Span;
             int total = 0;
-            for (int i = 0; i < Spans.Count; i++)
+            for (int i = 0; i < spans.Length; i++)
             {
-                total += Spans[i].Text.Length;
+                total += spans[i].Length;
             }
 
             return total;
         }
+    }
+
+    /// <summary>
+    /// Copies the plain text of all spans on this line into <paramref name="destination"/> without allocating.
+    /// </summary>
+    /// <param name="destination">Caller-provided destination buffer at least <see cref="PlainTextLength"/> characters long.</param>
+    /// <returns>The number of characters written.</returns>
+    public int CopyPlainTextTo(Span<char> destination)
+    {
+        ReadOnlySpan<StyledSpan> spans = _spans.Span;
+        int pos = 0;
+        for (int i = 0; i < spans.Length; i++)
+        {
+            ReadOnlySpan<char> text = spans[i].TextSpan;
+            text.CopyTo(destination[pos..]);
+            pos += text.Length;
+        }
+
+        return pos;
     }
 
     /// <summary>
@@ -78,22 +207,24 @@ public sealed class StyledLine
     /// <returns>The concatenated plain text.</returns>
     public string ExtractPlainText()
     {
-        if (Spans.Count == 0)
+        ReadOnlySpan<StyledSpan> spans = _spans.Span;
+        if (spans.Length == 0)
         {
             return string.Empty;
         }
 
-        if (Spans.Count == 1)
+        if (spans.Length == 1)
         {
-            return Spans[0].Text;
+            return spans[0].Text;
         }
 
-        return string.Create(PlainTextLength, Spans, static (dest, spans) =>
+        return string.Create(PlainTextLength, _spans, static (dest, spanMem) =>
         {
+            ReadOnlySpan<StyledSpan> s = spanMem.Span;
             int pos = 0;
-            for (int i = 0; i < spans.Count; i++)
+            for (int i = 0; i < s.Length; i++)
             {
-                ReadOnlySpan<char> text = spans[i].Text.AsSpan();
+                ReadOnlySpan<char> text = s[i].TextSpan;
                 text.CopyTo(dest[pos..]);
                 pos += text.Length;
             }

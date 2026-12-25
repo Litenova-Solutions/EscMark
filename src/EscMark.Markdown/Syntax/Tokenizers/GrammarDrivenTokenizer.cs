@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
-using EscMark.Markdown.Abstractions.Syntax;
 using EscMark.Markdown.Styling;
 
 namespace EscMark.Markdown.Syntax.Tokenizers;
@@ -20,28 +19,33 @@ internal sealed class GrammarDrivenTokenizer : ILanguageTokenizer
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public HighlightedLine TokenizeLine(ReadOnlySpan<char> line, SyntaxLineState state)
+    public HighlightedLine TokenizeLine(ReadOnlyMemory<char> line, SyntaxLineState state, SpanSlabArena arena, int sourceOffsetBase = -1)
     {
-        List<StyledSpan> spans = [];
-        LineCursor cursor = new(line);
+        if (line.IsEmpty)
+        {
+            return new HighlightedLine { Spans = ReadOnlyMemory<StyledSpan>.Empty, NextState = state };
+        }
+
+        int mark = arena.Begin();
+        LineCursor cursor = new(line, sourceOffsetBase);
         bool inBlockComment = state.InBlockComment;
 
         while (!cursor.IsEnd)
         {
             if (inBlockComment)
             {
-                inBlockComment = cursor.TryScanBlockCommentContinuation(spans, inBlockComment);
+                inBlockComment = cursor.TryScanBlockCommentContinuation(arena, ref mark, inBlockComment);
                 continue;
             }
 
             if (_grammar.LineComment is { } lc && cursor.StartsWith(lc))
             {
-                cursor.FlushPlain(spans);
-                cursor.Emit(spans, cursor.Position, line.Length, SyntaxPalette.Comment);
-                return Result(spans, state, inBlockComment: false);
+                cursor.FlushPlain(arena, ref mark);
+                cursor.Emit(arena, ref mark, cursor.Position, cursor.Line.Length, SyntaxPalette.Comment);
+                return Result(arena.Commit(mark), state, inBlockComment: false);
             }
 
-            if (_grammar.SupportsBlockComments && cursor.TryScanBlockCommentStart(spans, out bool remainsOpen))
+            if (_grammar.SupportsBlockComments && cursor.TryScanBlockCommentStart(arena, ref mark, out bool remainsOpen))
             {
                 inBlockComment = remainsOpen;
                 continue;
@@ -52,15 +56,15 @@ internal sealed class GrammarDrivenTokenizer : ILanguageTokenizer
                 || (ch == '\'' && _grammar.SupportsSingleQuoteStrings)
                 || (ch == '`' && _grammar.SupportsBacktickStrings))
             {
-                cursor.ScanEscapedString(spans, ch);
+                cursor.ScanEscapedString(arena, ref mark, ch);
                 continue;
             }
 
-            if (char.IsAsciiDigit(ch) && (cursor.Position == 0 || !LineCursor.IsIdentifierPart(line[cursor.Position - 1])))
+            if (char.IsAsciiDigit(ch) && (cursor.Position == 0 || !LineCursor.IsIdentifierPart(cursor.Line[cursor.Position - 1])))
             {
-                cursor.FlushPlain(spans);
+                cursor.FlushPlain(arena, ref mark);
                 int endPos = cursor.ScanNumberEnd(cursor.Position);
-                cursor.Emit(spans, cursor.Position, endPos, SyntaxPalette.Number);
+                cursor.Emit(arena, ref mark, cursor.Position, endPos, SyntaxPalette.Number);
                 cursor.Position = endPos;
                 cursor.SyncPlainStart();
                 continue;
@@ -68,18 +72,18 @@ internal sealed class GrammarDrivenTokenizer : ILanguageTokenizer
 
             if (LineCursor.IsIdentifierStart(ch))
             {
-                ScanIdentifier(ref cursor, spans);
+                ScanIdentifier(ref cursor, arena, ref mark);
                 continue;
             }
 
             cursor.Advance();
         }
 
-        cursor.FlushPlain(spans);
-        return Result(spans, state, inBlockComment);
+        cursor.FlushPlain(arena, ref mark);
+        return Result(arena.Commit(mark), state, inBlockComment);
     }
 
-    private void ScanIdentifier(ref LineCursor cursor, List<StyledSpan> spans)
+    private void ScanIdentifier(ref LineCursor cursor, SpanSlabArena arena, ref int mark)
     {
         int start = cursor.ScanIdentifierEnd();
         int end = cursor.Position;
@@ -89,8 +93,8 @@ internal sealed class GrammarDrivenTokenizer : ILanguageTokenizer
         if (ClassifyIdentifier(word, cursor, end, precededByDot) is { } style)
         {
             cursor.Position = start;
-            cursor.FlushPlain(spans);
-            cursor.Emit(spans, start, end, style);
+            cursor.FlushPlain(arena, ref mark);
+            cursor.Emit(arena, ref mark, start, end, style);
             cursor.Position = end;
             cursor.SyncPlainStart();
         }
@@ -126,7 +130,7 @@ internal sealed class GrammarDrivenTokenizer : ILanguageTokenizer
         return null;
     }
 
-    private static HighlightedLine Result(List<StyledSpan> spans, SyntaxLineState state, bool inBlockComment)
+    private static HighlightedLine Result(ReadOnlyMemory<StyledSpan> spans, SyntaxLineState state, bool inBlockComment)
         => new()
         {
             Spans = spans,

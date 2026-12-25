@@ -1,10 +1,11 @@
+using System.Buffers;
 using System.Text;
 using EscMark.Linux.Interop;
 
 namespace EscMark.Linux.Rendering;
 
 /// <summary>
-/// Reads rendered pixels from an SDL2 renderer and writes a binary P6 PPM image for automated visual verification.
+/// Reads rendered pixels from an SDL2 renderer and writes a binary P6 PPM image in a single pooled write.
 /// </summary>
 internal sealed unsafe class FrameDumpWriter
 {
@@ -17,34 +18,46 @@ internal sealed unsafe class FrameDumpWriter
 
         SdlBindings.GetRendererOutputSize(renderer, out int width, out int height);
         int pitch = width * 4;
-        byte[] pixels = new byte[height * pitch];
-
-        fixed (byte* ptr = pixels)
-        {
-            if (SdlBindings.RenderReadPixels(renderer, null, SdlBindings.PixelFormatArgb8888, ptr, pitch) != 0)
-            {
-                throw new InvalidOperationException("SDL_RenderReadPixels failed.");
-            }
-        }
-
-        using FileStream fs = File.Create(ppmPath);
+        int argbBytes = height * pitch;
+        int rgbBytes = width * height * 3;
         byte[] header = Encoding.ASCII.GetBytes($"P6\n{width} {height}\n255\n");
-        fs.Write(header);
+        int totalOutBytes = header.Length + rgbBytes;
 
-        byte[] rgbRow = new byte[width * 3];
-        for (int y = 0; y < height; y++)
+        byte[] pixels = ArrayPool<byte>.Shared.Rent(argbBytes);
+        byte[] output = ArrayPool<byte>.Shared.Rent(totalOutBytes);
+        try
         {
-            int srcRow = y * pitch;
-            for (int x = 0; x < width; x++)
+            fixed (byte* srcPtr = pixels)
             {
-                int src = srcRow + (x * 4);
-                int dst = x * 3;
-                rgbRow[dst] = pixels[src + 2];
-                rgbRow[dst + 1] = pixels[src + 1];
-                rgbRow[dst + 2] = pixels[src];
+                if (SdlBindings.RenderReadPixels(renderer, null, SdlBindings.PixelFormatArgb8888, srcPtr, pitch) != 0)
+                {
+                    throw new InvalidOperationException("SDL_RenderReadPixels failed.");
+                }
+
+                header.CopyTo(output, 0);
+                fixed (byte* outBase = output)
+                {
+                    byte* dst = outBase + header.Length;
+                    byte* src = srcPtr;
+                    byte* srcEnd = srcPtr + argbBytes;
+                    while (src < srcEnd)
+                    {
+                        dst[0] = src[2];
+                        dst[1] = src[1];
+                        dst[2] = src[0];
+                        src += 4;
+                        dst += 3;
+                    }
+                }
             }
 
-            fs.Write(rgbRow);
+            using FileStream fs = new(ppmPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 1);
+            fs.Write(output.AsSpan(0, totalOutBytes));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(pixels);
+            ArrayPool<byte>.Shared.Return(output);
         }
     }
 }

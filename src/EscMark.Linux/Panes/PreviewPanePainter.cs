@@ -197,10 +197,11 @@ internal sealed class PreviewPanePainter : IPanePainter
 
         StyledLine headerLine = lines[blocks[codeBlockId].Frame.HeaderLineIndex];
         float bqX = textStartX;
-        for (int i = 0; i < headerLine.Spans.Count; i++)
+        ReadOnlySpan<StyledSpan> spans = headerLine.Spans.Span;
+        for (int i = 0; i < spans.Length; i++)
         {
-            StyledSpan span = headerLine.Spans[i];
-            bqX = ctx.Batch.DrawTextRun(span.Text, bqX, y, span.Style, ctx.Palette);
+            StyledSpan span = spans[i];
+            bqX = ctx.Batch.DrawTextRun(span.TextSpan, bqX, y, span.Style, ctx.Palette);
         }
     }
 }

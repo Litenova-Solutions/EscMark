@@ -191,14 +191,14 @@ internal sealed class EditorPanePainter : IPanePainter
     {
         float x = textStartX;
         int colCursor = 0;
-        IReadOnlyList<StyledSpan> spans = row.Spans;
-        for (int i = 0; i < spans.Count; i++)
+        ReadOnlySpan<StyledSpan> spans = row.Spans.Span;
+        for (int i = 0; i < spans.Length; i++)
         {
             StyledSpan span = spans[i];
-            int spanEnd = colCursor + span.Text.Length;
+            int spanEnd = colCursor + span.Length;
             bool overlaps = (selRange is { IsEmpty: false } s && spanEnd > s.StartColumn && colCursor < s.EndColumn)
                 || (syncRange is { IsEmpty: false } p && spanEnd > p.StartColumn && colCursor < p.EndColumn);
-            x = ctx.Batch.DrawTextRun(span.Text, x, y, span.Style, ctx.Palette, suppressBackground: overlaps);
+            x = ctx.Batch.DrawTextRun(span.TextSpan, x, y, span.Style, ctx.Palette, suppressBackground: overlaps);
             colCursor = spanEnd;
         }
     }
@@ -326,12 +326,28 @@ internal sealed class EditorPanePainter : IPanePainter
         int rowStart = row.StartColumn;
         int rowEnd = rowStart + row.Length;
         IReadOnlyList<SearchMatch> matches = results.Matches;
-        for (int i = 0; i < matches.Count; i++)
+        int targetLine = row.LogicalLine;
+        int lo = 0;
+        int hi = matches.Count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (matches[mid].Line < targetLine)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        for (int i = lo; i < matches.Count; i++)
         {
             SearchMatch match = matches[i];
-            if (match.Line != row.LogicalLine)
+            if (match.Line != targetLine)
             {
-                continue;
+                break;
             }
 
             int mStart = Math.Max(rowStart, match.StartColumn);

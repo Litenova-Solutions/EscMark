@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace EscMark.Markdown.Abstractions.Layout;
 
 /// <summary>
@@ -12,6 +14,7 @@ public sealed class DocumentLayout
     {
         MaxColumns = 0,
         Lines = [],
+        LineMemory = ReadOnlyMemory<StyledLine>.Empty,
         BlockLineStarts = [],
         HeadingLineIndices = [],
         CodeBlocks = [],
@@ -26,6 +29,20 @@ public sealed class DocumentLayout
     /// Final visual lines ready for rendering and text selection.
     /// </summary>
     public required IReadOnlyList<StyledLine> Lines { get; init; }
+
+    /// <summary>
+    /// Contiguous memory slice over <see cref="Lines"/> for zero-overhead span indexing on hot paths.
+    /// </summary>
+    public ReadOnlyMemory<StyledLine> LineMemory { get; init; }
+
+    /// <summary>
+    /// Zero-overhead span over <see cref="Lines"/>.
+    /// </summary>
+    public ReadOnlySpan<StyledLine> LineSpan
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => LineMemory.Span;
+    }
 
     /// <summary>
     /// Starting visual line index for each parsed block.
@@ -94,34 +111,52 @@ public sealed class DocumentLayout
     }
 
     /// <summary>
-    /// Finds the nearest heading visual line strictly after or before <paramref name="currentVisualLine"/>.
+    /// Finds the nearest heading visual line strictly after or before <paramref name="currentVisualLine"/> in O(log H) time.
     /// </summary>
     /// <param name="currentVisualLine">Reference zero-based visual line index.</param>
     /// <param name="forward"><see langword="true"/> to search forward for the next heading; <see langword="false"/> to search backward.</param>
     /// <returns>The visual line index of the adjacent heading, or <see langword="null"/> if none exists.</returns>
     public int? FindAdjacentHeading(int currentVisualLine, bool forward)
     {
-        if (forward)
+        int count = HeadingLineIndices.Count;
+        if (count == 0)
         {
-            for (int i = 0; i < HeadingLineIndices.Count; i++)
-            {
-                if (HeadingLineIndices[i] > currentVisualLine)
-                {
-                    return HeadingLineIndices[i];
-                }
-            }
-
             return null;
         }
 
-        for (int i = HeadingLineIndices.Count - 1; i >= 0; i--)
+        int lo = 0;
+        int hi = count;
+        if (forward)
         {
-            if (HeadingLineIndices[i] < currentVisualLine)
+            while (lo < hi)
             {
-                return HeadingLineIndices[i];
+                int mid = lo + ((hi - lo) >> 1);
+                if (HeadingLineIndices[mid] <= currentVisualLine)
+                {
+                    lo = mid + 1;
+                }
+                else
+                {
+                    hi = mid;
+                }
+            }
+
+            return lo < count ? HeadingLineIndices[lo] : null;
+        }
+
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (HeadingLineIndices[mid] < currentVisualLine)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
             }
         }
 
-        return null;
+        return lo > 0 ? HeadingLineIndices[lo - 1] : null;
     }
 }

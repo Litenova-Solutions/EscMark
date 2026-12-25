@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Markdown.Styling;
@@ -5,18 +7,33 @@ using EscMark.Markdown.Styling;
 namespace EscMark.Markdown.Syntax;
 
 /// <summary>
-/// Highlights inline Markdown formatting (code spans, links, autolinks, emphasis, strikethrough, and table pipes).
+/// Highlights inline Markdown formatting (code spans, links, autolinks, emphasis, strikethrough, and table pipes)
+/// directly into a <see cref="SpanSlabArena"/> using SIMD <see cref="SearchValues{T}"/> scanning.
 /// </summary>
 internal sealed class InlineMarkdownHighlighter
 {
-    internal void Highlight(ReadOnlySpan<char> text, TextStyle baseStyle, List<StyledSpan> spans)
+    private static readonly SearchValues<char> FastTriggers = SearchValues.Create("`[!*~|");
+    private static readonly SearchValues<char> AutolinkTriggers = SearchValues.Create("`[!*~|hH");
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal void Highlight(ReadOnlyMemory<char> textMem, TextStyle baseStyle, SpanSlabArena arena, ref int mark)
     {
+        ReadOnlySpan<char> text = textMem.Span;
+        bool hasScheme = text.Contains("://", StringComparison.Ordinal);
+        SearchValues<char> triggers = hasScheme ? AutolinkTriggers : FastTriggers;
         int i = 0;
         int plainStart = 0;
 
         while (i < text.Length)
         {
-            if (TryMatchInline(text, ref i, ref plainStart, baseStyle, spans))
+            int next = text[i..].IndexOfAny(triggers);
+            if (next < 0)
+            {
+                break;
+            }
+
+            i += next;
+            if (TryMatchInline(textMem, text, ref i, ref plainStart, baseStyle, arena, ref mark))
             {
                 continue;
             }
@@ -24,56 +41,58 @@ internal sealed class InlineMarkdownHighlighter
             i++;
         }
 
-        Flush(text, plainStart, text.Length, baseStyle, spans);
+        Flush(textMem, plainStart, text.Length, baseStyle, arena, ref mark);
     }
 
     private static bool TryMatchInline(
+        ReadOnlyMemory<char> textMem,
         ReadOnlySpan<char> text,
         ref int i,
         ref int plainStart,
         TextStyle baseStyle,
-        List<StyledSpan> spans)
+        SpanSlabArena arena,
+        ref int mark)
     {
         char ch = text[i];
 
-        if (ch == '`' && TryMatchCodeSpan(text, ref i, ref plainStart, baseStyle, spans))
+        if (ch == '`' && TryMatchCodeSpan(textMem, text, ref i, ref plainStart, baseStyle, arena, ref mark))
         {
             return true;
         }
 
         if ((ch == '[' || (ch == '!' && i + 1 < text.Length && text[i + 1] == '['))
-            && TryMatchLinkOrImage(text, ref i, ref plainStart, baseStyle, spans))
+            && TryMatchLinkOrImage(textMem, text, ref i, ref plainStart, baseStyle, arena, ref mark))
         {
             return true;
         }
 
-        if (ch == 'h' && TryMatchAutolink(text, ref i, ref plainStart, baseStyle, spans))
+        if (ch == 'h' && TryMatchAutolink(textMem, text, ref i, ref plainStart, baseStyle, arena, ref mark))
         {
             return true;
         }
 
         if (ch == '*' && i + 1 < text.Length && text[i + 1] == '*'
-            && TryMatchDelimited(text, "**", MarkdownStyles.Bold, ref i, ref plainStart, baseStyle, spans))
+            && TryMatchDelimited(textMem, text, "**", MarkdownStyles.Bold, ref i, ref plainStart, baseStyle, arena, ref mark))
         {
             return true;
         }
 
         if (ch == '~' && i + 1 < text.Length && text[i + 1] == '~'
-            && TryMatchDelimited(text, "~~", MarkdownStyles.Strikethrough, ref i, ref plainStart, baseStyle, spans))
+            && TryMatchDelimited(textMem, text, "~~", MarkdownStyles.Strikethrough, ref i, ref plainStart, baseStyle, arena, ref mark))
         {
             return true;
         }
 
         if (ch == '*' && (i + 1 >= text.Length || text[i + 1] != '*')
-            && TryMatchItalic(text, ref i, ref plainStart, baseStyle, spans))
+            && TryMatchItalic(textMem, text, ref i, ref plainStart, baseStyle, arena, ref mark))
         {
             return true;
         }
 
         if (ch == '|')
         {
-            Flush(text, plainStart, i, baseStyle, spans);
-            spans.Add(new StyledSpan("|", MarkdownStyles.TablePipe));
+            Flush(textMem, plainStart, i, baseStyle, arena, ref mark);
+            arena.Add(new StyledSpan("|", MarkdownStyles.TablePipe), ref mark);
             i++;
             plainStart = i;
             return true;
@@ -82,7 +101,14 @@ internal sealed class InlineMarkdownHighlighter
         return false;
     }
 
-    private static bool TryMatchCodeSpan(ReadOnlySpan<char> text, ref int i, ref int plainStart, TextStyle baseStyle, List<StyledSpan> spans)
+    private static bool TryMatchCodeSpan(
+        ReadOnlyMemory<char> textMem,
+        ReadOnlySpan<char> text,
+        ref int i,
+        ref int plainStart,
+        TextStyle baseStyle,
+        SpanSlabArena arena,
+        ref int mark)
     {
         int close = text[(i + 1)..].IndexOf('`');
         if (close < 0)
@@ -90,20 +116,27 @@ internal sealed class InlineMarkdownHighlighter
             return false;
         }
 
-        Flush(text, plainStart, i, baseStyle, spans);
-        spans.Add(new StyledSpan("`", MarkdownStyles.Marker));
+        Flush(textMem, plainStart, i, baseStyle, arena, ref mark);
+        arena.Add(new StyledSpan("`", MarkdownStyles.Marker), ref mark);
         if (close > 0)
         {
-            spans.Add(new StyledSpan(text.Slice(i + 1, close).ToString(), MarkdownStyles.InlineCode));
+            arena.Add(new StyledSpan(textMem.Slice(i + 1, close), MarkdownStyles.InlineCode), ref mark);
         }
 
-        spans.Add(new StyledSpan("`", MarkdownStyles.Marker));
+        arena.Add(new StyledSpan("`", MarkdownStyles.Marker), ref mark);
         i += close + 2;
         plainStart = i;
         return true;
     }
 
-    private static bool TryMatchLinkOrImage(ReadOnlySpan<char> text, ref int i, ref int plainStart, TextStyle baseStyle, List<StyledSpan> spans)
+    private static bool TryMatchLinkOrImage(
+        ReadOnlyMemory<char> textMem,
+        ReadOnlySpan<char> text,
+        ref int i,
+        ref int plainStart,
+        TextStyle baseStyle,
+        SpanSlabArena arena,
+        ref int mark)
     {
         int bracketStart = text[i] == '!' ? i + 1 : i;
         int closeBracket = text[(bracketStart + 1)..].IndexOf(']');
@@ -124,26 +157,33 @@ internal sealed class InlineMarkdownHighlighter
             return false;
         }
 
-        Flush(text, plainStart, i, baseStyle, spans);
-        spans.Add(new StyledSpan(text[i..(bracketStart + 1)].ToString(), MarkdownStyles.Marker));
+        Flush(textMem, plainStart, i, baseStyle, arena, ref mark);
+        arena.Add(new StyledSpan(textMem.Slice(i, bracketStart + 1 - i), MarkdownStyles.Marker), ref mark);
         if (closeBracket > 0)
         {
-            spans.Add(new StyledSpan(text.Slice(bracketStart + 1, closeBracket).ToString(), MarkdownStyles.LinkLabel));
+            arena.Add(new StyledSpan(textMem.Slice(bracketStart + 1, closeBracket), MarkdownStyles.LinkLabel), ref mark);
         }
 
-        spans.Add(new StyledSpan("](", MarkdownStyles.Marker));
+        arena.Add(new StyledSpan("](", MarkdownStyles.Marker), ref mark);
         if (closeParen > 0)
         {
-            spans.Add(new StyledSpan(text.Slice(afterBracket + 1, closeParen).ToString(), MarkdownStyles.LinkUrl));
+            arena.Add(new StyledSpan(textMem.Slice(afterBracket + 1, closeParen), MarkdownStyles.LinkUrl), ref mark);
         }
 
-        spans.Add(new StyledSpan(")", MarkdownStyles.Marker));
+        arena.Add(new StyledSpan(")", MarkdownStyles.Marker), ref mark);
         i = afterBracket + 1 + closeParen + 1;
         plainStart = i;
         return true;
     }
 
-    private static bool TryMatchAutolink(ReadOnlySpan<char> text, ref int i, ref int plainStart, TextStyle baseStyle, List<StyledSpan> spans)
+    private static bool TryMatchAutolink(
+        ReadOnlyMemory<char> textMem,
+        ReadOnlySpan<char> text,
+        ref int i,
+        ref int plainStart,
+        TextStyle baseStyle,
+        SpanSlabArena arena,
+        ref int mark)
     {
         if (!text[i..].StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             && !text[i..].StartsWith("http://", StringComparison.OrdinalIgnoreCase))
@@ -157,21 +197,23 @@ internal sealed class InlineMarkdownHighlighter
             end++;
         }
 
-        Flush(text, plainStart, i, baseStyle, spans);
-        spans.Add(new StyledSpan(text[i..end].ToString(), MarkdownStyles.LinkUrl));
+        Flush(textMem, plainStart, i, baseStyle, arena, ref mark);
+        arena.Add(new StyledSpan(textMem.Slice(i, end - i), MarkdownStyles.LinkUrl), ref mark);
         i = end;
         plainStart = i;
         return true;
     }
 
     private static bool TryMatchDelimited(
+        ReadOnlyMemory<char> textMem,
         ReadOnlySpan<char> text,
         string marker,
         TextStyle style,
         ref int i,
         ref int plainStart,
         TextStyle baseStyle,
-        List<StyledSpan> spans)
+        SpanSlabArena arena,
+        ref int mark)
     {
         int close = text[(i + marker.Length)..].IndexOf(marker, StringComparison.Ordinal);
         if (close <= 0)
@@ -179,16 +221,23 @@ internal sealed class InlineMarkdownHighlighter
             return false;
         }
 
-        Flush(text, plainStart, i, baseStyle, spans);
-        spans.Add(new StyledSpan(marker, MarkdownStyles.Marker));
-        spans.Add(new StyledSpan(text.Slice(i + marker.Length, close).ToString(), style));
-        spans.Add(new StyledSpan(marker, MarkdownStyles.Marker));
+        Flush(textMem, plainStart, i, baseStyle, arena, ref mark);
+        arena.Add(new StyledSpan(marker, MarkdownStyles.Marker), ref mark);
+        arena.Add(new StyledSpan(textMem.Slice(i + marker.Length, close), style), ref mark);
+        arena.Add(new StyledSpan(marker, MarkdownStyles.Marker), ref mark);
         i += close + (marker.Length * 2);
         plainStart = i;
         return true;
     }
 
-    private static bool TryMatchItalic(ReadOnlySpan<char> text, ref int i, ref int plainStart, TextStyle baseStyle, List<StyledSpan> spans)
+    private static bool TryMatchItalic(
+        ReadOnlyMemory<char> textMem,
+        ReadOnlySpan<char> text,
+        ref int i,
+        ref int plainStart,
+        TextStyle baseStyle,
+        SpanSlabArena arena,
+        ref int mark)
     {
         int close = text[(i + 1)..].IndexOf('*');
         if (close <= 0 || text[i + 1] == ' ')
@@ -196,20 +245,27 @@ internal sealed class InlineMarkdownHighlighter
             return false;
         }
 
-        Flush(text, plainStart, i, baseStyle, spans);
-        spans.Add(new StyledSpan("*", MarkdownStyles.Marker));
-        spans.Add(new StyledSpan(text.Slice(i + 1, close).ToString(), MarkdownStyles.Italic));
-        spans.Add(new StyledSpan("*", MarkdownStyles.Marker));
+        Flush(textMem, plainStart, i, baseStyle, arena, ref mark);
+        arena.Add(new StyledSpan("*", MarkdownStyles.Marker), ref mark);
+        arena.Add(new StyledSpan(textMem.Slice(i + 1, close), MarkdownStyles.Italic), ref mark);
+        arena.Add(new StyledSpan("*", MarkdownStyles.Marker), ref mark);
         i += close + 2;
         plainStart = i;
         return true;
     }
 
-    private static void Flush(ReadOnlySpan<char> text, int start, int end, TextStyle style, List<StyledSpan> spans)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Flush(
+        ReadOnlyMemory<char> textMem,
+        int start,
+        int end,
+        TextStyle style,
+        SpanSlabArena arena,
+        ref int mark)
     {
         if (end > start)
         {
-            spans.Add(new StyledSpan(text[start..end].ToString(), style));
+            arena.Add(new StyledSpan(textMem.Slice(start, end - start), style), ref mark);
         }
     }
 }

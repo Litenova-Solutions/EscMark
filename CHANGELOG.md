@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+### Added
+
+- Custom zero-allocation, SIMD-accelerated (`SearchValues<char>`) CommonMark and GFM parser in `EscMark.Markdown`, removing the `Markdig` NuGet dependency so `EscMark.Markdown` ships with zero NuGet packages.
+- Immutable O(1) incremental line-edit syntax highlighting (`IMarkdownDocument.WithLineEdit`) backed by SOH-sized 256-row copy-on-write chunks (`ChunkedHighlightRows`) and in-place single-line editor wrap patching, reducing 1.0 MB editor keystroke and wrap latency from 80.7 ms to 0.008 ms.
+- Warm font path and Wayland DPI scale caching in `~/.cache/escmark/fonts.v1`, lazy FreeType face loading, and off-thread CPU glyph/icon atlas pre-baking overlapped concurrently with SDL2 window and GPU context creation.
+- Optional runtime-loaded `libwebp.so.7` decoding fast path (`NativeLibrary.TryLoad`) delivering 12.4 ms median RGBA decode on `1840x1020` WebP images when installed, falling back to `Sdcb.SimdCodecs.Webp` when absent.
+
+### Changed
+
+- Compacted `StyledSpan` (40-byte `ReadOnlyMemory<char>` slice), `TextStyle` (4 bytes), `StyledLine`, `StyledTextRow`, `TableCell`, and `WrappedEditorRow` into value types allocated in SOH-sized `SpanSlabArena` slabs, and parallelized Markdown parsing, code-block highlighting, Preview layout, and editor syntax highlighting for large files. On Linux x64 Native AOT, 1.0 MB parse, layout, and highlight median time dropped from 99.3 ms to 14.1 ms, cached-AST resize re-layout dropped from 22.2 ms to 1.69 ms, and headless / Wayland startup on 1.0 MB files dropped from 445 ms / 530 ms to 126 ms / 209 ms with 80-93 MiB lower peak RSS.
+- Replaced per-line `ExtractPlainText()` allocations in `SearchIndex` with single-span fast paths, reusable scratch buffers, SIMD first-character prefiltering, and parallel chunk scanning, cutting 1.0 MB dual-pane Find (`Ctrl+F`) median time from 6.85 ms to 0.34 ms.
+- Shrunk the default glyph atlas texture from `2048x2048` (16 MiB) to `1024x512` (2 MiB), skipped hidden editor wrapping in Preview mode, switched Preview code-block, image-block, heading, and search-match lookups to O(log N) binary search, and switched headless `--dump-frame` PPM export to a single pooled contiguous write.
+- Reduced the stripped Linux x64 Native AOT binary size from 6.2 MiB to 5.5 MiB.
+
+### Fixed
+
+- When dragging across wrapped lines inside a table cell in Preview, selection previously swept horizontally across column dividers into adjacent cells on the same row. Selection, `Ctrl+C` copy, triple-click, and Editor selection sync now stay scoped to the active cell when both endpoints remain in that cell, while dragging across columns or row dividers still selects multiple cells or rows.
+- When typing on a line in the raw Markdown editor, syntax highlighting previously trailed by one keystroke because `EditorPane` rebuilt wrap rows before `OpenDocument` refreshed the document snapshot. `Workbench` now updates `OpenDocument` before wrapping so every keystroke highlights on the same frame.
+- When parsing GFM task list items (`- [x] item` and `- [ ] item`), Preview previously rendered a double space after the checkbox indicator. Preview now emits a single space after task checkbox markers.
+
 ## [0.1.1] - 2026-12-24
 
 ### Fixed

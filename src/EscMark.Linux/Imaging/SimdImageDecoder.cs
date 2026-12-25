@@ -65,7 +65,8 @@ internal sealed class SimdImageDecoder
     /// <param name="maxDecodedBytes">Maximum allowed decoded RGBA8 byte size.</param>
     public DecodedImageBuffer? TryDecodeRgba(string fullPath, long maxFileSizeBytes, long maxDecodedBytes)
     {
-        byte[] fileBytes;
+        byte[]? rentedFile = null;
+        int fileLength;
         try
         {
             using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -74,19 +75,27 @@ internal sealed class SimdImageDecoder
                 return null;
             }
 
-            fileBytes = new byte[(int)stream.Length];
-            int totalRead = ReadUpTo(stream, fileBytes);
-            if (totalRead != fileBytes.Length)
+            fileLength = (int)stream.Length;
+            rentedFile = ArrayPool<byte>.Shared.Rent(fileLength);
+            int totalRead = ReadUpTo(stream, rentedFile.AsSpan(0, fileLength));
+            if (totalRead != fileLength)
             {
                 return null;
             }
+
+            return TryDecodeRgbaBytes(rentedFile.AsSpan(0, fileLength), maxDecodedBytes);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
-
-        return TryDecodeRgbaBytes(fileBytes, maxDecodedBytes);
+        finally
+        {
+            if (rentedFile is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedFile);
+            }
+        }
     }
 
     private DecodedImageBuffer? TryDecodeRgbaBytes(ReadOnlySpan<byte> data, long maxDecodedBytes)
@@ -105,7 +114,11 @@ internal sealed class SimdImageDecoder
 
             if (WebpImageDecoder.CanDecode(data))
             {
-                return DecodeIntoPooled(data, WebpImageDecoder.TryReadInfo, static (src, dst, w) => WebpDecoder.TryDecodeTo(src, dst, w * 4), maxDecodedBytes);
+                return DecodeIntoPooled(
+                    data,
+                    WebpImageDecoder.TryReadInfo,
+                    static (src, dst, w) => NativeWebpDecoder.TryDecodeRgba(src, dst, w) || WebpDecoder.TryDecodeTo(src, dst, w * 4),
+                    maxDecodedBytes);
             }
 
             if (GifImageDecoder.CanDecode(data))

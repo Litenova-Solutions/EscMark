@@ -40,9 +40,11 @@ internal static unsafe partial class FreeTypeBindings
     public static partial int DoneFace(nint face);
 
     [LibraryImport(LibraryName, EntryPoint = "FT_Set_Pixel_Sizes")]
+    [SuppressGCTransition]
     public static partial int SetPixelSizes(nint face, uint pixelWidth, uint pixelHeight);
 
     [LibraryImport(LibraryName, EntryPoint = "FT_Get_Char_Index")]
+    [SuppressGCTransition]
     public static partial uint GetCharIndex(nint face, nuint charCode);
 
     [LibraryImport(LibraryName, EntryPoint = "FT_Load_Glyph")]

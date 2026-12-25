@@ -1,52 +1,51 @@
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
-using EscMark.Markdown.Abstractions.Syntax;
 using EscMark.Markdown.Styling;
 
 namespace EscMark.Markdown.Syntax.Tokenizers;
 
 /// <summary>
-/// Tokenizes single YAML or TOML configuration lines.
+/// Tokenizes single YAML or TOML configuration lines directly into a <see cref="SpanSlabArena"/>.
 /// </summary>
 internal sealed class YamlTomlTokenizer : ILanguageTokenizer
 {
-    public HighlightedLine TokenizeLine(ReadOnlySpan<char> line, SyntaxLineState state)
+    public HighlightedLine TokenizeLine(ReadOnlyMemory<char> line, SyntaxLineState state, SpanSlabArena arena, int sourceOffsetBase = -1)
     {
-        if (line.IsEmpty)
+        ReadOnlySpan<char> span = line.Span;
+        if (span.IsEmpty)
         {
-            return new HighlightedLine { Spans = [], NextState = state };
+            return new HighlightedLine { Spans = ReadOnlyMemory<StyledSpan>.Empty, NextState = state };
         }
 
-        ReadOnlySpan<char> trimmed = line.TrimStart();
+        ReadOnlySpan<char> trimmed = span.TrimStart();
         if (trimmed.StartsWith('#'))
         {
-            return SingleSpan(line, SyntaxPalette.Comment, state);
+            return SingleSpan(line, SyntaxPalette.Comment, state, arena, sourceOffsetBase);
         }
 
         if (trimmed.StartsWith('[') && trimmed.TrimEnd().EndsWith(']'))
         {
-            return SingleSpan(line, SyntaxPalette.DiffHeader, state);
+            return SingleSpan(line, SyntaxPalette.DiffHeader, state, arena, sourceOffsetBase);
         }
 
-        int sep = line.IndexOfAny(':', '=');
+        int sep = span.IndexOfAny(':', '=');
         if (sep <= 0)
         {
-            return SingleSpan(line, SyntaxPalette.Plain, state);
+            return SingleSpan(line, SyntaxPalette.Plain, state, arena, sourceOffsetBase);
         }
 
-        List<StyledSpan> spans =
-        [
-            new StyledSpan(line[..sep].ToString(), SyntaxPalette.Property),
-            new StyledSpan(line[sep..(sep + 1)].ToString(), SyntaxPalette.Plain),
-        ];
+        int mark = arena.Begin();
+        Emit(line, 0, sep, SyntaxPalette.Property, sourceOffsetBase, arena, ref mark);
+        Emit(line, sep, 1, SyntaxPalette.Plain, sourceOffsetBase, arena, ref mark);
 
-        ReadOnlySpan<char> rest = line[(sep + 1)..];
-        if (!rest.IsEmpty)
+        int restStart = sep + 1;
+        if (restStart < span.Length)
         {
-            spans.Add(new StyledSpan(rest.ToString(), ClassifyValue(rest.Trim())));
+            ReadOnlySpan<char> rest = span[restStart..];
+            Emit(line, restStart, rest.Length, ClassifyValue(rest.Trim()), sourceOffsetBase, arena, ref mark);
         }
 
-        return new HighlightedLine { Spans = spans, NextState = state };
+        return new HighlightedLine { Spans = arena.Commit(mark), NextState = state };
     }
 
     private static TextStyle ClassifyValue(ReadOnlySpan<char> trimmed)
@@ -69,10 +68,31 @@ internal sealed class YamlTomlTokenizer : ILanguageTokenizer
         return SyntaxPalette.Plain;
     }
 
-    private static HighlightedLine SingleSpan(ReadOnlySpan<char> line, TextStyle style, SyntaxLineState state)
-        => new()
+    private static void Emit(
+        ReadOnlyMemory<char> line,
+        int start,
+        int len,
+        TextStyle style,
+        int sourceOffsetBase,
+        SpanSlabArena arena,
+        ref int mark)
+    {
+        SourceRange? range = sourceOffsetBase >= 0 ? new SourceRange(sourceOffsetBase + start, len) : null;
+        arena.Add(new StyledSpan(line.Slice(start, len), style, null, range), ref mark);
+    }
+
+    private static HighlightedLine SingleSpan(
+        ReadOnlyMemory<char> line,
+        TextStyle style,
+        SyntaxLineState state,
+        SpanSlabArena arena,
+        int sourceOffsetBase)
+    {
+        SourceRange? range = sourceOffsetBase >= 0 ? new SourceRange(sourceOffsetBase, line.Length) : null;
+        return new HighlightedLine
         {
-            Spans = [new StyledSpan(line.ToString(), style)],
+            Spans = arena.Single(new StyledSpan(line, style, null, range)),
             NextState = state,
         };
+    }
 }

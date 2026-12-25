@@ -96,9 +96,11 @@ internal static unsafe partial class SdlBindings
     public static partial void DestroyWindow(nint window);
 
     [LibraryImport(LibraryName, EntryPoint = "SDL_GetWindowSize")]
+    [SuppressGCTransition]
     public static partial void GetWindowSize(nint window, out int w, out int h);
 
     [LibraryImport(LibraryName, EntryPoint = "SDL_GetWindowFlags")]
+    [SuppressGCTransition]
     public static partial uint GetWindowFlags(nint window);
 
     [LibraryImport(LibraryName, EntryPoint = "SDL_MinimizeWindow")]
@@ -132,12 +134,15 @@ internal static unsafe partial class SdlBindings
     public static partial void DestroyRenderer(nint renderer);
 
     [LibraryImport(LibraryName, EntryPoint = "SDL_GetRendererOutputSize")]
+    [SuppressGCTransition]
     public static partial int GetRendererOutputSize(nint renderer, out int w, out int h);
 
     [LibraryImport(LibraryName, EntryPoint = "SDL_SetRenderDrawBlendMode")]
+    [SuppressGCTransition]
     public static partial int SetRenderDrawBlendMode(nint renderer, int blendMode);
 
     [LibraryImport(LibraryName, EntryPoint = "SDL_SetRenderDrawColor")]
+    [SuppressGCTransition]
     public static partial int SetRenderDrawColor(nint renderer, byte r, byte g, byte b, byte a);
 
     [LibraryImport(LibraryName, EntryPoint = "SDL_RenderClear")]
@@ -147,6 +152,7 @@ internal static unsafe partial class SdlBindings
     public static partial void RenderPresent(nint renderer);
 
     [LibraryImport(LibraryName, EntryPoint = "SDL_RenderSetClipRect")]
+    [SuppressGCTransition]
     public static partial int RenderSetClipRect(nint renderer, SdlRect* rect);
 
     [LibraryImport(LibraryName, EntryPoint = "SDL_RenderReadPixels")]

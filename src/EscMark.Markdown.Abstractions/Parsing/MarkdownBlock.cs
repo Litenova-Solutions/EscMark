@@ -29,7 +29,7 @@ public abstract class MarkdownBlock
         /// <summary>
         /// Ordered styled spans forming the heading text.
         /// </summary>
-        public required IReadOnlyList<StyledSpan> Spans { get; init; }
+        public required ReadOnlyMemory<StyledSpan> Spans { get; init; }
 
         /// <summary>
         /// Markdown heading level from 1 (largest) to 6 (smallest).
@@ -45,7 +45,7 @@ public abstract class MarkdownBlock
         /// <summary>
         /// Ordered styled spans forming the logical line.
         /// </summary>
-        public required IReadOnlyList<StyledSpan> Spans { get; init; }
+        public required ReadOnlyMemory<StyledSpan> Spans { get; init; }
 
         /// <summary>
         /// Leading list marker width in character columns for hanging continuation indents.
@@ -71,7 +71,7 @@ public abstract class MarkdownBlock
         /// <summary>
         /// Pre-highlighted styled rows grouped by source code line.
         /// </summary>
-        public required IReadOnlyList<StyledTextRow> Lines { get; init; }
+        public required ReadOnlyMemory<StyledTextRow> Lines { get; init; }
     }
 
     /// <summary>

@@ -1,33 +1,25 @@
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Styling;
 using EscMark.Markdown.Syntax;
-using Markdig;
-using Markdig.Extensions.Tables;
-using Markdig.Syntax;
-using Markdig.Syntax.Inlines;
+using EscMark.Markdown.Tables;
 
 namespace EscMark.Markdown.Parsing;
 
 /// <summary>
-/// Parses CommonMark and GitHub Flavored Markdown into a width-independent <see cref="ParsedMarkdown"/>.
+/// Parses CommonMark and GitHub Flavored Markdown directly into a width-independent <see cref="ParsedMarkdown"/>
+/// without intermediate AST allocations, parallelizing both section parsing and code-block highlighting on large documents.
 /// </summary>
 internal sealed class MarkdownParser
 {
-    private static readonly Markdig.MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
-        .UsePipeTables()
-        .UseTaskLists()
-        .UseEmphasisExtras()
-        .UseAutoLinks()
-        .Build();
+    private const int ParallelCodeBlockThreshold = 6;
+    private const int ParallelSectionLineThreshold = 512;
 
     private readonly CodeBlockParser _codeBlocks;
-    private readonly ListBlockParser _lists;
 
     public MarkdownParser(SyntaxHighlighter syntaxHighlighter)
     {
         ArgumentNullException.ThrowIfNull(syntaxHighlighter);
         _codeBlocks = new CodeBlockParser(syntaxHighlighter);
-        _lists = new ListBlockParser(this);
     }
 
     public ParsedMarkdown Parse(string markdown)
@@ -38,17 +30,36 @@ internal sealed class MarkdownParser
             return ParsedMarkdown.Empty;
         }
 
-        Markdig.Syntax.MarkdownDocument ast = Markdig.Markdown.Parse(markdown, Pipeline);
-        List<MarkdownBlock> blocks = [];
-        DocumentLinkCollector links = new();
-        InlineSpanCollector inlines = new(markdown, links);
+        LinkReferenceMap references = LinkReferenceMap.Scan(markdown, out HashSet<int>? refDefLines);
+        List<MarkdownBlockScanner.LineInfo> lines = MarkdownBlockScanner.SplitLineBounds(markdown.AsSpan());
 
-        ParseContainer(ast, inlines, blocks, blockquoteDepth: 0, listDepth: 0);
-
-        while (blocks.Count > 0 && blocks[^1] is MarkdownBlock.BlankLine)
+        if (lines.Count >= ParallelSectionLineThreshold && Environment.ProcessorCount > 1)
         {
-            blocks.RemoveAt(blocks.Count - 1);
+            int[] boundaries = FindSafeSectionBoundaries(markdown.AsSpan(), lines);
+            if (boundaries.Length > 2)
+            {
+                return ParseParallelSections(markdown, lines, boundaries, references, refDefLines);
+            }
         }
+
+        return ParseSingleThreaded(markdown, lines, references, refDefLines);
+    }
+
+    private ParsedMarkdown ParseSingleThreaded(
+        string markdown,
+        List<MarkdownBlockScanner.LineInfo> lines,
+        LinkReferenceMap references,
+        HashSet<int>? refDefLines)
+    {
+        List<MarkdownBlock> blocks = new(Math.Max(16, lines.Count / 2));
+        List<MarkdownBlockScanner.CodeBlockJob> codeJobs = [];
+        SpanSlabArena arena = new(Math.Min(1536, Math.Max(256, lines.Count * 2)));
+        DocumentLinkCollector links = new();
+        MarkdownInlineParser inlines = new(markdown, links, references);
+
+        MarkdownBlockScanner scanner = new(markdown, inlines, arena, refDefLines, blocks, codeJobs);
+        scanner.ScanRange(lines, 0, lines.Count);
+        ResolveCodeBlocks(markdown, blocks, codeJobs, arena);
 
         return new ParsedMarkdown
         {
@@ -57,247 +68,240 @@ internal sealed class MarkdownParser
         };
     }
 
-    internal void ParseContainer(
-        ContainerBlock container,
-        InlineSpanCollector inlines,
-        List<MarkdownBlock> blocks,
-        int blockquoteDepth,
-        int listDepth)
+    private ParsedMarkdown ParseParallelSections(
+        string markdown,
+        List<MarkdownBlockScanner.LineInfo> lines,
+        int[] boundaries,
+        LinkReferenceMap references,
+        HashSet<int>? refDefLines)
     {
-        foreach (Block block in container)
-        {
-            switch (block)
-            {
-                case HeadingBlock heading:
-                    EnsureBlockSpacing(blocks, blockquoteDepth, heading.Span.Start);
-                    AppendHeading(heading, inlines, blocks, blockquoteDepth);
-                    break;
-                case ParagraphBlock paragraph:
-                    EnsureBlockSpacing(blocks, blockquoteDepth, paragraph.Span.Start);
-                    AppendParagraph(paragraph, inlines, blocks, blockquoteDepth, prefix: null, listMarkerWidth: 0);
-                    break;
-                case QuoteBlock quote:
-                    EnsureBlockSpacing(blocks, blockquoteDepth, quote.Span.Start);
-                    ParseContainer(quote, inlines, blocks, blockquoteDepth + 1, listDepth);
-                    break;
-                case ListBlock list:
-                    if (listDepth == 0)
-                    {
-                        EnsureBlockSpacing(blocks, blockquoteDepth, list.Span.Start);
-                    }
+        int chunkCount = boundaries.Length - 1;
+        SectionResult[] results = new SectionResult[chunkCount];
 
-                    _lists.Parse(list, inlines, blocks, blockquoteDepth, listDepth);
-                    break;
-                case FencedCodeBlock fenced:
-                    EnsureBlockSpacing(blocks, blockquoteDepth, fenced.Span.Start);
-                    AppendCodeBlock(fenced, fenced.Info ?? string.Empty, blocks, blockquoteDepth);
-                    break;
-                case CodeBlock indentedCode:
-                    EnsureBlockSpacing(blocks, blockquoteDepth, indentedCode.Span.Start);
-                    AppendCodeBlock(indentedCode, string.Empty, blocks, blockquoteDepth);
-                    break;
-                case ThematicBreakBlock rule:
-                    EnsureBlockSpacing(blocks, blockquoteDepth, rule.Span.Start);
-                    blocks.Add(new MarkdownBlock.HorizontalRule
+        Parallel.For(0, chunkCount, chunkIdx =>
+        {
+            int start = boundaries[chunkIdx];
+            int end = boundaries[chunkIdx + 1];
+            int lineSpan = end - start;
+
+            List<MarkdownBlock> localBlocks = new(Math.Max(16, lineSpan / 2));
+            List<MarkdownBlockScanner.CodeBlockJob> localJobs = [];
+            SpanSlabArena localArena = new(Math.Min(1536, Math.Max(256, lineSpan * 2)));
+            DocumentLinkCollector localLinks = new();
+            MarkdownInlineParser inlines = new(markdown, localLinks, references);
+
+            MarkdownBlockScanner scanner = new(markdown, inlines, localArena, refDefLines, localBlocks, localJobs);
+            scanner.ScanRange(lines, start, end);
+
+            for (int j = 0; j < localJobs.Count; j++)
+            {
+                MarkdownBlockScanner.CodeBlockJob job = localJobs[j];
+                localBlocks[job.BlockIndex] = _codeBlocks.ParseFromSlices(
+                    markdown,
+                    job.LineSlices,
+                    job.Info,
+                    localArena,
+                    job.BlockquoteDepth,
+                    job.SourceOffset,
+                    job.SourceLine);
+            }
+
+            results[chunkIdx] = new SectionResult(localBlocks, localLinks.BuildUniqueList());
+        });
+
+        int totalBlocks = 0;
+        for (int c = 0; c < chunkCount; c++)
+        {
+            totalBlocks += results[c].Blocks.Count + 1;
+        }
+
+        List<MarkdownBlock> mergedBlocks = new(totalBlocks);
+        DocumentLinkCollector mergedLinks = new();
+
+        for (int c = 0; c < chunkCount; c++)
+        {
+            List<MarkdownBlock> chunkBlocks = results[c].Blocks;
+            if (chunkBlocks.Count > 0)
+            {
+                if (mergedBlocks.Count > 0 && mergedBlocks[^1] is not MarkdownBlock.BlankLine && chunkBlocks[0] is not MarkdownBlock.BlankLine)
+                {
+                    mergedBlocks.Add(new MarkdownBlock.BlankLine
                     {
-                        BlockquoteDepth = blockquoteDepth,
-                        SourceOffset = rule.Span.Start,
-                        SourceLine = rule.Line + 1,
+                        BlockquoteDepth = Math.Min(mergedBlocks[^1].BlockquoteDepth, chunkBlocks[0].BlockquoteDepth),
+                        SourceOffset = chunkBlocks[0].SourceOffset,
                     });
-                    break;
-                case Table table:
-                    EnsureBlockSpacing(blocks, blockquoteDepth, table.Span.Start);
-                    blocks.Add(TableBlockParser.Parse(table, inlines, blockquoteDepth));
-                    break;
-                case HtmlBlock html:
-                    EnsureBlockSpacing(blocks, blockquoteDepth, html.Span.Start);
-                    AppendHtmlBlock(html, blocks, blockquoteDepth);
-                    break;
-                case ContainerBlock nested:
-                    ParseContainer(nested, inlines, blocks, blockquoteDepth, listDepth);
-                    break;
-            }
-        }
-    }
+                }
 
-    internal void AppendCodeBlock(LeafBlock codeBlock, string info, List<MarkdownBlock> blocks, int blockquoteDepth)
-        => blocks.Add(_codeBlocks.Parse(codeBlock, info, blockquoteDepth));
-
-    internal void AppendParagraph(
-        ParagraphBlock paragraph,
-        InlineSpanCollector inlines,
-        List<MarkdownBlock> blocks,
-        int blockquoteDepth,
-        List<StyledSpan>? prefix,
-        int listMarkerWidth)
-    {
-        if (prefix is null && TryParseStandaloneImage(paragraph, inlines, blockquoteDepth) is { } imageBlock)
-        {
-            blocks.Add(imageBlock);
-            return;
-        }
-
-        List<List<StyledSpan>> hardLines = [[]];
-        if (prefix is not null)
-        {
-            hardLines[0].AddRange(prefix);
-        }
-
-        inlines.CollectMultiline(paragraph.Inline, Abstractions.Styling.TextStyle.Default, linkTarget: null, hardLines);
-
-        for (int i = 0; i < hardLines.Count; i++)
-        {
-            List<StyledSpan> line = hardLines[i];
-            if (i > 0 && listMarkerWidth > 0)
-            {
-                line.Insert(0, new StyledSpan(new string(' ', listMarkerWidth), Abstractions.Styling.TextStyle.Default));
+                mergedBlocks.AddRange(chunkBlocks);
             }
 
-            blocks.Add(new MarkdownBlock.StyledText
+            IReadOnlyList<DocumentLink> chunkLinks = results[c].Links;
+            for (int l = 0; l < chunkLinks.Count; l++)
             {
-                Spans = line,
-                BlockquoteDepth = blockquoteDepth,
-                ListMarkerWidth = listMarkerWidth,
-                SourceOffset = paragraph.Span.Start,
-                SourceLine = paragraph.Line + 1 + i,
-            });
-        }
-    }
-
-    internal static void EnsureBlockSpacing(List<MarkdownBlock> blocks, int blockquoteDepth, int sourceOffset)
-    {
-        if (blocks.Count > 0 && blocks[^1] is not MarkdownBlock.BlankLine)
-        {
-            blocks.Add(new MarkdownBlock.BlankLine
-            {
-                BlockquoteDepth = blockquoteDepth,
-                SourceOffset = sourceOffset,
-            });
-        }
-    }
-
-    private static MarkdownBlock.Image? TryParseStandaloneImage(
-        ParagraphBlock paragraph,
-        InlineSpanCollector inlines,
-        int blockquoteDepth)
-    {
-        LinkInline? single = FindSingleLinkInline(paragraph.Inline);
-        if (single is null)
-        {
-            return null;
-        }
-
-        LinkInline imageInline;
-        string? outerLinkUrl;
-        if (single.IsImage)
-        {
-            imageInline = single;
-            outerLinkUrl = null;
-        }
-        else
-        {
-            LinkInline? nested = FindSingleLinkInline(single);
-            if (nested is null || !nested.IsImage)
-            {
-                return null;
+                mergedLinks.Add(chunkLinks[l].DisplayText, chunkLinks[l].Url);
             }
-
-            imageInline = nested;
-            outerLinkUrl = string.IsNullOrEmpty(single.Url) ? null : single.Url;
         }
 
-        string imgUrl = imageInline.Url ?? string.Empty;
-        if (imgUrl.Length == 0)
+        while (mergedBlocks.Count > 0 && mergedBlocks[^1] is MarkdownBlock.BlankLine)
         {
-            return null;
+            mergedBlocks.RemoveAt(mergedBlocks.Count - 1);
         }
 
-        string altText = InlineSpanCollector.ExtractInlineText(imageInline);
-        if (outerLinkUrl is not null)
+        return new ParsedMarkdown
         {
-            inlines.RegisterLink(altText, outerLinkUrl);
-        }
-
-        return new MarkdownBlock.Image
-        {
-            Source = imgUrl,
-            AltText = altText,
-            LinkTarget = outerLinkUrl,
-            SourceOffset = paragraph.Span.Start,
-            SourceLine = paragraph.Line + 1,
-            BlockquoteDepth = blockquoteDepth,
+            Blocks = mergedBlocks,
+            Links = mergedLinks.BuildUniqueList(),
         };
     }
 
-    private static LinkInline? FindSingleLinkInline(ContainerInline? container)
+    private static int[] FindSafeSectionBoundaries(ReadOnlySpan<char> src, List<MarkdownBlockScanner.LineInfo> lines)
     {
-        if (container is null)
+        int count = lines.Count;
+        int workers = Math.Clamp(Environment.ProcessorCount / 2, 2, 8);
+        int targetChunk = Math.Max(256, (count + workers - 1) / workers);
+        List<int> boundaries = new(workers + 2) { 0 };
+        int nextTarget = targetChunk;
+
+        bool inFence = false;
+        char fenceChar = '\0';
+        int fenceLen = 0;
+        bool inHtmlComment = false;
+        bool prevBlank = true;
+
+        for (int i = 0; i < count; i++)
         {
-            return null;
+            MarkdownBlockScanner.LineInfo ln = lines[i];
+            ReadOnlySpan<char> line = src.Slice(ln.Start, ln.Length);
+            bool isBlank = line.IsWhiteSpace();
+
+            if (inFence)
+            {
+                if (GfmTableSyntax.IsFenceClose(line, fenceChar, fenceLen))
+                {
+                    inFence = false;
+                }
+
+                prevBlank = false;
+                continue;
+            }
+
+            if (inHtmlComment)
+            {
+                if (line.Contains("-->", StringComparison.Ordinal))
+                {
+                    inHtmlComment = false;
+                }
+
+                prevBlank = false;
+                continue;
+            }
+
+            if (!isBlank && prevBlank && i >= nextTarget && IsSafeChunkStart(line))
+            {
+                boundaries.Add(i);
+                nextTarget = i + targetChunk;
+            }
+
+            if (GfmTableSyntax.TryMatchFenceOpen(line, out char ch, out int len))
+            {
+                inFence = true;
+                fenceChar = ch;
+                fenceLen = len;
+            }
+            else if (line.TrimStart().StartsWith("<!--", StringComparison.Ordinal) && !line.Contains("-->", StringComparison.Ordinal))
+            {
+                inHtmlComment = true;
+            }
+
+            prevBlank = isBlank;
         }
 
-        LinkInline? candidate = null;
-        foreach (Inline inline in container)
+        if (boundaries[^1] != count)
         {
-            if (inline is LiteralInline literal && literal.Content.AsSpan().IsWhiteSpace())
-            {
-                continue;
-            }
-
-            if (inline is LineBreakInline lineBreak && !lineBreak.IsHard)
-            {
-                continue;
-            }
-
-            if (inline is LinkInline link && candidate is null)
-            {
-                candidate = link;
-                continue;
-            }
-
-            return null;
+            boundaries.Add(count);
         }
 
-        return candidate;
+        return [.. boundaries];
     }
 
-    private static void AppendHeading(HeadingBlock heading, InlineSpanCollector inlines, List<MarkdownBlock> blocks, int blockquoteDepth)
+    private static bool IsSafeChunkStart(ReadOnlySpan<char> line)
     {
-        byte level = (byte)Math.Clamp(heading.Level, 1, 6);
-        List<StyledSpan> spans = [];
-        inlines.Collect(heading.Inline, MarkdownStyles.ForHeadingLevel(level), linkTarget: null, spans);
-        blocks.Add(new MarkdownBlock.Heading
+        if (line.IsEmpty)
         {
-            Spans = spans,
-            Level = level,
-            BlockquoteDepth = blockquoteDepth,
-            SourceOffset = heading.Span.Start,
-            SourceLine = heading.Line + 1,
-        });
+            return false;
+        }
+
+        char first = line[0];
+        // Safe top-level start: column 0 ATX heading, horizontal rule, or top-level prose/HTML comment (not blockquote, list, or indented).
+        return first == '#' || (first != ' ' && first != '\t' && first != '>' && first != '-' && first != '*' && first != '+' && !char.IsAsciiDigit(first));
     }
 
-    private static void AppendHtmlBlock(HtmlBlock html, List<MarkdownBlock> blocks, int blockquoteDepth)
+    private void ResolveCodeBlocks(
+        string markdown,
+        List<MarkdownBlock> blocks,
+        List<MarkdownBlockScanner.CodeBlockJob> jobs,
+        SpanSlabArena mainArena)
     {
-        for (int i = 0; i < html.Lines.Count; i++)
+        int jobCount = jobs.Count;
+        if (jobCount == 0)
         {
-            Markdig.Helpers.StringLine sl = html.Lines.Lines[i];
-            string lineText = sl.Slice.ToString();
-            if (lineText.Length == 0 && i == html.Lines.Count - 1)
+            return;
+        }
+
+        if (jobCount < ParallelCodeBlockThreshold || Environment.ProcessorCount <= 1)
+        {
+            for (int i = 0; i < jobCount; i++)
             {
-                continue;
+                MarkdownBlockScanner.CodeBlockJob job = jobs[i];
+                blocks[job.BlockIndex] = _codeBlocks.ParseFromSlices(
+                    markdown,
+                    job.LineSlices,
+                    job.Info,
+                    mainArena,
+                    job.BlockquoteDepth,
+                    job.SourceOffset,
+                    job.SourceLine);
             }
 
-            SourceRange? sourceRange = sl.Slice.Start >= 0
-                ? new SourceRange(sl.Slice.Start, sl.Slice.Length)
-                : null;
-            blocks.Add(new MarkdownBlock.StyledText
-            {
-                Spans = [new StyledSpan(lineText, MarkdownStyles.RawHtml, Source: sourceRange)],
-                BlockquoteDepth = blockquoteDepth,
-                ListMarkerWidth = 0,
-                SourceOffset = sourceRange?.Start ?? html.Span.Start,
-                SourceLine = html.Line + 1 + i,
-            });
+            return;
         }
+
+        MarkdownBlock.CodeFence[] results = new MarkdownBlock.CodeFence[jobCount];
+        Parallel.For(
+            0,
+            jobCount,
+            () => new SpanSlabArena(initialSlabSize: 512),
+            (i, _, threadArena) =>
+            {
+                MarkdownBlockScanner.CodeBlockJob job = jobs[i];
+                results[i] = _codeBlocks.ParseFromSlices(
+                    markdown,
+                    job.LineSlices,
+                    job.Info,
+                    threadArena,
+                    job.BlockquoteDepth,
+                    job.SourceOffset,
+                    job.SourceLine);
+                return threadArena;
+            },
+            static _ => { });
+
+        for (int i = 0; i < jobCount; i++)
+        {
+            blocks[jobs[i].BlockIndex] = results[i];
+        }
+    }
+
+    private readonly struct SectionResult
+    {
+        public SectionResult(List<MarkdownBlock> blocks, IReadOnlyList<DocumentLink> links)
+        {
+            Blocks = blocks;
+            Links = links;
+        }
+
+        public List<MarkdownBlock> Blocks { get; }
+
+        public IReadOnlyList<DocumentLink> Links { get; }
     }
 }

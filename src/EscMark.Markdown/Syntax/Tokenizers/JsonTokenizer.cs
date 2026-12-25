@@ -1,30 +1,34 @@
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
-using EscMark.Markdown.Abstractions.Syntax;
 using EscMark.Markdown.Styling;
 
 namespace EscMark.Markdown.Syntax.Tokenizers;
 
 /// <summary>
-/// Tokenizes single JSON lines.
+/// Tokenizes single JSON lines directly into a <see cref="SpanSlabArena"/>.
 /// </summary>
 internal sealed class JsonTokenizer : ILanguageTokenizer
 {
-    public HighlightedLine TokenizeLine(ReadOnlySpan<char> line, SyntaxLineState state)
+    public HighlightedLine TokenizeLine(ReadOnlyMemory<char> line, SyntaxLineState state, SpanSlabArena arena, int sourceOffsetBase = -1)
     {
-        List<StyledSpan> spans = [];
-        LineCursor cursor = new(line);
+        if (line.IsEmpty)
+        {
+            return new HighlightedLine { Spans = ReadOnlyMemory<StyledSpan>.Empty, NextState = state };
+        }
+
+        int mark = arena.Begin();
+        LineCursor cursor = new(line, sourceOffsetBase);
 
         while (!cursor.IsEnd)
         {
             char ch = cursor.Current;
             if (ch == '"')
             {
-                cursor.FlushPlain(spans);
+                cursor.FlushPlain(arena, ref mark);
                 int endPos = cursor.ScanQuotedEnd(cursor.Position, '"');
-                ReadOnlySpan<char> after = line[endPos..].TrimStart();
+                ReadOnlySpan<char> after = cursor.Line[endPos..].TrimStart();
                 TextStyle style = after.Length > 0 && after[0] == ':' ? SyntaxPalette.Property : SyntaxPalette.String;
-                cursor.Emit(spans, cursor.Position, endPos, style);
+                cursor.Emit(arena, ref mark, cursor.Position, endPos, style);
                 cursor.Position = endPos;
                 cursor.SyncPlainStart();
                 continue;
@@ -32,9 +36,9 @@ internal sealed class JsonTokenizer : ILanguageTokenizer
 
             if (char.IsAsciiDigit(ch) || (ch == '-' && cursor.Peek(1) is { } next && char.IsAsciiDigit(next)))
             {
-                cursor.FlushPlain(spans);
+                cursor.FlushPlain(arena, ref mark);
                 int endPos = cursor.ScanNumberEnd(ch == '-' ? cursor.Position + 1 : cursor.Position);
-                cursor.Emit(spans, cursor.Position, endPos, SyntaxPalette.Number);
+                cursor.Emit(arena, ref mark, cursor.Position, endPos, SyntaxPalette.Number);
                 cursor.Position = endPos;
                 cursor.SyncPlainStart();
                 continue;
@@ -42,18 +46,18 @@ internal sealed class JsonTokenizer : ILanguageTokenizer
 
             if (char.IsAsciiLetter(ch))
             {
-                ScanJsonLiteral(ref cursor, spans);
+                ScanJsonLiteral(ref cursor, arena, ref mark);
                 continue;
             }
 
             cursor.Advance();
         }
 
-        cursor.FlushPlain(spans);
-        return new HighlightedLine { Spans = spans, NextState = state };
+        cursor.FlushPlain(arena, ref mark);
+        return new HighlightedLine { Spans = arena.Commit(mark), NextState = state };
     }
 
-    private static void ScanJsonLiteral(ref LineCursor cursor, List<StyledSpan> spans)
+    private static void ScanJsonLiteral(ref LineCursor cursor, SpanSlabArena arena, ref int mark)
     {
         int start = cursor.Position;
         while (!cursor.IsEnd && char.IsAsciiLetter(cursor.Current))
@@ -66,8 +70,8 @@ internal sealed class JsonTokenizer : ILanguageTokenizer
         {
             int saved = cursor.Position;
             cursor.Position = start;
-            cursor.FlushPlain(spans);
-            cursor.Emit(spans, start, saved, SyntaxPalette.Keyword);
+            cursor.FlushPlain(arena, ref mark);
+            cursor.Emit(arena, ref mark, start, saved, SyntaxPalette.Keyword);
             cursor.Position = saved;
             cursor.SyncPlainStart();
         }

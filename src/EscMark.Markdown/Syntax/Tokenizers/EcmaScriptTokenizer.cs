@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
-using EscMark.Markdown.Abstractions.Syntax;
 using EscMark.Markdown.Styling;
 
 namespace EscMark.Markdown.Syntax.Tokenizers;
@@ -20,79 +19,89 @@ internal sealed class EcmaScriptTokenizer : ILanguageTokenizer
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public HighlightedLine TokenizeLine(ReadOnlySpan<char> line, SyntaxLineState state)
+    public HighlightedLine TokenizeLine(ReadOnlyMemory<char> line, SyntaxLineState state, SpanSlabArena arena, int sourceOffsetBase = -1)
     {
-        List<StyledSpan> spans = [];
-        bool inBlockComment = TokenizeSegment(line, state.InBlockComment, spans);
+        if (line.IsEmpty)
+        {
+            return new HighlightedLine { Spans = ReadOnlyMemory<StyledSpan>.Empty, NextState = state };
+        }
+
+        int mark = arena.Begin();
+        bool inBlockComment = TokenizeSegment(line, state.InBlockComment, sourceOffsetBase, arena, ref mark);
         return new HighlightedLine
         {
-            Spans = spans,
+            Spans = arena.Commit(mark),
             NextState = state.WithBlockComment(inBlockComment),
         };
     }
 
-    private bool TokenizeSegment(ReadOnlySpan<char> line, bool inBlockComment, List<StyledSpan> spans)
+    private bool TokenizeSegment(
+        ReadOnlyMemory<char> line,
+        bool inBlockComment,
+        int sourceOffsetBase,
+        SpanSlabArena arena,
+        ref int mark)
     {
-        LineCursor cursor = new(line);
+        LineCursor cursor = new(line, sourceOffsetBase);
         while (!cursor.IsEnd)
         {
             if (inBlockComment)
             {
-                inBlockComment = ScanJsDocContinuation(ref cursor, spans);
+                inBlockComment = ScanJsDocContinuation(ref cursor, arena, ref mark);
                 continue;
             }
 
             if (cursor.StartsWith("//"))
             {
-                cursor.FlushPlain(spans);
-                cursor.Emit(spans, cursor.Position, line.Length, SyntaxPalette.Comment);
+                cursor.FlushPlain(arena, ref mark);
+                cursor.Emit(arena, ref mark, cursor.Position, cursor.Line.Length, SyntaxPalette.Comment);
                 return false;
             }
 
             if (cursor.StartsWith("/*"))
             {
-                inBlockComment = ScanJsDocStart(ref cursor, spans);
+                inBlockComment = ScanJsDocStart(ref cursor, arena, ref mark);
                 continue;
             }
 
-            if (!TryScanToken(ref cursor, spans))
+            if (!TryScanToken(ref cursor, arena, ref mark))
             {
                 cursor.Advance();
             }
         }
 
-        cursor.FlushPlain(spans);
+        cursor.FlushPlain(arena, ref mark);
         return inBlockComment;
     }
 
-    private bool TryScanToken(ref LineCursor cursor, List<StyledSpan> spans)
+    private bool TryScanToken(ref LineCursor cursor, SpanSlabArena arena, ref int mark)
     {
         char ch = cursor.Current;
         if (ch == '`')
         {
-            cursor.FlushPlain(spans);
-            cursor.Position = ScanTemplateLiteral(cursor.Line, cursor.Position, spans);
+            cursor.FlushPlain(arena, ref mark);
+            cursor.Position = ScanTemplateLiteral(cursor.Source, cursor.Position, cursor.SourceOffsetBase, arena, ref mark);
             cursor.SyncPlainStart();
             return true;
         }
 
         if (ch is '"' or '\'')
         {
-            cursor.ScanEscapedString(spans, ch);
+            cursor.ScanEscapedString(arena, ref mark, ch);
             return true;
         }
 
         if (ch == '@' && cursor.Peek(1) is { } next && char.IsAsciiLetter(next))
         {
-            ScanDecorator(ref cursor, spans);
+            ScanDecorator(ref cursor, arena, ref mark);
             return true;
         }
 
         if (char.IsAsciiDigit(ch) && (cursor.Position == 0 || !LineCursor.IsIdentifierPart(cursor.Line[cursor.Position - 1])))
         {
-            cursor.FlushPlain(spans);
+            cursor.FlushPlain(arena, ref mark);
             int endPos = cursor.ScanNumberEnd(cursor.Position);
-            cursor.Emit(spans, cursor.Position, endPos, SyntaxPalette.Number);
+            cursor.Emit(arena, ref mark, cursor.Position, endPos, SyntaxPalette.Number);
             cursor.Position = endPos;
             cursor.SyncPlainStart();
             return true;
@@ -100,16 +109,16 @@ internal sealed class EcmaScriptTokenizer : ILanguageTokenizer
 
         if (LineCursor.IsIdentifierStart(ch))
         {
-            ScanIdentifier(ref cursor, spans);
+            ScanIdentifier(ref cursor, arena, ref mark);
             return true;
         }
 
         return false;
     }
 
-    private static void ScanDecorator(ref LineCursor cursor, List<StyledSpan> spans)
+    private static void ScanDecorator(ref LineCursor cursor, SpanSlabArena arena, ref int mark)
     {
-        cursor.FlushPlain(spans);
+        cursor.FlushPlain(arena, ref mark);
         int start = cursor.Position;
         cursor.Advance();
         while (!cursor.IsEnd && LineCursor.IsIdentifierPart(cursor.Current))
@@ -117,11 +126,11 @@ internal sealed class EcmaScriptTokenizer : ILanguageTokenizer
             cursor.Advance();
         }
 
-        cursor.Emit(spans, start, cursor.Position, SyntaxPalette.Type);
+        cursor.Emit(arena, ref mark, start, cursor.Position, SyntaxPalette.Type);
         cursor.SyncPlainStart();
     }
 
-    private void ScanIdentifier(ref LineCursor cursor, List<StyledSpan> spans)
+    private void ScanIdentifier(ref LineCursor cursor, SpanSlabArena arena, ref int mark)
     {
         int start = cursor.ScanIdentifierEnd();
         int end = cursor.Position;
@@ -131,8 +140,8 @@ internal sealed class EcmaScriptTokenizer : ILanguageTokenizer
         if (ClassifyIdentifier(word, cursor, end, precededByDot) is { } style)
         {
             cursor.Position = start;
-            cursor.FlushPlain(spans);
-            cursor.Emit(spans, start, end, style);
+            cursor.FlushPlain(arena, ref mark);
+            cursor.Emit(arena, ref mark, start, end, style);
             cursor.Position = end;
             cursor.SyncPlainStart();
         }
@@ -175,8 +184,14 @@ internal sealed class EcmaScriptTokenizer : ILanguageTokenizer
         return null;
     }
 
-    private int ScanTemplateLiteral(ReadOnlySpan<char> line, int start, List<StyledSpan> spans)
+    private int ScanTemplateLiteral(
+        ReadOnlyMemory<char> lineMem,
+        int start,
+        int sourceOffsetBase,
+        SpanSlabArena arena,
+        ref int mark)
     {
+        ReadOnlySpan<char> line = lineMem.Span;
         int i = start + 1;
         int segStart = start;
 
@@ -185,8 +200,8 @@ internal sealed class EcmaScriptTokenizer : ILanguageTokenizer
             char ch = line[i];
             if (ch == '\\' && i + 1 < line.Length)
             {
-                InterpolatedStringScanner.FlushStringSegment(line, segStart, i, spans);
-                spans.Add(new StyledSpan(line[i..(i + 2)].ToString(), SyntaxPalette.Escape));
+                InterpolatedStringScanner.FlushStringSegment(lineMem, segStart, i, sourceOffsetBase, arena, ref mark);
+                EmitSlice(lineMem, i, 2, sourceOffsetBase, SyntaxPalette.Escape, arena, ref mark);
                 i += 2;
                 segStart = i;
                 continue;
@@ -194,19 +209,20 @@ internal sealed class EcmaScriptTokenizer : ILanguageTokenizer
 
             if (ch == '$' && i + 1 < line.Length && line[i + 1] == '{')
             {
-                InterpolatedStringScanner.FlushStringSegment(line, segStart, i, spans);
-                spans.Add(new StyledSpan("${", SyntaxPalette.Escape));
+                InterpolatedStringScanner.FlushStringSegment(lineMem, segStart, i, sourceOffsetBase, arena, ref mark);
+                EmitSlice(lineMem, i, 2, sourceOffsetBase, SyntaxPalette.Escape, arena, ref mark);
                 int exprStart = i + 2;
                 int closeBrace = InterpolatedStringScanner.FindMatchingBrace(line, exprStart);
                 if (closeBrace > exprStart)
                 {
-                    TokenizeSegment(line[exprStart..closeBrace], inBlockComment: false, spans);
+                    int exprBase = sourceOffsetBase >= 0 ? sourceOffsetBase + exprStart : -1;
+                    TokenizeSegment(lineMem.Slice(exprStart, closeBrace - exprStart), inBlockComment: false, exprBase, arena, ref mark);
                 }
 
                 i = closeBrace;
                 if (i < line.Length && line[i] == '}')
                 {
-                    spans.Add(new StyledSpan("}", SyntaxPalette.Escape));
+                    EmitSlice(lineMem, i, 1, sourceOffsetBase, SyntaxPalette.Escape, arena, ref mark);
                     i++;
                 }
 
@@ -216,65 +232,75 @@ internal sealed class EcmaScriptTokenizer : ILanguageTokenizer
 
             if (ch == '`')
             {
-                spans.Add(new StyledSpan(line[segStart..(i + 1)].ToString(), SyntaxPalette.String));
+                EmitSlice(lineMem, segStart, i + 1 - segStart, sourceOffsetBase, SyntaxPalette.String, arena, ref mark);
                 return i + 1;
             }
 
             i++;
         }
 
-        InterpolatedStringScanner.FlushStringSegment(line, segStart, line.Length, spans);
+        InterpolatedStringScanner.FlushStringSegment(lineMem, segStart, line.Length, sourceOffsetBase, arena, ref mark);
         return line.Length;
     }
 
-    private static bool ScanJsDocContinuation(ref LineCursor cursor, List<StyledSpan> spans)
+    private static bool ScanJsDocContinuation(ref LineCursor cursor, SpanSlabArena arena, ref int mark)
     {
-        int endIdx = cursor.Remaining.IndexOf("*/");
+        int endIdx = cursor.Remaining.IndexOf("*/", StringComparison.Ordinal);
+        int baseOffset = cursor.SourceOffsetBase >= 0 ? cursor.SourceOffsetBase + cursor.Position : -1;
         if (endIdx < 0)
         {
-            HighlightJsDocComment(cursor.Remaining, spans);
+            HighlightJsDocComment(cursor.Source.Slice(cursor.Position), baseOffset, arena, ref mark);
             cursor.Position = cursor.Line.Length;
             cursor.SyncPlainStart();
             return true;
         }
 
-        int endPos = cursor.Position + endIdx + 2;
-        HighlightJsDocComment(cursor.Line[cursor.Position..endPos], spans);
-        cursor.Position = endPos;
+        int len = endIdx + 2;
+        HighlightJsDocComment(cursor.Source.Slice(cursor.Position, len), baseOffset, arena, ref mark);
+        cursor.Position += len;
         cursor.SyncPlainStart();
         return false;
     }
 
-    private static bool ScanJsDocStart(ref LineCursor cursor, List<StyledSpan> spans)
+    private static bool ScanJsDocStart(ref LineCursor cursor, SpanSlabArena arena, ref int mark)
     {
-        cursor.FlushPlain(spans);
-        int endIdx = cursor.Line[(cursor.Position + 2)..].IndexOf("*/");
+        cursor.FlushPlain(arena, ref mark);
+        int endIdx = cursor.Line[(cursor.Position + 2)..].IndexOf("*/", StringComparison.Ordinal);
+        int baseOffset = cursor.SourceOffsetBase >= 0 ? cursor.SourceOffsetBase + cursor.Position : -1;
         if (endIdx < 0)
         {
-            HighlightJsDocComment(cursor.Remaining, spans);
+            HighlightJsDocComment(cursor.Source.Slice(cursor.Position), baseOffset, arena, ref mark);
             cursor.Position = cursor.Line.Length;
             cursor.SyncPlainStart();
             return true;
         }
 
-        int endPos = cursor.Position + 2 + endIdx + 2;
-        HighlightJsDocComment(cursor.Line[cursor.Position..endPos], spans);
-        cursor.Position = endPos;
+        int len = endIdx + 4;
+        HighlightJsDocComment(cursor.Source.Slice(cursor.Position, len), baseOffset, arena, ref mark);
+        cursor.Position += len;
         cursor.SyncPlainStart();
         return false;
     }
 
-    private static void HighlightJsDocComment(ReadOnlySpan<char> text, List<StyledSpan> spans)
+    private static void HighlightJsDocComment(ReadOnlyMemory<char> textMem, int sourceOffsetBase, SpanSlabArena arena, ref int mark)
     {
+        ReadOnlySpan<char> text = textMem.Span;
         int i = 0;
         int segStart = 0;
         while (i < text.Length)
         {
-            if (text[i] == '@' && i + 1 < text.Length && char.IsAsciiLetter(text[i + 1]))
+            int nextAt = text[i..].IndexOf('@');
+            if (nextAt < 0)
+            {
+                break;
+            }
+
+            i += nextAt;
+            if (i + 1 < text.Length && char.IsAsciiLetter(text[i + 1]))
             {
                 if (i > segStart)
                 {
-                    spans.Add(new StyledSpan(text[segStart..i].ToString(), SyntaxPalette.Comment));
+                    EmitSlice(textMem, segStart, i - segStart, sourceOffsetBase, SyntaxPalette.Comment, arena, ref mark);
                 }
 
                 int start = i++;
@@ -283,7 +309,7 @@ internal sealed class EcmaScriptTokenizer : ILanguageTokenizer
                     i++;
                 }
 
-                spans.Add(new StyledSpan(text[start..i].ToString(), SyntaxPalette.DocTag));
+                EmitSlice(textMem, start, i - start, sourceOffsetBase, SyntaxPalette.DocTag, arena, ref mark);
                 segStart = i;
                 continue;
             }
@@ -293,7 +319,21 @@ internal sealed class EcmaScriptTokenizer : ILanguageTokenizer
 
         if (segStart < text.Length)
         {
-            spans.Add(new StyledSpan(text[segStart..].ToString(), SyntaxPalette.Comment));
+            EmitSlice(textMem, segStart, text.Length - segStart, sourceOffsetBase, SyntaxPalette.Comment, arena, ref mark);
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void EmitSlice(
+        ReadOnlyMemory<char> lineMem,
+        int start,
+        int length,
+        int sourceOffsetBase,
+        TextStyle style,
+        SpanSlabArena arena,
+        ref int mark)
+    {
+        SourceRange? range = sourceOffsetBase >= 0 ? new SourceRange(sourceOffsetBase + start, length) : null;
+        arena.Add(new StyledSpan(lineMem.Slice(start, length), style, null, range), ref mark);
     }
 }

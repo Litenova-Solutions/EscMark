@@ -423,7 +423,7 @@ internal sealed class DocumentPointerRegion : IPointerRegion
         IActiveDrag? drag = null;
         if (down.ClickCount >= 3)
         {
-            _workbench.Preview.Selection.SelectLineAt(pos.Line, _workbench.Document.Layout);
+            _workbench.Preview.Selection.SelectLineAt(pos, _workbench.Document.Layout);
             _workbench.SyncPreviewSelectionToEditor();
         }
         else if (down.ClickCount == 2)
@@ -534,9 +534,11 @@ internal sealed class DocumentPointerRegion : IPointerRegion
         }
 
         int cursor = 0;
-        foreach (StyledSpan span in wrapped.Lines[lineIdx].Spans)
+        ReadOnlySpan<StyledSpan> spans = wrapped.Lines[lineIdx].Spans.Span;
+        for (int i = 0; i < spans.Length; i++)
         {
-            int next = cursor + span.Text.Length;
+            StyledSpan span = spans[i];
+            int next = cursor + span.Length;
             if (col >= cursor && col < next)
             {
                 return span.LinkTarget;

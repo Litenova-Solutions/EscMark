@@ -60,4 +60,21 @@ public interface IMarkdownDocument
     /// <param name="tableId">Typed table identifier from <see cref="Tables"/>.</param>
     /// <returns>A <see cref="TableFormatResult"/> describing whether the table changed and its formatted lines.</returns>
     TableFormatResult FormatTable(EditorTableId tableId);
+
+    /// <summary>
+    /// Produces an updated document snapshot after editing logical lines [<paramref name="startLine"/> .. <paramref name="startLine"/> + <paramref name="oldLineCount"/>),
+    /// incrementally updating cached syntax highlights and table regions without re-scanning unaffected lines.
+    /// </summary>
+    /// <param name="updatedLines">The full updated line list reflecting the edit.</param>
+    /// <param name="startLine">Zero-based first affected line index.</param>
+    /// <param name="oldLineCount">Number of lines replaced in the previous snapshot.</param>
+    /// <param name="newLineCount">Number of lines present in the replacement range.</param>
+    /// <param name="mayAffectTables">Whether the removed or inserted text may alter pipe table or fence boundaries.</param>
+    /// <returns>An updated <see cref="IMarkdownDocument"/> sharing unchanged highlight rows.</returns>
+    IMarkdownDocument WithLineEdit(
+        IReadOnlyList<string> updatedLines,
+        int startLine,
+        int oldLineCount,
+        int newLineCount,
+        bool mayAffectTables = true);
 }

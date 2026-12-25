@@ -67,50 +67,92 @@ internal static class Program
             saved = saved.With(style: styleOverride);
         }
 
+        if (options.ViewMode is { } requestedView)
+        {
+            saved = saved.With(viewMode: requestedView);
+        }
+
         string? initialTheme = options.Theme ?? saved.Theme;
         string fontFamily = options.FontFamily ?? konsole.FontFamily ?? "monospace";
         int fontSize = WorkbenchMetrics.ClampFontSizePoints(options.FontSizePoints ?? konsole.FontSizePoints ?? saved.FontSizePoints);
-
-        using IWorkbench workbench = workbenchFactory.Open(
-            options.TargetPath,
-            saved,
-            initialTheme,
-            options.MaxFileSizeBytes);
-
-        if (options.ViewMode is { } requestedView)
-        {
-            workbench.Execute(new ViewCommand.SetViewMode { Mode = requestedView });
-        }
+        float predictedScale = string.Equals(Environment.GetEnvironmentVariable("SDL_VIDEODRIVER"), "dummy", StringComparison.OrdinalIgnoreCase)
+            ? 1.0f
+            : new Interop.FontPathCache().LoadCachedDpiScale();
+        int predictedPixelSize = Math.Max(10, (int)MathF.Round(fontSize * (96f / 72f) * predictedScale));
 
         var imageTextureCache = new ImageTextureCache(imageDecoder);
+
+        // Overlap document loading, Markdown parsing, image pre-decoding, FreeType init, and CPU atlas pre-baking with SDL2/GPU context startup.
+        Task<IWorkbench> workbenchTask = Task.Run(() =>
+        {
+            IWorkbench opened = workbenchFactory.Open(
+                options.TargetPath,
+                saved,
+                initialTheme,
+                options.MaxFileSizeBytes,
+                deferInitialLayout: true);
+            IReadOnlyList<Markdown.Abstractions.Parsing.MarkdownBlock> blocks = opened.Document.MarkdownDocument.Blocks;
+            if (saved.ViewMode != ViewMode.Preview)
+            {
+                _ = opened.Document.MarkdownDocument.Highlight();
+            }
+
+            if (opened.Document.ActiveFile is { } activeFile)
+            {
+                PredecodeLeadingLocalImages(blocks, activeFile.FullPath, imageTextureCache);
+            }
+
+            return opened;
+        });
+
+        Task<Typography.PrebakedAtlas> prebakedAtlasTask = Task.Run(
+            () => Typography.PrebakedAtlas.Bake(fontFamily, predictedPixelSize, new Typography.SdfIconRasterizer()));
+
         SurfacePainter painter = CreateSurfacePainter(imageTextureCache);
-        var hitTest = new BorderlessWindowHitTest(workbench, TimeProvider.System);
         var effectExecutor = new HostEffectExecutor();
         var keyMapper = new SdlKeyMapper();
         var dumpWriter = new FrameDumpWriter();
 
-        using var surface = new SdlWindowSurface(
-            workbench,
-            hitTest,
-            workbenchFactory.SettingsStore,
-            imageTextureCache,
-            fontFamily,
-            fontSize,
-            saved.WindowWidth,
-            saved.WindowHeight,
-            hiddenForDump: options.DumpFramePath is not null);
-
-        var eventLoop = new SdlEventLoop(workbench, surface, painter, keyMapper, effectExecutor, dumpWriter);
-
-        if (options.DumpFramePath is { } dumpPath)
+        IWorkbench? workbench = null;
+        try
         {
-            PrepareDumpState(workbench, options);
-            eventLoop.RenderAndDumpFrame(dumpPath);
+            using var surface = new SdlWindowSurface(
+                () => workbench ??= workbenchTask.GetAwaiter().GetResult(),
+                wb => new BorderlessWindowHitTest(wb, TimeProvider.System),
+                workbenchFactory.SettingsStore,
+                imageTextureCache,
+                fontFamily,
+                fontSize,
+                saved.WindowWidth,
+                saved.WindowHeight,
+                saved.UseNativeWindowFrame,
+                hiddenForDump: options.DumpFramePath is not null,
+                prebakedAtlasTask: prebakedAtlasTask);
+
+            IWorkbench activeWorkbench = workbench ?? workbenchTask.GetAwaiter().GetResult();
+            var eventLoop = new SdlEventLoop(activeWorkbench, surface, painter, keyMapper, effectExecutor, dumpWriter);
+
+            if (options.DumpFramePath is { } dumpPath)
+            {
+                PrepareDumpState(activeWorkbench, options);
+                eventLoop.RenderAndDumpFrame(dumpPath);
+                return 0;
+            }
+
+            eventLoop.Run();
             return 0;
         }
-
-        eventLoop.Run();
-        return 0;
+        finally
+        {
+            if (workbench is not null)
+            {
+                workbench.Dispose();
+            }
+            else if (workbenchTask.IsCompletedSuccessfully)
+            {
+                workbenchTask.Result.Dispose();
+            }
+        }
     }
 
     private static SurfacePainter CreateSurfacePainter(ImageTextureCache imageTextureCache)
@@ -139,6 +181,47 @@ internal static class Program
             new FileTreePainter(),
             new PreviewPanePainter(lineRenderer, new WelcomeScreenPainter(), new CodeBlockPainter(lineRenderer), new ImageBlockPainter(imageTextureCache)),
             new EditorPanePainter(new TableFormatButtonPainter(), new EditorTableBlockPainter()));
+    }
+
+    private static void PredecodeLeadingLocalImages(
+        IReadOnlyList<Markdown.Abstractions.Parsing.MarkdownBlock> blocks,
+        string activeFilePath,
+        ImageTextureCache cache)
+    {
+        string? baseDir = Path.GetDirectoryName(activeFilePath);
+        if (string.IsNullOrEmpty(baseDir))
+        {
+            return;
+        }
+
+        int blockLimit = Math.Min(blocks.Count, 25);
+        for (int i = 0; i < blockLimit; i++)
+        {
+            if (blocks[i] is not Markdown.Abstractions.Parsing.MarkdownBlock.Image img)
+            {
+                continue;
+            }
+
+            string src = img.Source;
+            if (src.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || src.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            try
+            {
+                string resolved = Path.GetFullPath(Path.Combine(baseDir, src));
+                if (File.Exists(resolved))
+                {
+                    cache.Predecode(resolved);
+                    return;
+                }
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
     }
 
     private static void PrepareDumpState(IWorkbench workbench, CliOptions options)

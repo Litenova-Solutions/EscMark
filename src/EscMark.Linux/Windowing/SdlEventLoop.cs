@@ -89,6 +89,7 @@ internal sealed unsafe class SdlEventLoop
     public void RenderAndDumpFrame(string ppmPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ppmPath);
+        _surface.DrainDecodedImages();
         _workbench.IsRepaintRequired = true;
         RenderIfDirty();
 

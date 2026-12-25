@@ -22,6 +22,14 @@ internal sealed class TextBufferState
 
     public int Version { get; set; }
 
+    public int LastEditStartLine { get; private set; } = -1;
+
+    public int LastEditOldLineCount { get; private set; }
+
+    public int LastEditNewLineCount { get; private set; }
+
+    public bool LastEditMayAffectTables { get; private set; } = true;
+
     public void LoadText(string content, LineEndingNormalizer normalizer)
     {
         ArgumentNullException.ThrowIfNull(content);
@@ -32,6 +40,10 @@ internal sealed class TextBufferState
         LoadLines(content);
         Cursor = ClampPosition(Cursor);
         Selection = null;
+        LastEditStartLine = -1;
+        LastEditOldLineCount = 0;
+        LastEditNewLineCount = 0;
+        LastEditMayAffectTables = true;
         Version++;
     }
 
@@ -67,17 +79,28 @@ internal sealed class TextBufferState
 
     public TextPosition ApplyReplacement(TextPosition start, TextPosition end, string replacement)
     {
+        int oldLineCount = end.Line - start.Line + 1;
         if (start.Line == end.Line && !replacement.Contains('\n'))
         {
             string line = Lines[start.Line];
+            bool mayAffect = MayAffectTableOrFence(line.AsSpan()) || MayAffectTableOrFence(replacement.AsSpan());
             Lines[start.Line] = string.Concat(line.AsSpan(0, start.Column), replacement.AsSpan(), line.AsSpan(end.Column));
+            LastEditStartLine = start.Line;
+            LastEditOldLineCount = 1;
+            LastEditNewLineCount = 1;
+            LastEditMayAffectTables = mayAffect;
             return new TextPosition(start.Line, start.Column + replacement.Length);
         }
 
         string prefix = Lines[start.Line][..start.Column];
         string suffix = Lines[end.Line][end.Column..];
         string[] insertedLines = replacement.Split('\n');
-        Lines.RemoveRange(start.Line, end.Line - start.Line + 1);
+        Lines.RemoveRange(start.Line, oldLineCount);
+        LastEditStartLine = start.Line;
+        LastEditOldLineCount = oldLineCount;
+        LastEditNewLineCount = insertedLines.Length;
+        LastEditMayAffectTables = true;
+
         if (insertedLines.Length == 1)
         {
             Lines.Insert(start.Line, string.Concat(prefix, insertedLines[0], suffix));
@@ -95,6 +118,9 @@ internal sealed class TextBufferState
         Lines.InsertRange(start.Line, merged);
         return new TextPosition(start.Line + insertedLines.Length - 1, insertedLines[^1].Length);
     }
+
+    private static bool MayAffectTableOrFence(ReadOnlySpan<char> text)
+        => text.IndexOfAny('|', '`', '~') >= 0;
 
     public void CommitReplacement(
         TextPosition start,

@@ -7,7 +7,7 @@ using EscMark.Markdown.Syntax.Tokenizers;
 namespace EscMark.Markdown.Syntax;
 
 /// <summary>
-/// Registry-backed, span-based syntax highlighter dispatching each <see cref="SyntaxLanguage"/> to its <see cref="ILanguageTokenizer"/>.
+/// Registry-backed, zero-allocation syntax highlighter dispatching each <see cref="SyntaxLanguage"/> to its <see cref="ILanguageTokenizer"/>.
 /// </summary>
 internal sealed class SyntaxHighlighter
 {
@@ -39,43 +39,68 @@ internal sealed class SyntaxHighlighter
         }.ToFrozenDictionary();
     }
 
-    public HighlightedLine HighlightLine(ReadOnlySpan<char> line, SyntaxLanguage language, SyntaxLineState state)
+    public HighlightedLine HighlightLine(
+        ReadOnlyMemory<char> line,
+        SyntaxLanguage language,
+        SyntaxLineState state,
+        SpanSlabArena arena,
+        int sourceOffsetBase = -1)
     {
         if (_tokenizers.TryGetValue(language, out ILanguageTokenizer? tokenizer))
         {
-            return tokenizer.TokenizeLine(line, state);
+            return tokenizer.TokenizeLine(line, state, arena, sourceOffsetBase);
         }
 
-        IReadOnlyList<StyledSpan> spans = line.IsEmpty ? [] : [new StyledSpan(line.ToString(), SyntaxPalette.Plain)];
+        if (line.IsEmpty)
+        {
+            return new HighlightedLine { Spans = ReadOnlyMemory<StyledSpan>.Empty, NextState = state };
+        }
+
+        SourceRange? range = sourceOffsetBase >= 0 ? new SourceRange(sourceOffsetBase, line.Length) : null;
         return new HighlightedLine
         {
-            Spans = spans,
+            Spans = arena.Single(new StyledSpan(line, SyntaxPalette.Plain, null, range)),
             NextState = state,
         };
     }
 
-    public IReadOnlyList<StyledTextRow> HighlightBlock(string code, SyntaxLanguage language)
+    public StyledTextRow[] HighlightBlock(string code, SyntaxLanguage language, SpanSlabArena arena)
     {
         ArgumentNullException.ThrowIfNull(code);
 
-        List<StyledTextRow> rows = [];
-        SyntaxLineState state = SyntaxLineState.Initial;
-
-        foreach (ReadOnlySpan<char> line in code.AsSpan().EnumerateLines())
+        if (code.Length == 0)
         {
-            HighlightedLine result = HighlightLine(line, language, state);
-            state = result.NextState;
-            rows.Add(new StyledTextRow { Spans = result.Spans });
+            return [];
         }
 
-        if (rows.Count > 1 && rows[^1].Spans.Count == 0 && code.EndsWith('\n'))
+        List<StyledTextRow> rows = [];
+        SyntaxLineState state = SyntaxLineState.Initial;
+        ReadOnlyMemory<char> codeMem = code.AsMemory();
+        ReadOnlySpan<char> span = code.AsSpan();
+        int pos = 0;
+
+        while (pos <= span.Length)
+        {
+            int nl = span[pos..].IndexOf('\n');
+            int lineEnd = nl < 0 ? span.Length : pos + nl;
+            int contentEnd = lineEnd > pos && span[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd;
+            HighlightedLine result = HighlightLine(codeMem.Slice(pos, contentEnd - pos), language, state, arena);
+            state = result.NextState;
+            rows.Add(new StyledTextRow { Spans = result.Spans });
+
+            if (nl < 0)
+            {
+                break;
+            }
+
+            pos = lineEnd + 1;
+        }
+
+        if (rows.Count > 1 && rows[^1].Spans.IsEmpty && code.EndsWith('\n'))
         {
             rows.RemoveAt(rows.Count - 1);
         }
 
-        return rows;
+        return [.. rows];
     }
-
-    public IReadOnlyList<StyledSpan> HighlightSingleLine(ReadOnlySpan<char> line, SyntaxLanguage language)
-        => HighlightLine(line, language, SyntaxLineState.Initial).Spans;
 }

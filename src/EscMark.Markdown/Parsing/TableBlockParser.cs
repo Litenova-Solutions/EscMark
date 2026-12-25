@@ -1,37 +1,40 @@
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Markdown.Styling;
-using Markdig.Extensions.Tables;
-using Markdig.Syntax;
-using MarkdigTableCell = Markdig.Extensions.Tables.TableCell;
-using MarkdigTableRow = Markdig.Extensions.Tables.TableRow;
-using ModelTableCell = EscMark.Markdown.Abstractions.Parsing.TableCell;
-using ModelTableRow = EscMark.Markdown.Abstractions.Parsing.TableRow;
+using EscMark.Markdown.Tables;
 
 namespace EscMark.Markdown.Parsing;
 
 /// <summary>
-/// Parses Markdig pipe tables into <see cref="MarkdownBlock.Table"/> blocks using typed row and cell models.
+/// Parses GitHub Flavored Markdown pipe tables directly from source slices without intermediate AST allocations.
 /// </summary>
 internal sealed class TableBlockParser
 {
-    internal static MarkdownBlock.Table Parse(Table table, InlineSpanCollector inlines, int blockquoteDepth)
+    internal static MarkdownBlock.Table Parse(
+        string source,
+        ReadOnlySpan<(int Start, int Length)> rowSlices,
+        MarkdownInlineParser inlines,
+        SpanSlabArena arena,
+        int blockquoteDepth,
+        int sourceOffset,
+        int sourceLine)
     {
-        List<TableAlignment> alignments = ParseAlignments(table);
-        List<ModelTableRow> rows = [];
+        List<TableAlignment> alignments = ParseAlignments(source.AsSpan(rowSlices[1].Start, rowSlices[1].Length));
+        int columnCount = alignments.Count;
 
-        foreach (Block rowBlock in table)
+        int dataRowCount = rowSlices.Length - 1;
+        TableRow[] rows = new TableRow[dataRowCount];
+        rows[0] = new TableRow
         {
-            if (rowBlock is not MarkdigTableRow row)
-            {
-                continue;
-            }
+            Cells = ParseRowCells(source, rowSlices[0].Start, rowSlices[0].Length, columnCount, MarkdownStyles.TableHeader, inlines, arena),
+        };
 
-            TextStyle cellBase = row.IsHeader ? MarkdownStyles.TableHeader : TextStyle.Default;
-            rows.Add(new ModelTableRow
+        for (int r = 2; r < rowSlices.Length; r++)
+        {
+            rows[r - 1] = new TableRow
             {
-                Cells = ParseRowCells(row, cellBase, inlines),
-            });
+                Cells = ParseRowCells(source, rowSlices[r].Start, rowSlices[r].Length, columnCount, TextStyle.Default, inlines, arena),
+            };
         }
 
         return new MarkdownBlock.Table
@@ -39,54 +42,157 @@ internal sealed class TableBlockParser
             Rows = rows,
             Alignments = alignments,
             BlockquoteDepth = blockquoteDepth,
-            SourceOffset = table.Span.Start,
-            SourceLine = table.Line + 1,
+            SourceOffset = sourceOffset,
+            SourceLine = sourceLine,
         };
     }
 
-    private static List<TableAlignment> ParseAlignments(Table table)
+    private static List<TableAlignment> ParseAlignments(ReadOnlySpan<char> delimiterLine)
     {
-        List<TableAlignment> alignments = new(table.ColumnDefinitions.Count);
-        foreach (TableColumnDefinition def in table.ColumnDefinitions)
+        ReadOnlySpan<char> trimmed = delimiterLine.Trim();
+        int start = trimmed.Length > 0 && trimmed[0] == '|' ? 1 : 0;
+        int end = trimmed.Length;
+        if (end > start && trimmed[end - 1] == '|')
         {
-            alignments.Add(def.Alignment switch
+            end--;
+        }
+
+        List<TableAlignment> alignments = [];
+        int i = start;
+        while (i <= end)
+        {
+            int pipe = i < end ? trimmed[i..end].IndexOf('|') : -1;
+            int cellEnd = pipe < 0 ? end : i + pipe;
+            TableAlignment alignment = GfmTableSyntax.TryParseAlignment(trimmed[i..cellEnd], out GfmColumnAlignment parsed)
+                ? parsed.Alignment
+                : TableAlignment.Left;
+            alignments.Add(alignment);
+
+            if (pipe < 0)
             {
-                TableColumnAlign.Center => TableAlignment.Center,
-                TableColumnAlign.Right => TableAlignment.Right,
-                _ => TableAlignment.Left,
-            });
+                break;
+            }
+
+            i = cellEnd + 1;
         }
 
         return alignments;
     }
 
-    private static List<ModelTableCell> ParseRowCells(MarkdigTableRow row, TextStyle cellBase, InlineSpanCollector inlines)
+    private static TableCell[] ParseRowCells(
+        string source,
+        int lineStart,
+        int lineLength,
+        int columnCount,
+        TextStyle cellBase,
+        MarkdownInlineParser inlines,
+        SpanSlabArena arena)
     {
-        List<ModelTableCell> cells = [];
-        foreach (Block cellBlock in row)
+        ReadOnlySpan<char> raw = source.AsSpan(lineStart, lineLength);
+        int trimStart = 0;
+        int trimEnd = raw.Length;
+        while (trimStart < trimEnd && char.IsWhiteSpace(raw[trimStart]))
         {
-            if (cellBlock is not MarkdigTableCell cell)
-            {
-                continue;
-            }
+            trimStart++;
+        }
 
-            List<StyledSpan> cellSpans = [];
-            foreach (Block inner in cell)
+        while (trimEnd > trimStart && char.IsWhiteSpace(raw[trimEnd - 1]))
+        {
+            trimEnd--;
+        }
+
+        if (trimStart < trimEnd && raw[trimStart] == '|')
+        {
+            trimStart++;
+        }
+
+        if (trimEnd > trimStart && raw[trimEnd - 1] == '|' && (trimEnd - 2 < trimStart || raw[trimEnd - 2] != '\\'))
+        {
+            trimEnd--;
+        }
+
+        TableCell[] cells = new TableCell[columnCount];
+        int col = 0;
+        int cellStart = trimStart;
+        bool inCode = false;
+
+        for (int i = trimStart; i < trimEnd; i++)
+        {
+            char ch = raw[i];
+            if (ch == '`')
             {
-                if (inner is ParagraphBlock paragraph)
+                inCode = !inCode;
+            }
+            else if (ch == '\\' && i + 1 < trimEnd)
+            {
+                i++;
+            }
+            else if (ch == '|' && !inCode)
+            {
+                if (col < columnCount)
                 {
-                    if (cellSpans.Count > 0)
-                    {
-                        cellSpans.Add(new StyledSpan(" ", cellBase));
-                    }
-
-                    inlines.Collect(paragraph.Inline, cellBase, linkTarget: null, cellSpans);
+                    cells[col] = ParseCell(source, lineStart + cellStart, i - cellStart, cellBase, inlines, arena);
                 }
-            }
 
-            cells.Add(new ModelTableCell { Spans = cellSpans });
+                col++;
+                cellStart = i + 1;
+            }
+        }
+
+        if (col < columnCount)
+        {
+            cells[col] = ParseCell(source, lineStart + cellStart, trimEnd - cellStart, cellBase, inlines, arena);
+            col++;
+        }
+
+        while (col < columnCount)
+        {
+            cells[col++] = TableCell.Empty;
         }
 
         return cells;
+    }
+
+    private static TableCell ParseCell(
+        string source,
+        int start,
+        int length,
+        TextStyle cellBase,
+        MarkdownInlineParser inlines,
+        SpanSlabArena arena)
+    {
+        ReadOnlySpan<char> slice = source.AsSpan(start, length);
+        int trimStart = 0;
+        int trimEnd = slice.Length;
+        while (trimStart < trimEnd && char.IsWhiteSpace(slice[trimStart]))
+        {
+            trimStart++;
+        }
+
+        while (trimEnd > trimStart && char.IsWhiteSpace(slice[trimEnd - 1]))
+        {
+            trimEnd--;
+        }
+
+        int trimmedLen = trimEnd - trimStart;
+        if (trimmedLen <= 0)
+        {
+            return TableCell.Empty;
+        }
+
+        int absStart = start + trimStart;
+        int mark = arena.Begin();
+        ReadOnlySpan<char> trimmed = source.AsSpan(absStart, trimmedLen);
+        if (trimmed.Contains("\\|", StringComparison.Ordinal))
+        {
+            string unescaped = trimmed.ToString().Replace("\\|", "|", StringComparison.Ordinal);
+            inlines.ParseMemory(unescaped.AsMemory(), sourceBaseOffset: -1, cellBase, linkTarget: null, arena, ref mark);
+        }
+        else
+        {
+            inlines.ParseSlice(absStart, trimmedLen, cellBase, linkTarget: null, arena, ref mark);
+        }
+
+        return new TableCell { Spans = arena.Commit(mark) };
     }
 }
