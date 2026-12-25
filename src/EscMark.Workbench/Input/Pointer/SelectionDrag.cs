@@ -59,7 +59,7 @@ internal sealed class SelectionDrag : IActiveDrag
                 if (active != prevSel.Active)
                 {
                     _workbench.Preview.Selection.Selection = prevSel with { Active = active };
-                    _workbench.SyncPreviewSelectionToEditor();
+                    _workbench.SyncPreviewSelectionToEditor(revealInEditor: true);
                     _workbench.IsRepaintRequired = true;
                 }
             }
@@ -73,6 +73,7 @@ internal sealed class SelectionDrag : IActiveDrag
             SelectionMode mode = _kind == SelectionKind.EditorBox ? SelectionMode.Box : SelectionMode.Linear;
             buffer.MoveTo(active, mode);
             _workbench.Editor.EnsureCursorVisible();
+            _workbench.SyncEditorFocusToPreview();
             _workbench.Chrome.SetCursorShape(PointerCursor.TextBeam);
             _workbench.IsRepaintRequired = true;
         }

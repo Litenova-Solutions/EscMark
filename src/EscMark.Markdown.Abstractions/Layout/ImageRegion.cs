@@ -44,4 +44,29 @@ public sealed class ImageRegion
     /// Zero-based UTF-16 character offset in the Markdown source where this image begins.
     /// </summary>
     public required int SourceOffset { get; init; }
+
+    /// <summary>
+    /// Optional dark-theme image source from an HTML <c>&lt;picture&gt;</c> element.
+    /// </summary>
+    public string? DarkSource { get; init; }
+
+    /// <summary>
+    /// Optional light-theme image source from an HTML <c>&lt;picture&gt;</c> element.
+    /// </summary>
+    public string? LightSource { get; init; }
+
+    /// <summary>
+    /// Optional explicit display width hint in logical pixels.
+    /// </summary>
+    public int? PreferredWidthPx { get; init; }
+
+    /// <summary>
+    /// Optional explicit display height hint in logical pixels.
+    /// </summary>
+    public int? PreferredHeightPx { get; init; }
+
+    /// <summary>
+    /// Whether the image should be horizontally centered within the preview content width.
+    /// </summary>
+    public bool Centered { get; init; }
 }

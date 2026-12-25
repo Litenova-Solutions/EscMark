@@ -92,7 +92,8 @@ internal sealed class ImageBlockPainter
                     switch (lookup.Status)
                     {
                         case ImageTextureStatus.Ready when lookup.Texture != nint.Zero:
-                            PaintLocalImage(ctx, bounds, lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, borderColor, stroke);
+                            bool isFramelessLogo = image.PreferredHeightPx.HasValue || image.PreferredWidthPx.HasValue;
+                            PaintLocalImage(ctx, bounds, lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, borderColor, stroke, isFramelessLogo);
                             break;
 
                         case ImageTextureStatus.Loading:
@@ -119,17 +120,24 @@ internal sealed class ImageBlockPainter
         int srcWidth,
         int srcHeight,
         RgbaColor borderColor,
-        int stroke)
+        int stroke,
+        bool isFramelessLogo)
     {
-        ctx.Batch.Reset();
-        ctx.Batch.AddRect(bounds.ImageRect, ctx.Palette[ColorSlot.Surface].WithAlpha(60));
-        ctx.Flush();
+        if (!isFramelessLogo)
+        {
+            ctx.Batch.Reset();
+            ctx.Batch.AddRect(bounds.ImageRect, ctx.Palette[ColorSlot.Surface].WithAlpha(60));
+            ctx.Flush();
+        }
 
         ctx.RenderTarget.DrawImage(texture, srcWidth, srcHeight, bounds.ImageRect);
 
-        ctx.Batch.Reset();
-        DrawBorderFrame(ctx, bounds.BoxRect, borderColor, stroke);
-        ctx.Flush();
+        if (!isFramelessLogo)
+        {
+            ctx.Batch.Reset();
+            DrawBorderFrame(ctx, bounds.BoxRect, borderColor, stroke);
+            ctx.Flush();
+        }
     }
 
     private static void PaintPlaceholderCard(

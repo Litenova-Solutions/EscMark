@@ -372,6 +372,7 @@ internal sealed class DocumentPointerRegion : IPointerRegion
             drag = SelectionDrag.EditorLinear(_workbench, down.X, down.Y, HitTestEditor);
         }
 
+        _workbench.SyncEditorFocusToPreview();
         _workbench.Chrome.SetCursorShape(PointerCursor.TextBeam);
         _workbench.RefreshChrome();
         _workbench.IsRepaintRequired = true;
@@ -424,17 +425,17 @@ internal sealed class DocumentPointerRegion : IPointerRegion
         if (down.ClickCount >= 3)
         {
             _workbench.Preview.Selection.SelectLineAt(pos, _workbench.Document.Layout);
-            _workbench.SyncPreviewSelectionToEditor();
+            _workbench.SyncPreviewSelectionToEditor(revealInEditor: true);
         }
         else if (down.ClickCount == 2)
         {
             _workbench.Preview.Selection.SelectWordAt(pos, _workbench.Document.Layout);
-            _workbench.SyncPreviewSelectionToEditor();
+            _workbench.SyncPreviewSelectionToEditor(revealInEditor: true);
         }
         else if (down.Modifiers.HasFlag(KeyModifiers.Shift) && _workbench.Preview.Selection.Selection is { } existing)
         {
             _workbench.Preview.Selection.Selection = existing with { Active = pos };
-            _workbench.SyncPreviewSelectionToEditor();
+            _workbench.SyncPreviewSelectionToEditor(revealInEditor: true);
             drag = SelectionDrag.Preview(_workbench, down.X, down.Y, HitTestPreview, HitTestPreviewLink);
         }
         else

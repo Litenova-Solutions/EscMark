@@ -68,12 +68,26 @@ internal sealed class MarkdownTableFormatter
                     end++;
                 }
 
+                LineRange range = new(i, end);
+                string[] tableLines = new string[range.LineCount];
+                for (int r = 0; r < tableLines.Length; r++)
+                {
+                    Parsing.MarkdownBlockScanner.LineInfo info = bounds[i + r];
+                    tableLines[r] = sourceText.Substring(info.Start, info.Length);
+                }
+
+                bool needsFormatting = HasAnyDifference(
+                    GfmTable.Parse(tableLines, new LineRange(0, tableLines.Length)).Format(),
+                    tableLines,
+                    0);
+
                 regions.Add(new EditorTableRegion
                 {
                     Id = new EditorTableId(regions.Count),
-                    Lines = new LineRange(i, end),
+                    Lines = range,
                     HeaderLine = i,
                     DelimiterLine = i + 1,
+                    NeedsFormatting = needsFormatting,
                 });
                 i = end;
                 continue;
@@ -125,12 +139,15 @@ internal sealed class MarkdownTableFormatter
             if (IsTableStart(lines, i))
             {
                 int end = FindTableEnd(lines, i);
+                LineRange range = new(i, end);
+                bool needsFormatting = HasAnyDifference(GfmTable.Parse(lines, range).Format(), lines, i);
                 regions.Add(new EditorTableRegion
                 {
                     Id = new EditorTableId(regions.Count),
-                    Lines = new LineRange(i, end),
+                    Lines = range,
                     HeaderLine = i,
                     DelimiterLine = i + 1,
+                    NeedsFormatting = needsFormatting,
                 });
                 i = end;
                 continue;

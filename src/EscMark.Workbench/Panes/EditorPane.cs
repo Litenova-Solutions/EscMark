@@ -342,7 +342,10 @@ internal sealed class EditorPane : IEditorPaneView
     public PaneRect? ComputeTableFormatButtonRect(EditorTableRegion table)
     {
         ArgumentNullException.ThrowIfNull(table);
-        if (!_layout.EditorRect.IsVisible || _document.ActiveFile is null)
+        if (!_layout.EditorRect.IsVisible
+            || _document.ActiveFile is null
+            || table.IsCodeFence
+            || (!table.NeedsFormatting && !IsTableFormattedFeedbackActive(table.Id)))
         {
             return null;
         }

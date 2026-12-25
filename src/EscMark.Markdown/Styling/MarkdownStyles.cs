@@ -31,13 +31,13 @@ internal static class MarkdownStyles
 
     internal static TextStyle LinkUrl { get; } = new(ColorSlot.AccentBlue, Flags: TextStyleFlags.Underline);
 
-    internal static TextStyle ListMarker { get; } = new(ColorSlot.AccentOrange, Flags: TextStyleFlags.Bold);
+    internal static TextStyle ListMarker { get; } = new(ColorSlot.AccentOrange, Flags: TextStyleFlags.Bold | TextStyleFlags.NonSelectable);
 
-    internal static TextStyle CheckedTask { get; } = new(ColorSlot.AccentGreen, Flags: TextStyleFlags.Bold);
+    internal static TextStyle CheckedTask { get; } = new(ColorSlot.AccentGreen, Flags: TextStyleFlags.Bold | TextStyleFlags.NonSelectable);
 
-    internal static TextStyle UncheckedTask { get; } = new(ColorSlot.ForegroundMuted);
+    internal static TextStyle UncheckedTask { get; } = new(ColorSlot.ForegroundMuted, Flags: TextStyleFlags.NonSelectable);
 
-    internal static TextStyle BlockquoteBar { get; } = new(ColorSlot.AccentCyan);
+    internal static TextStyle BlockquoteBar { get; } = new(ColorSlot.AccentCyan, Flags: TextStyleFlags.NonSelectable);
 
     internal static TextStyle Fence { get; } = new(ColorSlot.ForegroundMuted);
 
@@ -49,7 +49,9 @@ internal static class MarkdownStyles
 
     internal static TextStyle TableDelimiter { get; } = new(ColorSlot.ForegroundMuted);
 
-    internal static TextStyle Border { get; } = new(ColorSlot.Border);
+    internal static TextStyle Border { get; } = new(ColorSlot.Border, Flags: TextStyleFlags.NonSelectable);
+
+    internal static TextStyle NonSelectablePadding { get; } = new(ColorSlot.ForegroundPrimary, Flags: TextStyleFlags.NonSelectable);
 
     internal static TextStyle ImageAlt { get; } = new(ColorSlot.ForegroundMuted, Flags: TextStyleFlags.Italic);
 

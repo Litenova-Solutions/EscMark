@@ -237,7 +237,7 @@ internal sealed class MenuBar
             Item("File Tree", "Ctrl+B", new ViewCommand.ToggleTree(), state.ShowFileTree),
             Item("Line Numbers", string.Empty, new ViewCommand.ToggleLineNumbers(), state.ShowLineNumbers),
             Item("Editor Word Wrap", string.Empty, new ViewCommand.ToggleWordWrap(), state.WordWrapEditor),
-            Item("Scrollable Tables", string.Empty, new ViewCommand.ToggleScrollEditorTables(), state.ScrollEditorTables),
+            Item("Scrollable Blocks", string.Empty, new ViewCommand.ToggleScrollEditorTables(), state.ScrollEditorTables),
             Item("Sync Scrolling", string.Empty, new ViewCommand.ToggleSyncScrolling(), state.SyncScrolling),
             Item("Scaled Headings", string.Empty, new ViewCommand.ToggleScaledHeadings(), state.ScaledHeadings),
             Item("Native Window Frame", string.Empty, new WindowCommand.ToggleNativeFrame(), state.UseNativeWindowFrame),

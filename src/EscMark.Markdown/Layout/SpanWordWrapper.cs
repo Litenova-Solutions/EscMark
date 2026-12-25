@@ -38,7 +38,8 @@ internal sealed class SpanWordWrapper
         byte headingLevel,
         bool bottomRuleOnLastLine,
         LayoutContext context,
-        List<StyledLine> output)
+        List<StyledLine> output,
+        bool centered = false)
     {
         ReadOnlySpan<StyledSpan> spans = spansMemory.Span;
         if (spans.Length == 0)
@@ -51,15 +52,25 @@ internal sealed class SpanWordWrapper
         int totalLength = Measure(spans);
         if (totalLength <= firstLineWidth)
         {
+            int centerPad = centered ? Math.Max(0, (firstLineWidth - totalLength) / 2) : 0;
             ReadOnlyMemory<StyledSpan> lineSpans;
-            if (blockquoteDepth == 0)
+            if (blockquoteDepth == 0 && centerPad == 0)
             {
                 lineSpans = spansMemory;
             }
             else
             {
                 int mark = context.Arena.Begin();
-                context.AppendBlockquoteBars(ref mark, blockquoteDepth);
+                if (blockquoteDepth > 0)
+                {
+                    context.AppendBlockquoteBars(ref mark, blockquoteDepth);
+                }
+
+                if (centerPad > 0)
+                {
+                    context.Arena.Add(new StyledSpan(context.Spaces.Get(centerPad), MarkdownStyles.NonSelectablePadding), ref mark);
+                }
+
                 context.Arena.AddRange(spans, ref mark);
                 lineSpans = context.Arena.Commit(mark);
             }
@@ -77,6 +88,7 @@ internal sealed class SpanWordWrapper
             sourceOffset,
             sourceLine,
             headingLevel,
+            centered,
             context,
             output);
 
@@ -146,6 +158,20 @@ internal sealed class SpanWordWrapper
         bool leadingSpaceOnContinuation = sink.CurrentWidth == 0 && sink.LineIndex > 0 && fullText[0] == ' ';
         if (sink.CurrentWidth + fullText.Length <= sink.Limit && !leadingSpaceOnContinuation)
         {
+            sink.AddSpan(in span);
+            sink.CurrentWidth += fullText.Length;
+            return;
+        }
+
+        if (span.Style.Background is not null
+            && span.LinkTarget is not null
+            && fullText.Length <= sink.Limit)
+        {
+            if (sink.CurrentWidth > 0 && sink.CurrentWidth + fullText.Length > sink.Limit)
+            {
+                sink.StartNewLine();
+            }
+
             sink.AddSpan(in span);
             sink.CurrentWidth += fullText.Length;
             return;
@@ -225,6 +251,20 @@ internal sealed class SpanWordWrapper
         bool leadingSpaceOnContinuation = sink.CurrentWidth == 0 && sink.LineIndex > 0 && fullText[0] == ' ';
         if (sink.CurrentWidth + fullText.Length <= sink.Limit && !leadingSpaceOnContinuation)
         {
+            sink.AddSpan(in span);
+            sink.CurrentWidth += fullText.Length;
+            return;
+        }
+
+        if (span.Style.Background is not null
+            && span.LinkTarget is not null
+            && fullText.Length <= sink.Limit)
+        {
+            if (sink.CurrentWidth > 0 && sink.CurrentWidth + fullText.Length > sink.Limit)
+            {
+                sink.StartNewLine();
+            }
+
             sink.AddSpan(in span);
             sink.CurrentWidth += fullText.Length;
             return;
@@ -406,6 +446,7 @@ internal sealed class SpanWordWrapper
         private readonly int _sourceOffset;
         private readonly int? _sourceLine;
         private readonly byte _headingLevel;
+        private readonly bool _centered;
         private int _mark;
 
         public DirectLineSink(
@@ -416,6 +457,7 @@ internal sealed class SpanWordWrapper
             int sourceOffset,
             int? sourceLine,
             byte headingLevel,
+            bool centered,
             LayoutContext context,
             List<StyledLine> output)
         {
@@ -426,6 +468,7 @@ internal sealed class SpanWordWrapper
             _sourceOffset = sourceOffset;
             _sourceLine = sourceLine;
             _headingLevel = headingLevel;
+            _centered = centered;
             ContinuationWidth = continuationWidth;
             Limit = firstLineWidth;
             CurrentWidth = 0;
@@ -466,13 +509,54 @@ internal sealed class SpanWordWrapper
 
             if (!isFirst && _listMarkerWidth > 0)
             {
-                _context.Arena.Add(new StyledSpan(_context.Spaces.Get(_listMarkerWidth), TextStyle.Default), ref _mark);
+                _context.Arena.Add(new StyledSpan(_context.Spaces.Get(_listMarkerWidth), MarkdownStyles.NonSelectablePadding), ref _mark);
             }
         }
 
         private void EmitCurrentLine()
         {
             ReadOnlyMemory<StyledSpan> committed = _context.Arena.Commit(_mark);
+            if (_centered)
+            {
+                ReadOnlySpan<StyledSpan> existing = committed.Span;
+                int skip = _blockquoteDepth;
+                int lastIdx = existing.Length - 1;
+                int visibleWidth = 0;
+                while (lastIdx >= skip
+                    && existing[lastIdx].Style.Background is null
+                    && existing[lastIdx].Text.AsSpan().Trim().IsEmpty)
+                {
+                    lastIdx--;
+                }
+
+                for (int i = skip; i <= lastIdx; i++)
+                {
+                    visibleWidth += existing[i].Length;
+                }
+
+                int pad = Math.Max(0, (Limit - visibleWidth) / 2);
+                if (pad > 0 || lastIdx < existing.Length - 1)
+                {
+                    int cMark = _context.Arena.Begin();
+                    if (_blockquoteDepth > 0)
+                    {
+                        _context.AppendBlockquoteBars(ref cMark, _blockquoteDepth);
+                    }
+
+                    if (pad > 0)
+                    {
+                        _context.Arena.Add(new StyledSpan(_context.Spaces.Get(pad), MarkdownStyles.NonSelectablePadding), ref cMark);
+                    }
+
+                    for (int i = skip; i <= lastIdx; i++)
+                    {
+                        _context.Arena.Add(existing[i], ref cMark);
+                    }
+
+                    committed = _context.Arena.Commit(cMark);
+                }
+            }
+
             _output.Add(new StyledLine(
                 committed,
                 _sourceOffset,

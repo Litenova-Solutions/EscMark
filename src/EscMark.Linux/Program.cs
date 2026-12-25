@@ -12,6 +12,7 @@ using EscMark.Linux.Windowing;
 using EscMark.Linux.Windowing.Wayland;
 using EscMark.Markdown;
 using EscMark.Markdown.Abstractions;
+using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Workbench;
 using EscMark.Workbench.Abstractions;
 using EscMark.Workbench.Abstractions.Commands;
@@ -135,7 +136,9 @@ internal static class Program
 
             if (opened.Document.ActiveFile is { } activeFile)
             {
-                PredecodeLeadingLocalImages(blocks, activeFile.FullPath, imageTextureCache);
+                RgbaColor bg = opened.Appearance.Palette[ColorSlot.Background];
+                bool isDark = ((bg.Red * 299) + (bg.Green * 587) + (bg.Blue * 114)) < 128_000;
+                PredecodeLeadingLocalImages(blocks, activeFile.FullPath, imageTextureCache, isDark);
             }
 
             return opened;
@@ -318,7 +321,8 @@ internal static class Program
     private static void PredecodeLeadingLocalImages(
         IReadOnlyList<Markdown.Abstractions.Parsing.MarkdownBlock> blocks,
         string activeFilePath,
-        ImageTextureCache cache)
+        ImageTextureCache cache,
+        bool isDarkTheme)
     {
         string? baseDir = Path.GetDirectoryName(activeFilePath);
         if (string.IsNullOrEmpty(baseDir))
@@ -334,7 +338,7 @@ internal static class Program
                 continue;
             }
 
-            string src = img.Source;
+            string src = isDarkTheme ? (img.DarkSource ?? img.Source) : (img.LightSource ?? img.Source);
             if (src.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
                 || src.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {

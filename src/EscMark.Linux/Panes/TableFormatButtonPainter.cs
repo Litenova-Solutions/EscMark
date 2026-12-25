@@ -33,8 +33,13 @@ internal sealed class TableFormatButtonPainter
         for (int i = 0; i < tables.Count; i++)
         {
             EditorTableRegion table = tables[i];
+            if (table.IsCodeFence)
+            {
+                continue;
+            }
+
             bool isFormatted = editor.IsTableFormattedFeedbackActive(table.Id);
-            bool isHoveredTable = editor.HoveredTableId == table.Id;
+            bool isHoveredTable = editor.HoveredTableId == table.Id && table.NeedsFormatting;
             if (!isFormatted && !isHoveredTable)
             {
                 continue;

@@ -126,6 +126,91 @@ public sealed class TableCellSelectionTests
         Assert.DoesNotContain("0.4 ms", slice, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void MultiRowMultiCellTableSelectionExcludesBordersAndSeparatesCellsWithTabs()
+    {
+        using var workspace = new TempWorkspaceFixture();
+        string docPath = workspace.WriteFile(
+            "table-select.md",
+            "| ColA | ColB | ColC |\n| :--- | :---: | ---: |\n| alpha | beta | gamma |\n| delta | epsilon | zeta |\n");
+
+        using var session = new WorkbenchTestSession(docPath, ViewMode.Preview, showFileTree: false, widthPx: 1100, heightPx: 800);
+        DocumentLayout layout = session.Workbench.Document.Layout;
+
+        int rowAlpha = -1;
+        int rowDelta = -1;
+        int borderLine = -1;
+        for (int i = 0; i < layout.Lines.Count; i++)
+        {
+            string plain = layout.Lines[i].ExtractPlainText();
+            if (plain.Contains("alpha", StringComparison.Ordinal)) rowAlpha = i;
+            if (plain.Contains("delta", StringComparison.Ordinal)) rowDelta = i;
+            if (rowAlpha >= 0 && rowDelta < 0 && plain.Contains('┼')) borderLine = i;
+        }
+
+        Assert.True(rowAlpha >= 0 && rowDelta > rowAlpha && borderLine > rowAlpha);
+
+        int colA = layout.Lines[rowAlpha].ExtractPlainText().IndexOf("alpha", StringComparison.Ordinal);
+        int colEnd = layout.Lines[rowDelta].ExtractPlainText().IndexOf("zeta", StringComparison.Ordinal) + 4;
+        (int x1, int y1) = session.GetPreviewPixelPoint(rowAlpha, colA);
+        (int x2, int y2) = session.GetPreviewPixelPoint(rowDelta, colEnd);
+        session.Drag(x1, y1, x2, y2);
+
+        // Decorative border-only row between table rows must not produce any selection range.
+        Assert.Null(session.Workbench.Preview.GetSelectionColumnsForLine(borderLine));
+
+        string copied = session.CopySelection();
+        Assert.DoesNotContain('│', copied);
+        Assert.DoesNotContain('─', copied);
+        Assert.DoesNotContain('├', copied);
+        Assert.DoesNotContain('┼', copied);
+        Assert.DoesNotContain('┤', copied);
+        Assert.DoesNotContain('┌', copied);
+        Assert.DoesNotContain('└', copied);
+        Assert.Equal("alpha\tbeta\tgamma\ndelta\tepsilon\tzeta", copied);
+    }
+
+    [Fact]
+    public void PreviewSelectionExcludesBlockquoteBarsHorizontalRulesAndListBullets()
+    {
+        using var workspace = new TempWorkspaceFixture();
+        string docPath = workspace.WriteFile(
+            "chrome-select.md",
+            "> Quoted line one\n\n---\n\n- Bullet item\n- [x] Checked task\n");
+
+        using var session = new WorkbenchTestSession(docPath, ViewMode.Preview, showFileTree: false, widthPx: 1100, heightPx: 800);
+        DocumentLayout layout = session.Workbench.Document.Layout;
+
+        int firstLine = -1;
+        int hrLine = -1;
+        int lastLine = -1;
+        for (int i = 0; i < layout.Lines.Count; i++)
+        {
+            string plain = layout.Lines[i].ExtractPlainText();
+            if (plain.Contains("Quoted line one", StringComparison.Ordinal)) firstLine = i;
+            if (plain.Contains('─') && !plain.Contains('│')) hrLine = i;
+            if (plain.Contains("Checked task", StringComparison.Ordinal)) lastLine = i;
+        }
+
+        Assert.True(firstLine >= 0 && hrLine > firstLine && lastLine > hrLine);
+
+        (int x1, int y1) = session.GetPreviewPixelPoint(firstLine, 0);
+        (int x2, int y2) = session.GetPreviewPixelPoint(lastLine, layout.Lines[lastLine].ExtractPlainText().Length);
+        session.Drag(x1, y1, x2, y2);
+
+        // Horizontal rule line has only non-selectable spans so it must not highlight at all.
+        Assert.Null(session.Workbench.Preview.GetSelectionColumnsForLine(hrLine));
+
+        string copied = session.CopySelection();
+        Assert.Contains("Quoted line one", copied, StringComparison.Ordinal);
+        Assert.Contains("Bullet item", copied, StringComparison.Ordinal);
+        Assert.Contains("Checked task", copied, StringComparison.Ordinal);
+        Assert.DoesNotContain('▎', copied);
+        Assert.DoesNotContain('─', copied);
+        Assert.DoesNotContain('•', copied);
+        Assert.DoesNotContain("[✓]", copied, StringComparison.Ordinal);
+    }
+
     private static int FindWrappedNotesRowLine(DocumentLayout layout)
     {
         for (int i = 0; i + 1 < layout.Lines.Count; i++)

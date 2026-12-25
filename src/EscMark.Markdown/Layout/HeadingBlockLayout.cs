@@ -41,6 +41,7 @@ internal sealed class HeadingBlockLayout : IBlockLayout
             heading.Level,
             bottomRuleOnLastLine: heading.Level is 1 or 2,
             context,
-            output);
+            output,
+            centered: heading.Centered);
     }
 }

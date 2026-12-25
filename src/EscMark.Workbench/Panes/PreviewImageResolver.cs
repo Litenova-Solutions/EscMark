@@ -40,12 +40,14 @@ internal sealed class PreviewImageResolver
         int previewWidthPercent,
         ViewMode viewMode,
         int sourceLineCount,
-        bool showLineNumbers)
+        bool showLineNumbers,
+        bool isDarkTheme = true)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(geometry);
 
-        ResolvedImageSource resolved = Resolve(image.Source, activeFilePath, workspaceRoot);
+        string effectiveSource = SelectSource(image, isDarkTheme);
+        ResolvedImageSource resolved = Resolve(effectiveSource, activeFilePath, workspaceRoot);
         ImageLayoutMetrics metrics = ComputeMetrics(
             image,
             resolved,
@@ -68,13 +70,15 @@ internal sealed class PreviewImageResolver
         int previewWidthPercent,
         ViewMode viewMode,
         int sourceLineCount,
-        bool showLineNumbers)
+        bool showLineNumbers,
+        bool isDarkTheme = true)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(geometry);
         ArgumentNullException.ThrowIfNull(lineMetrics);
 
-        ResolvedImageSource resolved = Resolve(image.Source, activeFilePath, workspaceRoot);
+        string effectiveSource = SelectSource(image, isDarkTheme);
+        ResolvedImageSource resolved = Resolve(effectiveSource, activeFilePath, workspaceRoot);
         ImageLayoutMetrics metrics = ComputeMetrics(
             image,
             resolved,
@@ -85,19 +89,28 @@ internal sealed class PreviewImageResolver
             showLineNumbers);
 
         int cellW = Math.Max(1, geometry.CellWidthPx);
-        (int contentX, _) = geometry.GetPreviewContentBounds(previewWidthPercent, viewMode);
+        (int contentX, int contentWidthPx) = geometry.GetPreviewContentBounds(previewWidthPercent, viewMode);
         int textStartOffsetPx = geometry.GetTextStartOffsetPx(sourceLineCount, showLineNumbers);
-        int boxLeftX = contentX + textStartOffsetPx + (image.BlockquoteColumns * cellW);
+        int baseLeftX = contentX + textStartOffsetPx + (image.BlockquoteColumns * cellW);
 
         int bodyTop = geometry.PreviewRect.Y + geometry.DocumentHeaderHeightPx + geometry.PanePaddingY - (int)previewScrollPx;
         int lineY = bodyTop + lineMetrics.GetLineTopY(image.VisualLineIndex);
-        int boxWidth = metrics.DrawWidthPx + (BorderThicknessPx * 2);
-        int boxHeight = metrics.DrawHeightPx + (BorderThicknessPx * 2);
+        bool isLogo = image.PreferredHeightPx.HasValue || image.PreferredWidthPx.HasValue;
+        int border = isLogo ? 0 : BorderThicknessPx;
+        int boxWidth = metrics.DrawWidthPx + (border * 2);
+        int boxHeight = metrics.DrawHeightPx + (border * 2);
         int topMargin = Math.Max(0, (metrics.ReservedHeightPx - boxHeight) / 2);
         int boxTopY = lineY + topMargin;
 
+        int boxLeftX = baseLeftX;
+        if (image.Centered)
+        {
+            int availW = Math.Max(boxWidth, contentWidthPx - textStartOffsetPx - (image.BlockquoteColumns * cellW) - 24);
+            boxLeftX = baseLeftX + Math.Max(0, (availW - boxWidth) / 2);
+        }
+
         PaneRect boxRect = new(boxLeftX, boxTopY, boxWidth, boxHeight);
-        PaneRect imageRect = new(boxLeftX + BorderThicknessPx, boxTopY + BorderThicknessPx, metrics.DrawWidthPx, metrics.DrawHeightPx);
+        PaneRect imageRect = new(boxLeftX + border, boxTopY + border, metrics.DrawWidthPx, metrics.DrawHeightPx);
 
         return new ImageVisualBounds
         {
@@ -199,9 +212,28 @@ internal sealed class PreviewImageResolver
 
         if (resolved.IntrinsicSize is { IsValid: true } size)
         {
-            float scale = Math.Min(1.0f, Math.Min((float)maxW / size.WidthPx, (float)maxH / size.HeightPx));
-            int drawW = Math.Max(16, (int)MathF.Round(size.WidthPx * scale));
-            int drawH = Math.Max(16, (int)MathF.Round(size.HeightPx * scale));
+            float targetW = size.WidthPx;
+            float targetH = size.HeightPx;
+            float dpiScale = Math.Max(1.0f, cellH / 18.0f);
+            if (image.PreferredWidthPx is > 0 && image.PreferredHeightPx is > 0)
+            {
+                targetW = image.PreferredWidthPx.Value * dpiScale;
+                targetH = image.PreferredHeightPx.Value * dpiScale;
+            }
+            else if (image.PreferredHeightPx is > 0)
+            {
+                targetH = image.PreferredHeightPx.Value * dpiScale;
+                targetW = targetH * (size.WidthPx / (float)size.HeightPx);
+            }
+            else if (image.PreferredWidthPx is > 0)
+            {
+                targetW = image.PreferredWidthPx.Value * dpiScale;
+                targetH = targetW * (size.HeightPx / (float)size.WidthPx);
+            }
+
+            float scale = Math.Min(1.0f, Math.Min(maxW / targetW, maxH / targetH));
+            int drawW = Math.Max(16, (int)MathF.Round(targetW * scale));
+            int drawH = Math.Max(16, (int)MathF.Round(targetH * scale));
             return new ImageLayoutMetrics(drawW, drawH, drawH + ImageMarginPx);
         }
 
@@ -209,6 +241,11 @@ internal sealed class PreviewImageResolver
         int placeholderH = Math.Max((cellH * 2) + 12, 48);
         return new ImageLayoutMetrics(placeholderW, placeholderH, placeholderH + PlaceholderMarginPx);
     }
+
+    private static string SelectSource(ImageRegion image, bool isDarkTheme)
+        => isDarkTheme
+            ? (image.DarkSource ?? image.Source)
+            : (image.LightSource ?? image.Source);
 
     private static string? TryGetLocalFilePath(Uri uri)
     {

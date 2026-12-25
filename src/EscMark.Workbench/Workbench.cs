@@ -263,11 +263,19 @@ internal sealed class Workbench : IWorkbench
         SetStatus("Split ratio reset");
     }
 
-    public void OnEditorMutated()
+    public void OnEditorMutated(bool ensureCursorVisible = true)
     {
         Document.NotifyBufferEdited();
         Editor.EnsureWrapUpdated();
-        Editor.EnsureCursorVisible();
+        if (ensureCursorVisible)
+        {
+            Editor.EnsureCursorVisible();
+        }
+        else
+        {
+            Editor.ScrollPx = Math.Clamp(Editor.ScrollPx, 0f, Editor.GetMaxScrollPx());
+        }
+
         if (Appearance.SyncScroll) ScrollSync.SyncPreviewToEditor();
         EmitWindowTitle();
         IsRepaintRequired = true;
@@ -388,11 +396,35 @@ internal sealed class Workbench : IWorkbench
         if (FindBar.IsOpen || FindBar.IsActive) FindBar.Recompute(Document.Layout, Document.Buffer);
     }
 
-    public void SyncPreviewSelectionToEditor()
-        => Editor.SyncedSelectionFromPreview = Preview.Selection.ComputeSyncedEditorSelection(
+    public void SyncEditorFocusToPreview()
+    {
+        if (Appearance.SyncScroll)
+        {
+            ScrollSync.EnsurePreviewShowsEditorCursor();
+        }
+    }
+
+    public void SyncPreviewSelectionToEditor(bool revealInEditor = false)
+    {
+        TextSelection? synced = Preview.Selection.ComputeSyncedEditorSelection(
             Document.Buffer,
             Document.HasPendingEdit,
             Document.Layout);
+        Editor.SyncedSelectionFromPreview = synced;
+
+        if (revealInEditor && Appearance.SyncScroll && synced is { IsEmpty: false } syncedSelection)
+        {
+            float? previewRatio = null;
+            if (Preview.Selection.Selection is { IsEmpty: false } pSel && Layout.PreviewRect.Height > 0)
+            {
+                int previewBodyH = Math.Max(1, Layout.PreviewRect.Height - Math.Max(Layout.PaneHeaderHeightPx, Layout.DocumentHeaderHeightPx) - (Layout.PanePaddingY * 2));
+                float yInPreview = Preview.Metrics.GetLineTopY(pSel.Active.Line) - Preview.ScrollPx;
+                previewRatio = Math.Clamp(yInPreview / previewBodyH, 0.15f, 0.80f);
+            }
+
+            ScrollSync.EnsureEditorShowsSourceLine(syncedSelection.Active.Line, previewRatio);
+        }
+    }
 
     public void ClampAllScrolls()
     {
@@ -712,16 +744,29 @@ internal sealed class Workbench : IWorkbench
     public void FormatTablesInEditor()
     {
         if (Document.Buffer is null) return;
+        float savedScroll = Editor.ScrollPx;
         TableFormatResult result = Document.FormatTables(GetPreviewWrapColumns(), Appearance.UseScaledHeadings);
-        if (result.Changed) { OnEditorMutated(); SetStatus($"Formatted {result.TablesFormatted} table{(result.TablesFormatted == 1 ? string.Empty : "s")}"); }
+        if (result.Changed)
+        {
+            Editor.ScrollPx = savedScroll;
+            OnEditorMutated(ensureCursorVisible: false);
+            SetStatus($"Formatted {result.TablesFormatted} table{(result.TablesFormatted == 1 ? string.Empty : "s")}");
+        }
         else SetStatus("All tables already aligned");
     }
 
     public void FormatSingleEditorTable(EditorTableRegion table)
     {
         if (Document.Buffer is null) return;
+        float savedScroll = Editor.ScrollPx;
         TableFormatResult result = Document.FormatTable(table, GetPreviewWrapColumns(), Appearance.UseScaledHeadings);
-        if (result.Changed) { Editor.MarkTableFormatted(table.Id); OnEditorMutated(); SetStatus("Table formatted"); }
+        if (result.Changed)
+        {
+            Editor.MarkTableFormatted(table.Id);
+            Editor.ScrollPx = savedScroll;
+            OnEditorMutated(ensureCursorVisible: false);
+            SetStatus("Table formatted");
+        }
         else SetStatus("Table already aligned");
     }
 

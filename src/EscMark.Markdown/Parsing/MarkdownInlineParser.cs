@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
+using EscMark.Markdown.Parsing.Html;
 using EscMark.Markdown.Styling;
 
 namespace EscMark.Markdown.Parsing;
@@ -687,9 +688,52 @@ internal sealed class MarkdownInlineParser
             return true;
         }
 
-        // Inline HTML comment or tag: <!-- ... -->, <tag ...>, </tag>
-        if (inner.StartsWith("!--", StringComparison.Ordinal)
-            || (char.IsAsciiLetter(inner[0]) && IsValidInlineHtmlTag(inner))
+        // Inline HTML comment: <!-- ... --> (hidden in rendered preview)
+        if (inner.StartsWith("!--", StringComparison.Ordinal))
+        {
+            int commentClose = buffer[(pos + 4)..end].IndexOf("-->", StringComparison.Ordinal);
+            int commentEnd = commentClose >= 0 ? pos + 4 + commentClose + 3 : tagEnd;
+            FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
+            nextPos = commentEnd;
+            plainStart = nextPos;
+            return true;
+        }
+
+        // Inline HTML formatting tags (<kbd>, <strong>, <em>, <code>, <a href>, <br>, <del>, <u>, <mark>, <sup>, <sub>)
+        if (HtmlTagScanner.TryReadTag(buffer[..end], pos, out HtmlTagScanner.HtmlTagToken tok, out int afterTag))
+        {
+            if (tok.Kind == HtmlTagScanner.TagKind.SelfClosing && tok.Name.Equals("br", StringComparison.OrdinalIgnoreCase))
+            {
+                FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
+                arena.Add(new StyledSpan(" ", style, linkTarget), ref mark);
+                nextPos = afterTag;
+                plainStart = nextPos;
+                return true;
+            }
+
+            if (tok.Kind == HtmlTagScanner.TagKind.Open
+                && TryMapInlineHtmlStyle(tok, style, linkTarget, out TextStyle innerStyle, out string? innerLink)
+                && HtmlTagScanner.FindMatchingCloseTag(buffer[..end], afterTag, tok.Name, out int innerEnd, out int afterClose))
+            {
+                FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
+                if (innerLink is not null && innerLink != linkTarget)
+                {
+                    string display = HtmlTagScanner.DecodeEntities(buffer[afterTag..innerEnd]).Trim();
+                    if (display.Length > 0)
+                    {
+                        _links.Add(display, innerLink);
+                    }
+                }
+
+                ParseRange(bufferMem, buffer, afterTag, innerEnd, sourceBaseOffset, innerStyle, innerLink, arena, ref mark);
+                nextPos = afterClose;
+                plainStart = nextPos;
+                return true;
+            }
+        }
+
+        // Fallback for unrecognized inline HTML tags
+        if ((char.IsAsciiLetter(inner[0]) && IsValidInlineHtmlTag(inner))
             || (inner[0] == '/' && inner.Length > 1 && char.IsAsciiLetter(inner[1]) && IsValidClosingHtmlTag(inner)))
         {
             FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
@@ -697,6 +741,77 @@ internal sealed class MarkdownInlineParser
             arena.Add(new StyledSpan(bufferMem.Slice(pos, tagEnd - pos), MarkdownStyles.RawHtml, linkTarget, src), ref mark);
             nextPos = tagEnd;
             plainStart = nextPos;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryMapInlineHtmlStyle(
+        HtmlTagScanner.HtmlTagToken tok,
+        TextStyle current,
+        string? currentLink,
+        out TextStyle mappedStyle,
+        out string? mappedLink)
+    {
+        mappedStyle = current;
+        mappedLink = currentLink;
+        ReadOnlySpan<char> name = tok.Name;
+
+        if (name.Equals("strong", StringComparison.OrdinalIgnoreCase) || name.Equals("b", StringComparison.OrdinalIgnoreCase))
+        {
+            mappedStyle = MergeStyle(current, MarkdownStyles.Bold);
+            return true;
+        }
+
+        if (name.Equals("em", StringComparison.OrdinalIgnoreCase) || name.Equals("i", StringComparison.OrdinalIgnoreCase))
+        {
+            mappedStyle = MergeStyle(current, MarkdownStyles.Italic);
+            return true;
+        }
+
+        if (name.Equals("code", StringComparison.OrdinalIgnoreCase))
+        {
+            mappedStyle = MergeStyle(current, MarkdownStyles.InlineCode);
+            return true;
+        }
+
+        if (name.Equals("kbd", StringComparison.OrdinalIgnoreCase))
+        {
+            mappedStyle = MergeStyle(current, new TextStyle(ColorSlot.AccentCyan, ColorSlot.Surface, TextStyleFlags.Bold));
+            return true;
+        }
+
+        if (name.Equals("del", StringComparison.OrdinalIgnoreCase) || name.Equals("s", StringComparison.OrdinalIgnoreCase))
+        {
+            mappedStyle = MergeStyle(current, MarkdownStyles.Strikethrough);
+            return true;
+        }
+
+        if (name.Equals("u", StringComparison.OrdinalIgnoreCase) || name.Equals("ins", StringComparison.OrdinalIgnoreCase))
+        {
+            mappedStyle = current.WithFlags(current.Flags | TextStyleFlags.Underline);
+            return true;
+        }
+
+        if (name.Equals("mark", StringComparison.OrdinalIgnoreCase))
+        {
+            mappedStyle = new TextStyle(ColorSlot.ForegroundBright, ColorSlot.AccentOrange);
+            return true;
+        }
+
+        if (name.Equals("sub", StringComparison.OrdinalIgnoreCase) || name.Equals("sup", StringComparison.OrdinalIgnoreCase))
+        {
+            mappedStyle = current.WithForeground(ColorSlot.ForegroundSecondary);
+            return true;
+        }
+
+        if (name.Equals("a", StringComparison.OrdinalIgnoreCase)
+            && HtmlTagScanner.TryGetAttribute(tok.Attributes, "href", out string href)
+            && !string.IsNullOrWhiteSpace(href))
+        {
+            mappedStyle = MergeStyle(current, MarkdownStyles.LinkUrl);
+            mappedLink = href.Trim();
             return true;
         }
 

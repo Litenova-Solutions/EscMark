@@ -38,7 +38,8 @@ internal sealed class ParagraphBlockLayout : IBlockLayout
             headingLevel: 0,
             bottomRuleOnLastLine: false,
             context,
-            output);
+            output,
+            centered: block.Centered);
     }
 
     private static void LayoutBlankLine(MarkdownBlock.BlankLine block, LayoutContext context, List<StyledLine> output)

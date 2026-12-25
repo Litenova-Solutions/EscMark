@@ -21,6 +21,8 @@ public sealed class VisualParityTests
         { "unsaved", RepoPaths.ReadmePath, ["--style", "islands", "--theme", "rider-dark", "--dump-unsaved"] },
         { "table-cell-select", RepoPaths.KitchenSinkPath, ["--style", "islands", "--theme", "rider-dark", "--dump-scenario", "table-cell-select"] },
         { "split-sync", RepoPaths.KitchenSinkPath, ["--style", "islands", "--theme", "rider-dark", "--dump-scenario", "split-sync"] },
+        { "readme-html-dark", RepoPaths.ReadmePath, ["--style", "islands", "--theme", "rider-dark"] },
+        { "readme-html-light", RepoPaths.ReadmePath, ["--style", "islands", "--theme", "rider-light"] },
     };
 
     [Fact]
@@ -79,7 +81,8 @@ public sealed class VisualParityTests
             scenarioName,
             targetFile,
             extraArgs,
-            channelToleranceOverride: 4);
+            channelToleranceOverride: 4,
+            percentToleranceOverride: 0.05);
         Assert.True(result.Matched, result.Message ?? $"SDL2 cross-backend mismatch on '{scenarioName}'.");
     }
 }

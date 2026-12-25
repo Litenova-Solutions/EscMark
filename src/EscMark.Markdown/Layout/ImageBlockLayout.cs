@@ -37,6 +37,11 @@ internal sealed class ImageBlockLayout : IBlockLayout
             SourceLineNumber = image.SourceLine,
             BlockquoteColumns = bqCols,
             SourceOffset = image.SourceOffset,
+            DarkSource = image.DarkSource,
+            LightSource = image.LightSource,
+            PreferredWidthPx = image.PreferredWidthPx,
+            PreferredHeightPx = image.PreferredHeightPx,
+            Centered = image.Centered,
         });
     }
 }

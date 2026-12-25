@@ -109,7 +109,8 @@ internal sealed class PreviewPane : IPreviewPaneView
             _appearance.PreviewWidthPercent,
             _appearance.ViewMode,
             GetSourceLineCount(),
-            _appearance.ShowLineNumbers);
+            _appearance.ShowLineNumbers,
+            IsDarkTheme());
 
     /// <summary>Computes the maximum vertical scroll offset in physical pixels.</summary>
     public float GetMaxScrollPx()
@@ -361,7 +362,8 @@ internal sealed class PreviewPane : IPreviewPaneView
             _appearance.PreviewWidthPercent,
             _appearance.ViewMode,
             GetSourceLineCount(),
-            _appearance.ShowLineNumbers);
+            _appearance.ShowLineNumbers,
+            IsDarkTheme());
     }
 
     /// <summary>Hit-tests standalone images for a wrapping hyperlink or remote image URL.</summary>
@@ -446,7 +448,8 @@ internal sealed class PreviewPane : IPreviewPaneView
                 _appearance.PreviewWidthPercent,
                 _appearance.ViewMode,
                 GetSourceLineCount(),
-                _appearance.ShowLineNumbers);
+                _appearance.ShowLineNumbers,
+                IsDarkTheme());
 
             if (bounds.ResolvedLocalPath is { } localPath && bounds.IntrinsicSize is { IsValid: true } intrinsicSize)
             {
@@ -455,6 +458,12 @@ internal sealed class PreviewPane : IPreviewPaneView
         }
 
         return result;
+    }
+
+    private bool IsDarkTheme()
+    {
+        EscMark.Markdown.Abstractions.Styling.RgbaColor bg = _appearance.Palette[EscMark.Markdown.Abstractions.Styling.ColorSlot.Background];
+        return ((bg.Red * 299) + (bg.Green * 587) + (bg.Blue * 114)) < 128_000;
     }
 
     private int GetSourceLineCount() => _document.Buffer?.LineCount ?? 1;
