@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+### Added
+
+- Direct Wayland SHM and SIMD 2D rendering backend via the standalone, zero-dependency `LiteWayland.Abstractions` and `LiteWayland` libraries (`libwayland-client`, `xdg-shell`, `wp_fractional_scale_v1`, `wp_viewporter`, `libxkbcommon`, 4-slot `wl_shm` buffer pool, `wl_surface.frame` VSync pacing, and BGRA8888 SIMD compositor). On Linux x64 Wayland desktops, cold first-frame startup drops from 83.7-108.5 ms / 91.5-92.5 MiB peak RSS on SDL2 to 20.8-26.3 ms / 26.7-27.1 MiB peak RSS while keeping automatic SDL2 fallback on X11.
+- `--backend <auto|wayland|sdl2|offscreen>` CLI option to select the Wayland direct, SDL2, or headless offscreen rendering backend explicitly.
+- Native ahead-of-time HTML rendering in Preview with zero browser engine or reflection, supporting `<div align="center">`, `<center>`, `<picture>` with dark and light `<source media="(prefers-color-scheme: dark|light)">` image switching, `<img>` with `width` and `height`, clickable remote badge pills (`<a href><img alt></a>`), `<details>` and `<summary>`, `<table>`, `<h1>` through `<h6>`, `<ul>`, `<ol>`, `<li>`, `<blockquote>`, `<hr>`, `<br>`, hidden `<!-- ... -->` comments, and inline `<strong>`, `<b>`, `<em>`, `<i>`, `<code>`, `<kbd>`, `<del>`, `<s>`, `<u>`, `<mark>`, `<sup>`, `<sub>`, and `<a href>`.
+- Horizontally scrollable, non-wrapping framed blocks for fenced code blocks in the raw Markdown editor matching pipe tables, with O(1) incremental single-line wrap patching inside scrollable blocks (0.07 ms median keystroke on 1.0 MB documents). Renamed the View menu toggle from `Scrollable Tables` to `Scrollable Blocks`.
+- Three-tier automated test suite under `tests/EscMark.Tests/` covering public-boundary functional scenarios, headless visual golden parity across `LiteWayland` and `SDL2`, live Wayland frame pacing, version consistency, and 1.0 MB engine throughput and binary footprint checks.
+
+### Changed
+
+- Selection highlighting and `Ctrl+C` copy in Preview now exclude decorative chrome (`TextStyleFlags.NonSelectable`) including table borders and alignment padding, code block frames, blockquote accent bars, horizontal rules, list bullets, task checkboxes, and continuation padding. Dragging across multiple table cells or rows copies tab-separated cell text with newline-separated rows and no box-drawing characters.
+- The hovering `Format` button on Editor pipe tables now appears only when the table needs alignment (or during the brief `Aligned` confirmation state) and remains hidden on already-aligned tables and fenced code blocks.
+- Synchronized scrolling between Editor and Preview now uses proportional viewport anchoring, and clicking, moving the caret, or selecting text in either pane scrolls the opposite pane when the matching source line lies outside its visible viewport.
+- Expanded `samples/kitchen-sink.md` to exercise all 16 syntax-highlighted languages, aligned, unaligned, and wide escaped-pipe tables, nested 4-backtick and tilde fences, 4-space indented code, native HTML blocks and inline tags, dark/light `<picture>` switching, local and linked images, CommonMark/GFM inline edge cases, non-selectable chrome, and an interactive QA checklist.
+- Automated version consistency verification across `Directory.Build.props`, `CHANGELOG.md`, `--version`, and the About dialog, and added GitHub App token support in the release workflow to publish signed APT and RPM updates to `Litenova-Solutions/packages`.
+
+### Fixed
+
+- When scrolling horizontally inside wide Preview tables or code blocks or resizing on Wayland, rapid frame commits previously caused visible flickering because the compositor could still read a buffer while the next frame wrote to it. `LiteWayland` now paces commits with `wl_surface.frame` callbacks, marks opaque window regions via `wl_surface.set_opaque_region`, and grows a 4-slot non-busy `wl_shm` buffer pool so busy compositor buffers are never overwritten.
+- When clicking the hovering `Format` button (or running `Ctrl+Alt+L`) while scrolled away from the Editor caret, table formatting previously snapped the Editor viewport back to the caret line near the top of the file. Formatting now preserves the current Editor scroll position.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

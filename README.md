@@ -81,7 +81,7 @@ Measured end-to-end from process launch through window creation, compositor conf
 | Large Markdown file (260 KB, 6,048 lines) | 28.6 ms (min 25.9 ms) | 91.4 ms (min 86.6 ms) | 36.7 MiB / 101.4 MiB |
 | Very large Markdown file (1.0 MB, 24,195 lines) | 48.2 ms (min 43.8 ms) | 98.6 ms (min 96.5 ms) | 62.0 MiB / 127.4 MiB |
 
-On Wayland desktops, EscMark bypasses SDL2 and Mesa OpenGL by talking directly to `libwayland-client`, `xdg-shell`, `wp_fractional_scale_v1`, `wp_viewporter`, `libxkbcommon`, and double-buffered `wl_shm` via the reusable `LiteWayland` library, cutting interactive startup latency by 2x-5x and peak RSS by 51%-71%. On X11 sessions (or with `--backend sdl2`), EscMark falls back automatically to SDL2. On warm starts, font paths are cached in `~/.cache/escmark/fonts.v1`, and document parsing, syntax highlighting, leading hero-image decoding, and glyph atlas rasterization overlap concurrently with compositor startup.
+On Wayland desktops, EscMark bypasses SDL2 and Mesa OpenGL by talking directly to `libwayland-client`, `xdg-shell`, `wp_fractional_scale_v1`, `wp_viewporter`, `libxkbcommon`, and multi-buffered `wl_shm` with `wl_surface.frame` VSync pacing via the reusable `LiteWayland` library, cutting interactive startup latency by 2x-5x and peak RSS by 51%-71%. On X11 sessions (or with `--backend sdl2`), EscMark falls back automatically to SDL2. On warm starts, font paths are cached in `~/.cache/escmark/fonts.v1`, and document parsing, syntax highlighting, leading hero-image decoding, and glyph atlas rasterization overlap concurrently with compositor startup.
 
 ### Markdown Engine and Image Decoding
 
