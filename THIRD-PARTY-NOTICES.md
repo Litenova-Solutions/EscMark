@@ -6,48 +6,16 @@ EscMark is licensed under the [MIT License](LICENSE). EscMark builds on and dyna
 
 | Component | Version | Integration | License | Source |
 | --- | --- | --- | --- | --- |
-| Markdig | 1.4.0 | Bundled NuGet package | BSD-2-Clause | https://github.com/xoofx/markdig |
 | Sdcb.SimdCodecs (`Abstractions`, `Bmp`, `Color.Icc`, `Gif`, `Jpeg`, `Png`, `Webp`) | 2.1.0 | Bundled NuGet packages | MIT | https://github.com/sdcb/SimdCodecs |
 | .NET Runtime and Native AOT (`Microsoft.DotNet.ILCompiler`, `Microsoft.NET.ILLink.Tasks`) | 11.0.1 | Statically linked runtime in Native AOT releases | MIT (plus upstream permissive notices) | https://github.com/dotnet/runtime |
 | SDL2 (`libSDL2-2.0.so.0`) | System | Dynamically loaded at runtime (not bundled) | Zlib | https://libsdl.org/ |
 | FreeType (`libfreetype.so.6`) | System | Dynamically loaded at runtime (not bundled) | FreeType License (FTL) / GPL-2.0-or-later | https://freetype.org/ |
 | Fontconfig (`libfontconfig.so.1`) | System | Dynamically loaded at runtime (not bundled) | MIT-style / HPND | https://www.freedesktop.org/wiki/Software/fontconfig/ |
+| libwebp (`libwebp.so.7`) | System (optional) | Dynamically loaded at runtime when installed; falls back to `Sdcb.SimdCodecs.Webp` | BSD-3-Clause | https://chromium.googlesource.com/webm/libwebp |
 
 ---
 
 ## Bundled Packages and Runtime
-
-### Markdig
-
-- **Package:** `Markdig` `1.4.0`
-- **Project:** https://github.com/xoofx/markdig
-- **License:** BSD-2-Clause
-
-```text
-Copyright (c) 2016-2026, Alexandre Mutel
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
 
 ### Sdcb.SimdCodecs
 
@@ -138,6 +106,12 @@ The Linux host (`EscMark.Linux`) does not bundle the native libraries below; it 
 - **Library:** `libfontconfig.so.1`
 - **Project:** https://www.freedesktop.org/wiki/Software/fontconfig/
 - **License:** MIT-style / HPND (`Copyright (c) 2001,2003 Keith Packard`)
+
+### libwebp (Optional)
+
+- **Library:** `libwebp.so.7` (loaded via `NativeLibrary.TryLoad` when installed; falls back to `Sdcb.SimdCodecs.Webp` when absent)
+- **Project:** https://chromium.googlesource.com/webm/libwebp
+- **License:** BSD-3-Clause (`Copyright (c) 2010, Google Inc.`)
 
 ---
 

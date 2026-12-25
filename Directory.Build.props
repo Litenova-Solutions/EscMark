@@ -9,7 +9,7 @@
     <IsAotCompatible>true</IsAotCompatible>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
-    <Version>0.1.1</Version>
+    <Version>0.2.0</Version>
     <Product>EscMark</Product>
     <Authors>LiteNova Solutions</Authors>
     <Company>LiteNova Solutions</Company>

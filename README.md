@@ -26,7 +26,7 @@
 
 <br>
 
-EscMark ships as a ~6 MB standalone binary that opens in ~200 ms, pairing a live side-by-side editor and preview with syntax highlighting, local image viewing, formatted tables, and keyboard-first navigation.
+EscMark ships as a 5.5 MiB standalone binary that opens in ~190-210 ms even on 1 MB Markdown files, pairing a live side-by-side editor and preview with syntax highlighting, local image viewing, formatted tables, and keyboard-first navigation.
 
 ![EscMark in Split Horizontal mode with Rider Dark Islands style, scaled headings, inline formatting, and live Markdown syntax highlighting](docs/screenshots/escmark-islands-dark.png)
 
@@ -63,7 +63,7 @@ EscMark ships as a ~6 MB standalone binary that opens in ~200 ms, pairing a live
 
 ## Performance
 
-Measured on Linux x64 (Ubuntu 26.04, AMD Ryzen Threadripper PRO 5955WX, `.NET 11` Native AOT Release, stripped standalone binary `6.2 MiB`).
+Measured on Linux x64 (Ubuntu 26.04, AMD Ryzen Threadripper PRO 5955WX, `.NET 11` Native AOT Release, stripped standalone binary `5.5 MiB`).
 
 ### Application Footprint and Startup
 
@@ -71,12 +71,12 @@ Measured end-to-end from process launch through SDL2 and FreeType initialization
 
 | Workload | Headless Startup | Desktop Startup | Peak RSS (Headless / Desktop) |
 | --- | ---: | ---: | ---: |
-| `samples/kitchen-sink.md` (12 KB, 259 lines) | 180 ms | 207 ms | 69 MiB / 172 MiB |
-| `README.md` (8.6 KB + 5 `1920x1024` PNGs, waiting for image uploads) | 233 ms | 283 ms | 102 MiB / 208 MiB |
-| Large Markdown file (260 KB, 6,050 lines) | 241 ms | 268 ms | 105 MiB / 209 MiB |
-| Very large Markdown file (1.0 MB, 23,934 lines) | 566 ms | 573 ms | 180 MiB / 283 MiB |
+| `samples/kitchen-sink.md` (12 KB, 259 lines) | 122 ms | 192 ms | 62 MiB / 178 MiB |
+| `README.md` (13 KB + 5 `1840x1020` PNGs, waiting for visible image upload) | 148 ms | 239 ms | 76 MiB / 193 MiB |
+| Large Markdown file (260 KB, 6,048 lines) | 126 ms | 198 ms | 69 MiB / 185 MiB |
+| Very large Markdown file (1.0 MB, 24,195 lines) | 126 ms | 209 ms | 79 MiB / 195 MiB |
 
-Startup measurements using `--dump-frame` include reading back the rendered frame and writing an uncompressed PPM image to disk. In interactive desktop mode, local images decode asynchronously on background threads so text renders first.
+Startup measurements using `--dump-frame` include reading back the rendered frame and writing an uncompressed PPM image to disk. On warm starts, font paths are cached in `~/.cache/escmark/fonts.v1`, and document parsing, syntax highlighting, leading hero-image decoding, and glyph atlas rasterization overlap concurrently with SDL2 window and GPU context initialization.
 
 ### Markdown Engine and Image Decoding
 
@@ -84,15 +84,16 @@ Measured in-process on the Native AOT Release engine (medians after warmup):
 
 | Operation | Input | Median | p95 |
 | --- | --- | ---: | ---: |
-| Parse, layout, and syntax highlight | `README.md` (8.6 KB, 121 lines) | 0.28 ms | 0.58 ms |
-| Parse, layout, and syntax highlight | `samples/kitchen-sink.md` (12 KB, 9 languages) | 0.35 ms | 0.79 ms |
-| Parse, layout, and syntax highlight | 260 KB (6,050 lines) | 12.5 ms | 15.9 ms |
-| Parse, layout, and syntax highlight | 1.0 MB (23,934 lines) | 99.3 ms | 134.3 ms |
-| Resize re-layout (cached AST) | 12 KB / 260 KB / 1.0 MB | 0.04 ms / 1.21 ms / 22.2 ms | 0.05 ms / 13.8 ms / 43.4 ms |
-| Format GFM pipe tables | 2 tables (12 KB) / 46 tables (260 KB) | 0.01 ms / 0.28 ms | 0.02 ms / 0.46 ms |
-| Dual-pane Find (`Ctrl+F`) | 1.0 MB (23,934 lines, 91 matches per pane) | 6.85 ms | 7.92 ms |
-| Image header probe (PNG / JPEG / WebP) | `1920x1024` | 7.1 us / 12.9 us / 6.6 us | 9.0 us / 15.3 us / 7.1 us |
-| Full RGBA decode (`Sdcb.SimdCodecs`) | `1920x1024` JPEG (318 KB) / PNG (575 KB) / WebP (193 KB) | 6.74 ms / 9.36 ms / 19.1 ms | 8.35 ms / 9.86 ms / 19.4 ms |
+| Parse, layout, and syntax highlight | `README.md` (13 KB, 217 lines) | 0.28 ms | 0.33 ms |
+| Parse, layout, and syntax highlight | `samples/kitchen-sink.md` (12 KB, 9 languages) | 0.23 ms | 0.57 ms |
+| Parse, layout, and syntax highlight | 260 KB (6,048 lines) | 2.29 ms | 8.86 ms |
+| Parse, layout, and syntax highlight | 1.0 MB (24,195 lines) | 14.1 ms | 22.6 ms |
+| Resize re-layout (cached AST) | 12 KB / 260 KB / 1.0 MB | 0.03 ms / 0.35 ms / 1.69 ms | 0.04 ms / 3.29 ms / 4.13 ms |
+| Format GFM pipe tables | 2 tables (12 KB) / 46 tables (260 KB) | 0.01 ms / 0.28 ms | 0.02 ms / 0.33 ms |
+| Dual-pane Find (`Ctrl+F`) | 1.0 MB (24,195 lines) | 0.34 ms | 0.41 ms |
+| Editor keystroke + wrap (incremental) | 1.0 MB (24,195 lines) | 0.008 ms | 0.010 ms |
+| Image header probe (PNG / JPEG / WebP) | `1840x1020` | 11.7 us / 24.4 us / 11.2 us | 17.2 us / 42.2 us / 14.8 us |
+| Full RGBA decode (`Sdcb.SimdCodecs` / optional `libwebp.so.7`) | `1840x1020` JPEG (381 KB) / PNG (267 KB) / WebP (174 KB) | 7.15 ms / 7.22 ms / 12.4 ms | 11.3 ms / 9.00 ms / 17.0 ms |
 
 ## Install
 
@@ -153,14 +154,14 @@ dotnet build -c Release
 
 ## Tech Stack and Architecture
 
-EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown parsing uses `Markdig`, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`), and the Linux desktop host renders directly with SDL2, FreeType, and Fontconfig without a browser engine or managed UI toolkit.
+EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown parsing uses a custom zero-allocation, SIMD-accelerated CommonMark and GFM parser with zero NuGet dependencies, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`) with an optional `libwebp.so.7` fast path, and the Linux desktop host renders directly with SDL2, FreeType, and Fontconfig without a browser engine or managed UI toolkit.
 
 The solution separates pure Markdown processing, UI-agnostic workbench state, and the Linux desktop host across five projects with strict inward dependencies:
 
 | Project | Responsibility | Public Entry Point |
 |---|---|---|
 | `EscMark.Markdown.Abstractions` | Pure Markdown contracts, `IMarkdownDocument` aggregate root, `DocumentLayout`, `DocumentHighlight`, blocks, styling, and table models (zero NuGet dependencies) | `IMarkdownDocumentFactory`, `IMarkdownDocument` |
-| `EscMark.Markdown` | Lazy Markdig parsing, block layout strategies, `ILanguageTokenizer` syntax highlighters, and GFM table formatting | `MarkdownDocumentFactory` |
+| `EscMark.Markdown` | Custom SIMD CommonMark/GFM parser, slab-allocated parallel layout strategies, `ILanguageTokenizer` syntax highlighters, O(1) incremental line highlighting, and GFM table formatting (zero NuGet dependencies) | `MarkdownDocumentFactory` |
 | `EscMark.Workbench.Abstractions` | Host-facing workbench contracts, scoped `WorkbenchCommand` unions, `InputEvent`/`HostEffect`, settings/theme ports, and 9 read-only `I*View` pane contracts | `IWorkbenchFactory`, `IWorkbench` |
 | `EscMark.Workbench` | Domain aggregates (`Workspace`, `OpenDocument`, `EditorPane`, `PreviewPane`, `FindBar`, `DialogOverlay`, `WorkbenchChrome`, `WorkbenchAppearance`, `WorkspaceLayout`), command handlers, and keyboard/pointer routers | `WorkbenchFactory` |
 | `EscMark.Linux` | Native AOT Linux desktop host using SDL2, FreeType, Fontconfig, pure-C# SIMD image codecs, GPU vertex batching, `ISurfaceStyle` strategies, and KDE Konsole theme discovery | `Program` |

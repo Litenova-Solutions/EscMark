@@ -17,15 +17,15 @@ Dependencies point strictly inward. Never invert a dependency or leak an impleme
    - Public entry points are `IMarkdownDocumentFactory` and the `IMarkdownDocument` aggregate root (`SourceText`, `SourceLines`, `Blocks`, `Links`, `Tables`, `CreateLayout(DocumentLayoutOptions)`, `Highlight()`, `FormatTables()`, `FormatTable(EditorTableId)`).
    - Contains only pure Markdown contracts and models (`Layout/`, `Parsing/`, `Styling/`, `Syntax/`, `Tables/`). Never reference EscMark UI, Workbench, or OS concepts in types or XML comments.
 2. **`src/EscMark.Markdown/`**
-   - References only `EscMark.Markdown.Abstractions` and `Markdig`.
+   - References only `EscMark.Markdown.Abstractions` (zero NuGet dependencies).
    - **Only `MarkdownDocumentFactory` is `public`.** Every parser, layout strategy, tokenizer, and table helper is `internal` or `internal sealed`.
-   - Internal `MarkdownDocument` lazily evaluates `Blocks`, `Links`, `Tables`, and `DocumentHighlight`, and caches the last `DocumentLayout` by `(MaxColumns, UseScaledHeadings)` so raw typing triggers zero Markdig parses.
+   - Internal `MarkdownDocument` lazily evaluates `Blocks`, `Links`, `Tables`, and `DocumentHighlight`, supports O(1) immutable copy-on-write line edits via `WithLineEdit(...)`, and caches the last `DocumentLayout` by `(MaxColumns, UseScaledHeadings)` so raw typing triggers zero full parses.
 3. **`src/EscMark.Workbench.Abstractions/`**
    - References only `EscMark.Markdown.Abstractions` (zero NuGet dependencies, zero concrete palettes, zero OS-specific concepts such as KDE Konsole).
    - Public entry points are `IWorkbenchFactory` and `IWorkbench`, which is strictly command-and-input driven (`Dispatch(InputEvent)`, `Tick()`, `Execute(WorkbenchCommand)`, `RequestQuit(bool)`, `DrainEffects()`) and exposes 9 read-only host views (`Workspace`, `Document`, `Editor`, `Preview`, `FindBar`, `Dialogs`, `Chrome`, `Appearance`, `Layout`).
    - Do not promote internal workbench plumbing (`*Controller`, `*Router`, `*Mutator`, `*Storage`, `*Coordinator`) into `.Abstractions`.
 4. **`src/EscMark.Workbench/`**
-   - References only `EscMark.Workbench.Abstractions` and `EscMark.Markdown.Abstractions` (zero Markdig, zero SDL/Linux interop).
+   - References only `EscMark.Workbench.Abstractions` and `EscMark.Markdown.Abstractions` (zero NuGet dependencies, zero SDL/Linux interop).
    - **Only `WorkbenchFactory` is `public`.** All other types are `internal` or `internal sealed`.
    - Composes true domain aggregates (`Workspace`, `OpenDocument`, `EditorPane`, `PreviewPane`, `FindBar`, `DialogOverlay`, `WorkbenchChrome`, `WorkbenchAppearance`, `WorkspaceLayout`) directly inside `Workbench` without a central `WorkbenchContext` or coordinator middleman layer.
 5. **`src/EscMark.Linux/`**
