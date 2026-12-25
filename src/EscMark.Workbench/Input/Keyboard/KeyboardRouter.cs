@@ -165,7 +165,7 @@ internal sealed class KeyboardRouter
         if (_workbench.Appearance.SyncScroll
             && (buffer.Cursor.Line != beforeCursor.Line || MathF.Abs(_workbench.Editor.ScrollPx - beforeScrollPx) > 0.5f))
         {
-            _workbench.ScrollSync.SyncPreviewToEditor();
+            _workbench.ScrollSync.EnsurePreviewShowsEditorCursor();
         }
 
         _workbench.IsRepaintRequired = true;

@@ -115,6 +115,11 @@ internal sealed class TableFormatAction
 
         for (int i = 0; i < tables.Count; i++)
         {
+            if (tables[i].IsCodeFence)
+            {
+                continue;
+            }
+
             var range = wrap.GetTableVisualRowRange(tables[i]);
             if (visRow >= range.FirstVisualRow && visRow <= range.LastBlockVisualRow)
             {
@@ -142,9 +147,15 @@ internal sealed class TableFormatAction
 
         for (int i = 0; i < tables.Count; i++)
         {
-            if (ComputeFormatButtonRect(tables[i], wrap, geometry, editorScrollPx, sourceLineCount, showLineNumbers).Contains(x, y))
+            EditorTableRegion table = tables[i];
+            if (table.IsCodeFence || (!table.NeedsFormatting && FormattedTableId != table.Id))
             {
-                return tables[i].Id;
+                continue;
+            }
+
+            if (ComputeFormatButtonRect(table, wrap, geometry, editorScrollPx, sourceLineCount, showLineNumbers).Contains(x, y))
+            {
+                return table.Id;
             }
         }
 

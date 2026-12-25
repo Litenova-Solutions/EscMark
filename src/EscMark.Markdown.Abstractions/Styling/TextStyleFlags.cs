@@ -23,4 +23,7 @@ public enum TextStyleFlags : byte
 
     /// <summary>Swaps foreground and background colors when painted.</summary>
     Reversed = 1 << 4,
+
+    /// <summary>Decorative layout chrome (borders, dividers, blockquote bars, list markers, alignment padding) excluded from text selection.</summary>
+    NonSelectable = 1 << 5,
 }

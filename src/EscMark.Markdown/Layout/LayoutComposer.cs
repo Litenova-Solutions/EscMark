@@ -229,6 +229,11 @@ internal sealed class LayoutComposer
                     SourceLineNumber = img.SourceLineNumber,
                     BlockquoteColumns = img.BlockquoteColumns,
                     SourceOffset = img.SourceOffset,
+                    DarkSource = img.DarkSource,
+                    LightSource = img.LightSource,
+                    PreferredWidthPx = img.PreferredWidthPx,
+                    PreferredHeightPx = img.PreferredHeightPx,
+                    Centered = img.Centered,
                 };
             }
 

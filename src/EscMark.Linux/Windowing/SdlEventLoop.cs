@@ -108,7 +108,7 @@ internal sealed unsafe class SdlEventLoop
             RenderIfDirty();
         }
 
-        _dumpWriter.WritePpm(_surface.Renderer, ppmPath);
+        _dumpWriter.WritePpm(_surface.RenderTarget, ppmPath);
     }
 
     private void ProcessEvent(in SdlBindings.SdlEvent ev)
@@ -293,7 +293,7 @@ internal sealed unsafe class SdlEventLoop
         }
 
         _workbench.IsRepaintRequired = false;
-        _painter.Paint(_surface.Renderer, _surface.Atlas, _workbench);
-        SdlBindings.RenderPresent(_surface.Renderer);
+        _painter.Paint(_surface.RenderTarget, _surface.Atlas, _workbench);
+        _surface.RenderTarget.Present();
     }
 }

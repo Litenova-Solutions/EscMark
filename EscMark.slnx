@@ -1,5 +1,7 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/LiteWayland.Abstractions/LiteWayland.Abstractions.csproj" />
+    <Project Path="src/LiteWayland/LiteWayland.csproj" />
     <Project Path="src/EscMark.Markdown.Abstractions/EscMark.Markdown.Abstractions.csproj" />
     <Project Path="src/EscMark.Markdown/EscMark.Markdown.csproj" />
     <Project Path="src/EscMark.Workbench.Abstractions/EscMark.Workbench.Abstractions.csproj" />

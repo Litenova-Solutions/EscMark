@@ -2,7 +2,6 @@ using System.Globalization;
 using EscMark.Linux.Abstractions;
 using EscMark.Linux.Graphics;
 using EscMark.Linux.Imaging;
-using EscMark.Linux.Interop;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Workbench.Abstractions.Views.Dialogs;
 using EscMark.Workbench.Abstractions.Views.Layout;
@@ -105,7 +104,7 @@ internal sealed class ImageViewerDialogPainter : IModalPainter
     {
         using (ClipScope.Enter(ctx, layout.CanvasRect))
         {
-            ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(ctx.Renderer, viewer.LocalPath);
+            ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(ctx.RenderTarget, viewer.LocalPath);
             if (lookup.Status == ImageTextureStatus.Ready && lookup.Texture != nint.Zero)
             {
                 PaneRect imgRect = layout.ImageRect;
@@ -113,14 +112,7 @@ internal sealed class ImageViewerDialogPainter : IModalPainter
                 ctx.Batch.AddRect(imgRect, ctx.Palette[ColorSlot.Surface].WithAlpha(90));
                 ctx.Flush();
 
-                var dstRect = new SdlBindings.SdlRect
-                {
-                    X = imgRect.X,
-                    Y = imgRect.Y,
-                    W = imgRect.Width,
-                    H = imgRect.Height,
-                };
-                SdlBindings.RenderCopy(ctx.Renderer, lookup.Texture, nint.Zero, ref dstRect);
+                ctx.RenderTarget.DrawImage(lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, imgRect);
 
                 ctx.Batch.Reset();
                 RgbaColor frameBorder = ctx.Palette[ColorSlot.Border].WithAlpha(210);

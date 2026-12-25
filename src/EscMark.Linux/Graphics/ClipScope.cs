@@ -1,45 +1,38 @@
-using EscMark.Linux.Interop;
+using EscMark.Linux.Abstractions.Rendering;
 using EscMark.Workbench.Abstractions.Views.Layout;
 
 namespace EscMark.Linux.Graphics;
 
 /// <summary>
-/// Zero-allocation RAII scope that sets an SDL2 render clip rectangle and restores the unclipped state on disposal.
+/// Zero-allocation RAII scope that sets a render clip rectangle and restores the unclipped state on disposal.
 /// </summary>
-internal unsafe ref struct ClipScope
+internal ref struct ClipScope
 {
-    private nint _renderer;
+    private IRenderTarget? _target;
 
-    private ClipScope(nint renderer, PaneRect rect)
+    private ClipScope(IRenderTarget target, PaneRect rect)
     {
-        _renderer = renderer;
-        SdlBindings.SdlRect clip = new()
-        {
-            X = rect.X,
-            Y = rect.Y,
-            W = Math.Max(1, rect.Width),
-            H = Math.Max(1, rect.Height),
-        };
-        SdlBindings.RenderSetClipRect(renderer, &clip);
+        _target = target;
+        target.SetClipRect(rect);
     }
 
-    /// <summary>Enters a clip region on <paramref name="renderer"/> covering <paramref name="rect"/>.</summary>
-    /// <param name="renderer">Native SDL2 renderer handle.</param>
+    /// <summary>Enters a clip region on <paramref name="target"/> covering <paramref name="rect"/>.</summary>
+    /// <param name="target">Active render target.</param>
     /// <param name="rect">Target clip rectangle in physical pixels.</param>
-    public static ClipScope Enter(nint renderer, PaneRect rect) => new(renderer, rect);
+    public static ClipScope Enter(IRenderTarget target, PaneRect rect) => new(target, rect);
 
     /// <summary>Enters a clip region on <paramref name="ctx"/> covering <paramref name="rect"/>.</summary>
     /// <param name="ctx">Current frame paint context.</param>
     /// <param name="rect">Target clip rectangle in physical pixels.</param>
-    public static ClipScope Enter(PaintContext ctx, PaneRect rect) => new(ctx.Renderer, rect);
+    public static ClipScope Enter(PaintContext ctx, PaneRect rect) => new(ctx.RenderTarget, rect);
 
-    /// <summary>Clears the active SDL2 render clip rectangle.</summary>
+    /// <summary>Clears the active render clip rectangle.</summary>
     public void Dispose()
     {
-        if (_renderer != 0)
+        if (_target is not null)
         {
-            SdlBindings.RenderSetClipRect(_renderer, null);
-            _renderer = 0;
+            _target.SetClipRect(null);
+            _target = null;
         }
     }
 }

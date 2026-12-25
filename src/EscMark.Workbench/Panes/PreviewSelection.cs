@@ -72,7 +72,7 @@ internal sealed class PreviewSelection
         }
 
         StyledLine line = wrapped.Lines[visualLineIndex];
-        if (line.IsCodeFrameLine)
+        if (line.IsCodeFrameLine || !HasAnySelectableSpan(line))
         {
             return null;
         }
@@ -86,7 +86,7 @@ internal sealed class PreviewSelection
         int startCol = visualLineIndex == sel.Start.Line ? Math.Clamp(sel.Start.Column, 0, plainLen) : 0;
         int endCol = visualLineIndex == sel.End.Line
             ? Math.Clamp(sel.End.Column, startCol, plainLen)
-            : Math.Max(plainLen, startCol + 1);
+            : plainLen;
         return endCol > startCol ? new ColumnRange(startCol, endCol) : null;
     }
 
@@ -262,7 +262,7 @@ internal sealed class PreviewSelection
         for (int line = startLine; line <= endLine; line++)
         {
             StyledLine styled = wrapped.Lines[line];
-            if (styled.IsCodeFrameLine)
+            if (styled.IsCodeFrameLine || !HasAnySelectableSpan(styled))
             {
                 continue;
             }
@@ -291,14 +291,20 @@ internal sealed class PreviewSelection
                 continue;
             }
 
+            int colStart = line == startLine ? selection.Start.Column : 0;
+            int colEnd = line == endLine ? selection.End.Column : styled.PlainTextLength;
+            string extracted = ExtractSelectableLineSlice(styled, colStart, colEnd);
+            if (extracted.Length == 0 && IsTableDataRow(styled))
+            {
+                continue;
+            }
+
             if (wroteAny)
             {
                 sb.Append('\n');
             }
 
-            int colStart = line == startLine ? selection.Start.Column : 0;
-            int colEnd = line == endLine ? selection.End.Column : styled.PlainTextLength;
-            sb.Append(ExtractSelectableLineSlice(styled, colStart, colEnd));
+            sb.Append(extracted);
             wroteAny = true;
         }
 
@@ -412,6 +418,20 @@ internal sealed class PreviewSelection
             ? source.Start + localOffset
             : source.Start + ((localOffset * source.Length) / Math.Max(1, spanLength));
 
+    private static bool HasAnySelectableSpan(StyledLine line)
+    {
+        ReadOnlySpan<StyledSpan> spans = line.Spans.Span;
+        for (int i = 0; i < spans.Length; i++)
+        {
+            if (spans[i].Length > 0 && !spans[i].Style.Flags.HasFlag(TextStyleFlags.NonSelectable))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static string ExtractSelectableLineSlice(StyledLine line, int colStart, int colEnd)
     {
         ReadOnlySpan<StyledSpan> spans = line.Spans.Span;
@@ -423,20 +443,38 @@ internal sealed class PreviewSelection
             return string.Empty;
         }
 
+        bool isTableRow = IsTableDataRow(line);
         var sb = new StringBuilder(end - start);
         int cursor = 0;
+        bool sawCellDividerSinceLastText = false;
+
         for (int i = 0; i < spans.Length; i++)
         {
             StyledSpan span = spans[i];
             int spanLen = span.Length;
             int spanEnd = cursor + spanLen;
-            bool isSyntheticBorder = span.Source is null && span.Style.Foreground == ColorSlot.Border;
-            if (!isSyntheticBorder && spanEnd > start && cursor < end)
+            bool nonSelectable = span.Style.Flags.HasFlag(TextStyleFlags.NonSelectable)
+                || (span.Source is null && span.Style.Foreground == ColorSlot.Border);
+
+            if (nonSelectable)
+            {
+                if (isTableRow && sb.Length > 0 && spanEnd > start && cursor < end && span.TextSpan.IndexOf('│') >= 0)
+                {
+                    sawCellDividerSinceLastText = true;
+                }
+            }
+            else if (spanEnd > start && cursor < end)
             {
                 int localS = Math.Max(0, start - cursor);
                 int localE = Math.Min(spanLen, end - cursor);
                 if (localE > localS)
                 {
+                    if (sawCellDividerSinceLastText)
+                    {
+                        sb.Append('\t');
+                        sawCellDividerSinceLastText = false;
+                    }
+
                     sb.Append(span.TextSpan.Slice(localS, localE - localS));
                 }
             }

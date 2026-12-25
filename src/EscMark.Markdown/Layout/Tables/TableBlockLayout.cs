@@ -146,7 +146,7 @@ internal sealed class TableBlockLayout : IBlockLayout
 
             if (leftPad > 0)
             {
-                arena.Add(new StyledSpan(context.Spaces.Get(leftPad), TextStyle.Default), ref mark);
+                arena.Add(new StyledSpan(context.Spaces.Get(leftPad), MarkdownStyles.NonSelectablePadding), ref mark);
             }
 
             if (!cellLine.IsEmpty)

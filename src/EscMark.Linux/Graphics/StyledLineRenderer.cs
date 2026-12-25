@@ -54,18 +54,7 @@ internal sealed class StyledLineRenderer
 
         if (selection is { IsEmpty: false } sel)
         {
-            int maxCols = Math.Max(line.PlainTextLength, sel.StartColumn + 1);
-            int clampedEnd = Math.Min(sel.EndColumn, maxCols);
-            int clampedLen = clampedEnd - sel.StartColumn;
-            if (clampedLen > 0)
-            {
-                ctx.Batch.AddRect(
-                    drawX + (sel.StartColumn * cellWidthPx),
-                    topY,
-                    clampedLen * cellWidthPx,
-                    textBoxHeightPx,
-                    ctx.Palette.TextSelectionTint);
-            }
+            DrawSelectionHighlights(ctx, line, sel, drawX, topY, cellWidthPx, textBoxHeightPx);
         }
 
         DrawSearchMatches(ctx, lineIndex, searchResults, drawX, topY, cellWidthPx, textBoxHeightPx);
@@ -107,6 +96,65 @@ internal sealed class StyledLineRenderer
         localStart = Math.Clamp(localStart, 0, spanLen);
         localEnd = Math.Clamp(localEnd, localStart, spanLen);
         return localEnd > localStart ? new ColumnRange(localStart, localEnd) : null;
+    }
+
+    private static void DrawSelectionHighlights(
+        PaintContext ctx,
+        StyledLine line,
+        ColumnRange sel,
+        float drawX,
+        float topY,
+        int cellWidthPx,
+        int textBoxHeightPx)
+    {
+        ReadOnlySpan<StyledSpan> spans = line.Spans.Span;
+        if (spans.Length == 0)
+        {
+            return;
+        }
+
+        RgbaColor tint = ctx.Palette.TextSelectionTint;
+        int col = 0;
+        int runStart = -1;
+        int runEnd = -1;
+
+        for (int i = 0; i < spans.Length; i++)
+        {
+            StyledSpan span = spans[i];
+            int spanLen = span.Length;
+            int spanEnd = col + spanLen;
+
+            if (!span.Style.Flags.HasFlag(TextStyleFlags.NonSelectable) && spanEnd > sel.StartColumn && col < sel.EndColumn)
+            {
+                int ovStart = Math.Max(col, sel.StartColumn);
+                int ovEnd = Math.Min(spanEnd, sel.EndColumn);
+                if (ovEnd > ovStart)
+                {
+                    if (runStart < 0)
+                    {
+                        runStart = ovStart;
+                        runEnd = ovEnd;
+                    }
+                    else if (ovStart == runEnd)
+                    {
+                        runEnd = ovEnd;
+                    }
+                    else
+                    {
+                        ctx.Batch.AddRect(drawX + (runStart * cellWidthPx), topY, (runEnd - runStart) * cellWidthPx, textBoxHeightPx, tint);
+                        runStart = ovStart;
+                        runEnd = ovEnd;
+                    }
+                }
+            }
+
+            col = spanEnd;
+        }
+
+        if (runStart >= 0 && runEnd > runStart)
+        {
+            ctx.Batch.AddRect(drawX + (runStart * cellWidthPx), topY, (runEnd - runStart) * cellWidthPx, textBoxHeightPx, tint);
+        }
     }
 
     private static bool DrawSyncedHighlights(
@@ -217,8 +265,9 @@ internal sealed class StyledLineRenderer
             }
 
             int spanEnd = colCursor + span.Length;
-            bool overlapsSel = selection is { IsEmpty: false } sel && spanEnd > sel.StartColumn && colCursor < sel.EndColumn;
-            bool overlapsSynced = syncedSourceRange is { IsEmpty: false } sync && GetOverlapColumns(span, sync) is not null;
+            bool isSelectable = !span.Style.Flags.HasFlag(TextStyleFlags.NonSelectable);
+            bool overlapsSel = isSelectable && selection is { IsEmpty: false } sel && spanEnd > sel.StartColumn && colCursor < sel.EndColumn;
+            bool overlapsSynced = isSelectable && syncedSourceRange is { IsEmpty: false } sync && GetOverlapColumns(span, sync) is not null;
 
             x = ctx.Batch.DrawTextRun(
                 span.TextSpan,

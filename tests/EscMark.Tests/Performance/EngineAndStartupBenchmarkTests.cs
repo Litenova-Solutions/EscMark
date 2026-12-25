@@ -27,7 +27,8 @@ public sealed class EngineAndStartupBenchmarkTests
     public void MeasureEngineThroughputOnOneMegabyteDocument()
     {
         string ksText = File.ReadAllText(RepoPaths.KitchenSinkPath);
-        string doc1m = string.Concat(Enumerable.Repeat(ksText + "\n\n", 92));
+        int repeatCount = Math.Max(1, (int)Math.Ceiling(1_048_576.0 / (ksText.Length + 2)));
+        string doc1m = string.Concat(Enumerable.Repeat(ksText + "\n\n", repeatCount));
         IMarkdownDocumentFactory factory = MarkdownDocumentFactory.CreateDefault();
 
         (double parseMed, double parseP95) = MeasureMs(warmup: 2, iters: 8, () =>
@@ -97,6 +98,8 @@ public sealed class EngineAndStartupBenchmarkTests
         string lddOut = RunProcess("ldd", [binaryPath], env: null);
         _output.WriteLine(lddOut.Trim());
         Assert.DoesNotContain("libSDL2", lddOut, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("libwayland", lddOut, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("libxkbcommon", lddOut, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("libfreetype", lddOut, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("libfontconfig", lddOut, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("libwebp", lddOut, StringComparison.OrdinalIgnoreCase);

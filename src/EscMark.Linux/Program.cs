@@ -9,8 +9,10 @@ using EscMark.Linux.Panes;
 using EscMark.Linux.Rendering;
 using EscMark.Linux.Theming;
 using EscMark.Linux.Windowing;
+using EscMark.Linux.Windowing.Wayland;
 using EscMark.Markdown;
 using EscMark.Markdown.Abstractions;
+using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Workbench;
 using EscMark.Workbench.Abstractions;
 using EscMark.Workbench.Abstractions.Commands;
@@ -19,6 +21,9 @@ using EscMark.Workbench.Abstractions.Platform;
 using EscMark.Workbench.Abstractions.Settings;
 using EscMark.Workbench.Abstractions.Theming;
 using EscMark.Workbench.Abstractions.Views.Layout;
+using LiteWayland;
+using LiteWayland.Abstractions.Surface;
+using LiteWayland.Abstractions.Windowing;
 
 namespace EscMark.Linux;
 
@@ -101,14 +106,20 @@ internal static class Program
         string? initialTheme = options.Theme ?? saved.Theme;
         string fontFamily = options.FontFamily ?? konsole.FontFamily ?? "monospace";
         int fontSize = WorkbenchMetrics.ClampFontSizePoints(options.FontSizePoints ?? konsole.FontSizePoints ?? saved.FontSizePoints);
-        float predictedScale = string.Equals(Environment.GetEnvironmentVariable("SDL_VIDEODRIVER"), "dummy", StringComparison.OrdinalIgnoreCase)
+
+        IWindowSurfaceFactory surfaceFactory = WaylandSurfaceFactory.CreateDefault();
+        string selectedBackend = ResolveBackend(options, surfaceFactory);
+        bool useHeadlessScale = selectedBackend == "offscreen"
+            || string.Equals(Environment.GetEnvironmentVariable("SDL_VIDEODRIVER"), "dummy", StringComparison.OrdinalIgnoreCase);
+
+        float predictedScale = useHeadlessScale
             ? 1.0f
             : new Interop.FontPathCache().LoadCachedDpiScale();
         int predictedPixelSize = Math.Max(10, (int)MathF.Round(fontSize * (96f / 72f) * predictedScale));
 
         var imageTextureCache = new ImageTextureCache(imageDecoder);
 
-        // Overlap document loading, Markdown parsing, image pre-decoding, FreeType init, and CPU atlas pre-baking with SDL2/GPU context startup.
+        // Overlap document loading, Markdown parsing, image pre-decoding, FreeType init, and CPU atlas pre-baking with display connection startup.
         Task<IWorkbench> workbenchTask = Task.Run(() =>
         {
             IWorkbench opened = workbenchFactory.Open(
@@ -125,7 +136,9 @@ internal static class Program
 
             if (opened.Document.ActiveFile is { } activeFile)
             {
-                PredecodeLeadingLocalImages(blocks, activeFile.FullPath, imageTextureCache);
+                RgbaColor bg = opened.Appearance.Palette[ColorSlot.Background];
+                bool isDark = ((bg.Red * 299) + (bg.Green * 587) + (bg.Blue * 114)) < 128_000;
+                PredecodeLeadingLocalImages(blocks, activeFile.FullPath, imageTextureCache, isDark);
             }
 
             return opened;
@@ -136,12 +149,83 @@ internal static class Program
 
         SurfacePainter painter = CreateSurfacePainter(imageTextureCache);
         var effectExecutor = new HostEffectExecutor();
-        var keyMapper = new SdlKeyMapper();
         var dumpWriter = new FrameDumpWriter();
 
         IWorkbench? workbench = null;
         try
         {
+            if (selectedBackend is "wayland" or "offscreen")
+            {
+                IWindowSurface? nativeSurface = null;
+                if (selectedBackend == "offscreen")
+                {
+                    nativeSurface = surfaceFactory.CreateOffscreenSurface(
+                        Math.Clamp(saved.WindowWidth, 640, 3840),
+                        Math.Clamp(saved.WindowHeight, 420, 2160),
+                        dpiScale: 1.0f);
+                }
+                else
+                {
+                    try
+                    {
+                        nativeSurface = surfaceFactory.CreateWaylandWindow(new WindowOptions
+                        {
+                            Title = AppMetadata.Current.Name,
+                            AppId = "escmark",
+                            LogicalWidth = Math.Clamp(saved.WindowWidth, 640, 3840),
+                            LogicalHeight = Math.Clamp(saved.WindowHeight, 420, 2160),
+                            MinWidth = 640,
+                            MinHeight = 420,
+                            UseNativeFrame = saved.UseNativeWindowFrame,
+                            InitialDpiScale = predictedScale,
+                        });
+                    }
+                    catch (InvalidOperationException) when (string.IsNullOrEmpty(options.Backend) || options.Backend == "auto")
+                    {
+                        nativeSurface = null;
+                    }
+                }
+
+                if (nativeSurface is not null)
+                {
+                    var waylandKeyMapper = new WaylandKeyMapper();
+                    using var hostSurface = new WaylandHostSurface(
+                        nativeSurface,
+                        () => workbench ??= workbenchTask.GetAwaiter().GetResult(),
+                        wb => new BorderlessWindowHitTest(wb, TimeProvider.System),
+                        workbenchFactory.SettingsStore,
+                        imageTextureCache,
+                        waylandKeyMapper,
+                        fontFamily,
+                        fontSize,
+                        isOffscreen: selectedBackend == "offscreen",
+                        persistOnChanges: !options.IgnoreSavedSettings && !options.BenchmarkFirstFrame,
+                        prebakedAtlasTask: prebakedAtlasTask);
+
+                    IWorkbench activeWorkbench = workbench ?? workbenchTask.GetAwaiter().GetResult();
+                    var eventLoop = new WaylandEventLoop(activeWorkbench, hostSurface, painter, waylandKeyMapper, effectExecutor, dumpWriter);
+
+                    if (options.BenchmarkFirstFrame)
+                    {
+                        eventLoop.RenderFirstFrame();
+                        double elapsedMs = (Stopwatch.GetTimestamp() - startTimestamp) * 1000.0 / Stopwatch.Frequency;
+                        Console.WriteLine(FormattableString.Invariant($"first-frame-ms={elapsedMs:F2}"));
+                        return 0;
+                    }
+
+                    if (options.DumpFramePath is { } dumpPath)
+                    {
+                        PrepareDumpState(activeWorkbench, options);
+                        eventLoop.RenderAndDumpFrame(dumpPath);
+                        return 0;
+                    }
+
+                    eventLoop.Run();
+                    return 0;
+                }
+            }
+
+            var keyMapper = new SdlKeyMapper();
             using var surface = new SdlWindowSurface(
                 () => workbench ??= workbenchTask.GetAwaiter().GetResult(),
                 wb => new BorderlessWindowHitTest(wb, TimeProvider.System),
@@ -156,25 +240,25 @@ internal static class Program
                 persistOnChanges: !options.IgnoreSavedSettings && !options.BenchmarkFirstFrame,
                 prebakedAtlasTask: prebakedAtlasTask);
 
-            IWorkbench activeWorkbench = workbench ?? workbenchTask.GetAwaiter().GetResult();
-            var eventLoop = new SdlEventLoop(activeWorkbench, surface, painter, keyMapper, effectExecutor, dumpWriter);
+            IWorkbench sdlWorkbench = workbench ?? workbenchTask.GetAwaiter().GetResult();
+            var sdlEventLoop = new SdlEventLoop(sdlWorkbench, surface, painter, keyMapper, effectExecutor, dumpWriter);
 
             if (options.BenchmarkFirstFrame)
             {
-                eventLoop.RenderFirstFrame();
+                sdlEventLoop.RenderFirstFrame();
                 double elapsedMs = (Stopwatch.GetTimestamp() - startTimestamp) * 1000.0 / Stopwatch.Frequency;
                 Console.WriteLine(FormattableString.Invariant($"first-frame-ms={elapsedMs:F2}"));
                 return 0;
             }
 
-            if (options.DumpFramePath is { } dumpPath)
+            if (options.DumpFramePath is { } sdlDumpPath)
             {
-                PrepareDumpState(activeWorkbench, options);
-                eventLoop.RenderAndDumpFrame(dumpPath);
+                PrepareDumpState(sdlWorkbench, options);
+                sdlEventLoop.RenderAndDumpFrame(sdlDumpPath);
                 return 0;
             }
 
-            eventLoop.Run();
+            sdlEventLoop.Run();
             return 0;
         }
         finally
@@ -188,6 +272,22 @@ internal static class Program
                 workbenchTask.Result.Dispose();
             }
         }
+    }
+
+    private static string ResolveBackend(CliOptions options, IWindowSurfaceFactory surfaceFactory)
+    {
+        if (!string.IsNullOrEmpty(options.Backend) && options.Backend != "auto")
+        {
+            return options.Backend;
+        }
+
+        if (options.DumpFramePath is not null
+            || string.Equals(Environment.GetEnvironmentVariable("SDL_VIDEODRIVER"), "dummy", StringComparison.OrdinalIgnoreCase))
+        {
+            return "offscreen";
+        }
+
+        return surfaceFactory.IsWaylandAvailable ? "wayland" : "sdl2";
     }
 
     private static SurfacePainter CreateSurfacePainter(ImageTextureCache imageTextureCache)
@@ -221,7 +321,8 @@ internal static class Program
     private static void PredecodeLeadingLocalImages(
         IReadOnlyList<Markdown.Abstractions.Parsing.MarkdownBlock> blocks,
         string activeFilePath,
-        ImageTextureCache cache)
+        ImageTextureCache cache,
+        bool isDarkTheme)
     {
         string? baseDir = Path.GetDirectoryName(activeFilePath);
         if (string.IsNullOrEmpty(baseDir))
@@ -237,7 +338,7 @@ internal static class Program
                 continue;
             }
 
-            string src = img.Source;
+            string src = isDarkTheme ? (img.DarkSource ?? img.Source) : (img.LightSource ?? img.Source);
             if (src.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
                 || src.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {

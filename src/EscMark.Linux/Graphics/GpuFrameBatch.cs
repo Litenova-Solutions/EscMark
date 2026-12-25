@@ -1,4 +1,5 @@
 using EscMark.Linux.Abstractions;
+using EscMark.Linux.Abstractions.Rendering;
 using EscMark.Linux.Typography;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Workbench.Abstractions.Views.Layout;
@@ -15,7 +16,7 @@ internal sealed class GpuFrameBatch : IGpuFrameBatch
     private readonly VertexBuffer _texturedBuffer;
     private readonly RoundedBoxGeometry _roundedBoxes;
     private readonly TextRunRenderer _textRenderer;
-    private nint _renderer;
+    private IRenderTarget? _renderTarget;
     private GlyphAtlas? _atlas;
 
     /// <summary>Creates a frame batch with default buffers and geometry collaborators.</summary>
@@ -40,13 +41,14 @@ internal sealed class GpuFrameBatch : IGpuFrameBatch
     /// <inheritdoc />
     public bool HeavyBoxDrawing { get; set; }
 
-    /// <summary>Binds the active native renderer and glyph atlas for the current frame.</summary>
-    /// <param name="renderer">Native SDL2 renderer handle.</param>
+    /// <summary>Binds the active render target and glyph atlas for the current frame.</summary>
+    /// <param name="target">Active backend render target.</param>
     /// <param name="atlas">Active glyph, corner mask, and icon atlas.</param>
-    public void BeginFrame(nint renderer, GlyphAtlas atlas)
+    public void BeginFrame(IRenderTarget target, GlyphAtlas atlas)
     {
+        ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(atlas);
-        _renderer = renderer;
+        _renderTarget = target;
         _atlas = atlas;
         Reset();
     }
@@ -140,9 +142,10 @@ internal sealed class GpuFrameBatch : IGpuFrameBatch
     /// <inheritdoc />
     public void Flush()
     {
+        IRenderTarget target = _renderTarget ?? throw new InvalidOperationException("Call BeginFrame before issuing draw commands on GpuFrameBatch.");
         GlyphAtlas atlas = RequireAtlas();
-        _solidBuffer.Flush(_renderer, 0);
-        _texturedBuffer.Flush(_renderer, atlas.Texture);
+        _solidBuffer.Flush(target, 0);
+        _texturedBuffer.Flush(target, atlas.Texture, atlas.Width, atlas.Height);
     }
 
     private GlyphAtlas RequireAtlas()

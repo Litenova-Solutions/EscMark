@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
+using EscMark.Markdown.Parsing.Html;
 using EscMark.Markdown.Styling;
 using EscMark.Markdown.Tables;
 
@@ -20,7 +21,7 @@ internal sealed class MarkdownBlockScanner
             "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption", "center", "col",
             "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure",
             "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr",
-            "html", "iframe", "legend", "li", "link", "main", "menu", "menuitem", "nav", "noframes", "ol",
+            "html", "iframe", "img", "legend", "li", "link", "main", "menu", "menuitem", "nav", "noframes", "ol",
             "optgroup", "option", "p", "param", "picture", "pre", "script", "search", "section", "style",
             "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "track", "ul", "br",
         }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
@@ -35,6 +36,7 @@ internal sealed class MarkdownBlockScanner
     private readonly HashSet<int>? _refDefLines;
     private readonly List<MarkdownBlock> _blocks;
     private readonly List<CodeBlockJob> _codeJobs;
+    private readonly HtmlBlockParser _htmlParser;
     private readonly List<(int Start, int Length)> _scratchSlices = new(32);
     private readonly List<ListLevel> _listStack = new(8);
 
@@ -53,6 +55,7 @@ internal sealed class MarkdownBlockScanner
         _refDefLines = refDefLines;
         _blocks = blocks;
         _codeJobs = codeJobs;
+        _htmlParser = new HtmlBlockParser(_sourceMem, _inlines, _arena, _blocks);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -333,7 +336,16 @@ internal sealed class MarkdownBlockScanner
     {
         int i = startLine;
         int count = endLimit;
-        while (i < count)
+        StripBlockquotePrefix(src, lines[startLine].Start, lines[startLine].Length, out _, out int firstCs, out int firstCl);
+        ReadOnlySpan<char> firstTrimmed = src.Slice(firstCs, firstCl).TrimStart();
+        bool trackContainer = HtmlTagScanner.IsMultiLineContainerTag(firstTrimmed, out string containerTag);
+
+        int containerDepth = 0;
+        int blockStartOffset = firstCs;
+        int blockEndOffset = firstCs + firstCl;
+        int maxLines = Math.Min(count, startLine + 120);
+
+        while (i < maxLines)
         {
             LineInfo ln = lines[i];
             StripBlockquotePrefix(src, ln.Start, ln.Length, out int lineBq, out int cs, out int cl);
@@ -343,20 +355,24 @@ internal sealed class MarkdownBlockScanner
             }
 
             ReadOnlySpan<char> content = src.Slice(cs, cl);
-            if (endKind == HtmlBlockEndKind.BlankLine && i > startLine && content.IsWhiteSpace())
+            if (!trackContainer && endKind == HtmlBlockEndKind.BlankLine && i > startLine && content.IsWhiteSpace())
             {
                 break;
             }
 
-            SourceRange srcRange = new(cs, cl);
-            _blocks.Add(new MarkdownBlock.StyledText
+            blockEndOffset = cs + cl;
+
+            if (trackContainer)
             {
-                Spans = _arena.Single(new StyledSpan(_sourceMem.Slice(cs, cl), MarkdownStyles.RawHtml, source: srcRange)),
-                BlockquoteDepth = bqDepth,
-                ListMarkerWidth = 0,
-                SourceOffset = cs,
-                SourceLine = i + 1,
-            });
+                UpdateContainerTagDepth(content, containerTag.AsSpan(), ref containerDepth);
+                i++;
+                if (containerDepth <= 0)
+                {
+                    break;
+                }
+
+                continue;
+            }
 
             i++;
             if (IsHtmlBlockEndLine(content, endKind))
@@ -365,7 +381,64 @@ internal sealed class MarkdownBlockScanner
             }
         }
 
+        if (bqDepth == 0)
+        {
+            _htmlParser.ParseBlock(blockStartOffset, Math.Max(0, blockEndOffset - blockStartOffset), bqDepth, startLine + 1);
+        }
+        else
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int l = startLine; l < i; l++)
+            {
+                StripBlockquotePrefix(src, lines[l].Start, lines[l].Length, out _, out int lcs, out int lcl);
+                if (sb.Length > 0)
+                {
+                    sb.Append('\n');
+                }
+
+                sb.Append(src.Slice(lcs, lcl));
+            }
+
+            string joined = sb.ToString();
+            var bqParser = new HtmlBlockParser(joined.AsMemory(), _inlines, _arena, _blocks);
+            bqParser.ParseBlock(0, joined.Length, bqDepth, startLine + 1);
+        }
+
         return i;
+    }
+
+    private static void UpdateContainerTagDepth(ReadOnlySpan<char> line, ReadOnlySpan<char> tagName, ref int depth)
+    {
+        int pos = 0;
+        while (pos < line.Length)
+        {
+            int rel = line[pos..].IndexOf('<');
+            if (rel < 0)
+            {
+                break;
+            }
+
+            pos += rel;
+            if (!HtmlTagScanner.TryReadTag(line, pos, out HtmlTagScanner.HtmlTagToken tok, out int next))
+            {
+                pos++;
+                continue;
+            }
+
+            if (tok.Name.Equals(tagName, StringComparison.OrdinalIgnoreCase))
+            {
+                if (tok.Kind == HtmlTagScanner.TagKind.Open)
+                {
+                    depth++;
+                }
+                else if (tok.Kind == HtmlTagScanner.TagKind.Close)
+                {
+                    depth--;
+                }
+            }
+
+            pos = next;
+        }
     }
 
     private int ParseTableBlock(

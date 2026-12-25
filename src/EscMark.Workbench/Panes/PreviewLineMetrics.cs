@@ -31,7 +31,8 @@ internal sealed class PreviewLineMetrics : IPreviewLineMetrics
         int previewWidthPercent,
         ViewMode viewMode,
         int sourceLineCount,
-        bool showLineNumbers)
+        bool showLineNumbers,
+        bool isDarkTheme = true)
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(geometry);
@@ -91,7 +92,8 @@ internal sealed class PreviewLineMetrics : IPreviewLineMetrics
                     previewWidthPercent,
                     viewMode,
                     sourceLineCount,
-                    showLineNumbers);
+                    showLineNumbers,
+                    isDarkTheme);
                 imgIdx++;
                 nextImgLine = imgIdx < imageCount ? images[imgIdx].VisualLineIndex : -1;
             }

@@ -70,4 +70,7 @@ internal sealed class CliOptions
 
     /// <summary>Gets a value indicating whether to render and present the first frame and immediately exit for startup benchmarking.</summary>
     public bool BenchmarkFirstFrame { get; init; }
+
+    /// <summary>Gets the optional display backend override (<c>auto</c>, <c>wayland</c>, <c>sdl2</c>, or <c>offscreen</c>).</summary>
+    public string? Backend { get; init; }
 }

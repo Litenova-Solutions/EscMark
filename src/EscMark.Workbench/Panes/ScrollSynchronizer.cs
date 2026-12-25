@@ -57,13 +57,19 @@ internal sealed class ScrollSynchronizer
             return;
         }
 
-        float srcLineF = ComputeEditorTopSourceLine(editorWrap);
+        int editorBodyH = Math.Max(1, _layout.EditorRect.Height - _layout.DocumentHeaderHeightPx - (_layout.PanePaddingY * 2));
+        int previewBodyH = Math.Max(1, _layout.PreviewRect.Height - Math.Max(_layout.PaneHeaderHeightPx, _layout.DocumentHeaderHeightPx) - (_layout.PanePaddingY * 2));
+        float anchorRatio = maxEditor > 0f ? Math.Clamp(_editor.ScrollPx / maxEditor, 0f, 1f) : 0f;
+        float anchorY = _editor.ScrollPx + (anchorRatio * editorBodyH);
+
+        float srcLineF = ComputeEditorSourceLineAtY(editorWrap, anchorY);
         int sourceLineCount = Math.Max(1, _document.Buffer?.LineCount ?? 1);
         float targetPreviewRow = MapSourceLineToPreviewRow(srcLineF, wrapped, sourceLineCount);
-        _preview.ScrollPx = Math.Clamp(InterpolatePreviewRowToPx(targetPreviewRow, wrapped), 0f, maxPreview);
+        float targetPreviewY = InterpolatePreviewRowToPx(targetPreviewRow, wrapped);
+        _preview.ScrollPx = Math.Clamp(targetPreviewY - (anchorRatio * previewBodyH), 0f, maxPreview);
     }
 
-    /// <summary>Synchronizes the Editor vertical scroll offset to match the top visible line in Preview.</summary>
+    /// <summary>Synchronizes the Editor vertical scroll offset to match the proportional anchor line in Preview.</summary>
     public void SyncEditorToPreview()
     {
         DocumentLayout wrapped = _document.Layout;
@@ -87,13 +93,18 @@ internal sealed class ScrollSynchronizer
             return;
         }
 
-        int topLine = _preview.Metrics.FindLineAtY((int)MathF.Floor(_preview.ScrollPx));
-        int lineTop = _preview.Metrics.GetLineTopY(topLine);
-        int lineH = Math.Max(1, _preview.Metrics.GetLineHeight(topLine));
-        float topPreviewRowF = topLine + Math.Clamp((_preview.ScrollPx - lineTop) / lineH, 0f, 1f);
+        int editorBodyH = Math.Max(1, _layout.EditorRect.Height - _layout.DocumentHeaderHeightPx - (_layout.PanePaddingY * 2));
+        int previewBodyH = Math.Max(1, _layout.PreviewRect.Height - Math.Max(_layout.PaneHeaderHeightPx, _layout.DocumentHeaderHeightPx) - (_layout.PanePaddingY * 2));
+        float anchorRatio = maxPreview > 0f ? Math.Clamp(_preview.ScrollPx / maxPreview, 0f, 1f) : 0f;
+        float previewAnchorY = _preview.ScrollPx + (anchorRatio * previewBodyH);
+
+        int anchorLine = _preview.Metrics.FindLineAtY((int)MathF.Floor(previewAnchorY));
+        int lineTop = _preview.Metrics.GetLineTopY(anchorLine);
+        int lineH = Math.Max(1, _preview.Metrics.GetLineHeight(anchorLine));
+        float anchorPreviewRowF = anchorLine + Math.Clamp((previewAnchorY - lineTop) / lineH, 0f, 1f);
 
         int sourceLineCount = Math.Max(1, _document.Buffer?.LineCount ?? 1);
-        float srcLineF = MapPreviewRowToSourceLine(topPreviewRowF, wrapped, sourceLineCount);
+        float srcLineF = MapPreviewRowToSourceLine(anchorPreviewRowF, wrapped, sourceLineCount);
         int logicalLine = Math.Clamp((int)MathF.Floor(srcLineF) - 1, 0, sourceLineCount - 1);
         float fracInLine = Math.Clamp(srcLineF - MathF.Floor(srcLineF), 0f, 1f);
 
@@ -105,7 +116,75 @@ internal sealed class ScrollSynchronizer
         }
 
         float targetEditorVisRow = firstVisRow + (fracInLine * Math.Max(1, lastVisRow - firstVisRow + 1));
-        _editor.ScrollPx = Math.Clamp(targetEditorVisRow * Math.Max(1, _layout.CellHeightPx), 0f, maxEditor);
+        float targetEditorY = targetEditorVisRow * Math.Max(1, _layout.CellHeightPx);
+        _editor.ScrollPx = Math.Clamp(targetEditorY - (anchorRatio * editorBodyH), 0f, maxEditor);
+    }
+
+    /// <summary>
+    /// Ensures the Preview pane displays the active Editor cursor or selection line, scrolling Preview smoothly
+    /// to match the caret's vertical viewport ratio when the target line falls outside Preview's visible region.
+    /// </summary>
+    public void EnsurePreviewShowsEditorCursor()
+    {
+        DocumentLayout wrapped = _document.Layout;
+        EditorWrapMap editorWrap = _document.EditorWrap;
+        if (!_layout.EditorRect.IsVisible || !_layout.PreviewRect.IsVisible || wrapped.Lines.Count == 0 || editorWrap.Rows.Count == 0)
+        {
+            return;
+        }
+
+        int cursorLogicalLine = _editor.Cursor.Line;
+        int cellH = Math.Max(1, _layout.CellHeightPx);
+        int editorBodyH = Math.Max(cellH, _layout.EditorRect.Height - _layout.DocumentHeaderHeightPx - (_layout.PanePaddingY * 2));
+        int previewBodyH = Math.Max(cellH, _layout.PreviewRect.Height - Math.Max(_layout.PaneHeaderHeightPx, _layout.DocumentHeaderHeightPx) - (_layout.PanePaddingY * 2));
+
+        (int cursorVisRow, _) = editorWrap.ToVisual(_editor.Cursor);
+        float cursorYInEditor = (cursorVisRow * cellH) - _editor.ScrollPx;
+        float preferredRatio = Math.Clamp(cursorYInEditor / editorBodyH, 0.15f, 0.80f);
+
+        int sourceLineCount = Math.Max(1, _document.Buffer?.LineCount ?? 1);
+        float previewRow = MapSourceLineToPreviewRow(cursorLogicalLine + 1, wrapped, sourceLineCount);
+        float targetY = InterpolatePreviewRowToPx(previewRow, wrapped);
+        int previewLineIdx = Math.Clamp((int)MathF.Floor(previewRow), 0, wrapped.Lines.Count - 1);
+        int targetH = Math.Max(cellH, _preview.Metrics.GetLineHeight(previewLineIdx));
+
+        float margin = Math.Min(cellH * 2f, previewBodyH * 0.2f);
+        if (targetY >= _preview.ScrollPx + margin && targetY + targetH <= _preview.ScrollPx + previewBodyH - margin)
+        {
+            return;
+        }
+
+        float maxPreview = _preview.GetMaxScrollPx();
+        _preview.ScrollPx = Math.Clamp(targetY - (preferredRatio * previewBodyH), 0f, maxPreview);
+    }
+
+    /// <summary>
+    /// Ensures the Editor pane displays <paramref name="logicalLineZeroBased"/> when it falls outside Editor's visible viewport.
+    /// </summary>
+    public void EnsureEditorShowsSourceLine(int logicalLineZeroBased, float? preferredRatio = null)
+    {
+        EditorWrapMap editorWrap = _document.EditorWrap;
+        if (!_layout.EditorRect.IsVisible || !_layout.PreviewRect.IsVisible || editorWrap.Rows.Count == 0)
+        {
+            return;
+        }
+
+        int sourceLineCount = Math.Max(1, _document.Buffer?.LineCount ?? 1);
+        int clampedLine = Math.Clamp(logicalLineZeroBased, 0, sourceLineCount - 1);
+        int cellH = Math.Max(1, _layout.CellHeightPx);
+        int editorBodyH = Math.Max(cellH, _layout.EditorRect.Height - _layout.DocumentHeaderHeightPx - (_layout.PanePaddingY * 2));
+
+        (int visRow, _) = editorWrap.ToVisual(new TextPosition(clampedLine, 0));
+        float targetY = visRow * cellH;
+        float margin = Math.Min(cellH * 2f, editorBodyH * 0.2f);
+        if (targetY >= _editor.ScrollPx + margin && targetY + cellH <= _editor.ScrollPx + editorBodyH - margin)
+        {
+            return;
+        }
+
+        float ratio = Math.Clamp(preferredRatio ?? 0.35f, 0.15f, 0.80f);
+        float maxEditor = _editor.GetMaxScrollPx();
+        _editor.ScrollPx = Math.Clamp(targetY - (ratio * editorBodyH), 0f, maxEditor);
     }
 
     /// <summary>Scrolls the Preview pane so the specified 1-based source line is visible.</summary>
@@ -124,28 +203,28 @@ internal sealed class ScrollSynchronizer
         _preview.ScrollPx = Math.Clamp(previewY, 0f, maxPreview);
     }
 
-    private float ComputeEditorTopSourceLine(EditorWrapMap editorWrap)
+    private float ComputeEditorSourceLineAtY(EditorWrapMap editorWrap, float yPx)
     {
         int cellH = Math.Max(1, _layout.CellHeightPx);
-        float topVisRowF = _editor.ScrollPx / cellH;
-        int topVisRow = Math.Clamp((int)MathF.Floor(topVisRowF), 0, Math.Max(0, editorWrap.Rows.Count - 1));
-        float fracInRow = Math.Clamp(topVisRowF - topVisRow, 0f, 1f);
-        int logicalLine = editorWrap.Rows[topVisRow].LogicalLine;
+        float visRowF = Math.Max(0f, yPx) / cellH;
+        int visRow = Math.Clamp((int)MathF.Floor(visRowF), 0, Math.Max(0, editorWrap.Rows.Count - 1));
+        float fracInRow = Math.Clamp(visRowF - visRow, 0f, 1f);
+        int logicalLine = editorWrap.Rows[visRow].LogicalLine;
 
-        int lineStartRow = topVisRow;
+        int lineStartRow = visRow;
         while (lineStartRow > 0 && editorWrap.Rows[lineStartRow - 1].LogicalLine == logicalLine)
         {
             lineStartRow--;
         }
 
-        int lineEndRow = topVisRow;
+        int lineEndRow = visRow;
         while (lineEndRow + 1 < editorWrap.Rows.Count && editorWrap.Rows[lineEndRow + 1].LogicalLine == logicalLine)
         {
             lineEndRow++;
         }
 
         int spanRows = Math.Max(1, lineEndRow - lineStartRow + 1);
-        return (logicalLine + 1) + (((topVisRow - lineStartRow) + fracInRow) / spanRows);
+        return (logicalLine + 1) + (((visRow - lineStartRow) + fracInRow) / spanRows);
     }
 
     private float InterpolatePreviewRowToPx(float rowF, DocumentLayout wrapped)

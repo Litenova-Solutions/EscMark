@@ -8,7 +8,9 @@ EscMark is licensed under the [MIT License](LICENSE). EscMark builds on and dyna
 | --- | --- | --- | --- | --- |
 | Sdcb.SimdCodecs (`Abstractions`, `Bmp`, `Color.Icc`, `Gif`, `Jpeg`, `Png`, `Webp`) | 2.1.0 | Bundled NuGet packages | MIT | https://github.com/sdcb/SimdCodecs |
 | .NET Runtime and Native AOT (`Microsoft.DotNet.ILCompiler`, `Microsoft.NET.ILLink.Tasks`) | 11.0.1 | Statically linked runtime in Native AOT releases | MIT (plus upstream permissive notices) | https://github.com/dotnet/runtime |
-| SDL2 (`libSDL2-2.0.so.0`) | System | Dynamically loaded at runtime (not bundled) | Zlib | https://libsdl.org/ |
+| SDL2 (`libSDL2-2.0.so.0`) | System (X11 fallback / optional) | Dynamically loaded at runtime (not bundled) | Zlib | https://libsdl.org/ |
+| Wayland Client and Cursor (`libwayland-client.so.0`, `libwayland-cursor.so.0`) | System (Wayland default) | Dynamically loaded at runtime (not bundled) | MIT | https://wayland.freedesktop.org/ |
+| libxkbcommon (`libxkbcommon.so.0`) | System (Wayland default) | Dynamically loaded at runtime (not bundled) | MIT | https://xkbcommon.org/ |
 | FreeType (`libfreetype.so.6`) | System | Dynamically loaded at runtime (not bundled) | FreeType License (FTL) / GPL-2.0-or-later | https://freetype.org/ |
 | Fontconfig (`libfontconfig.so.1`) | System | Dynamically loaded at runtime (not bundled) | MIT-style / HPND | https://www.freedesktop.org/wiki/Software/fontconfig/ |
 | libwebp (`libwebp.so.7`) | System (optional) | Dynamically loaded at runtime when installed; falls back to `Sdcb.SimdCodecs.Webp` | BSD-3-Clause | https://chromium.googlesource.com/webm/libwebp |
@@ -90,9 +92,21 @@ The Linux host (`EscMark.Linux`) does not bundle the native libraries below; it 
 
 ### SDL2
 
-- **Library:** `libSDL2-2.0.so.0`
+- **Library:** `libSDL2-2.0.so.0` (used on X11 or when `--backend sdl2` is requested)
 - **Project:** https://libsdl.org/
 - **License:** Zlib License (`Copyright (c) 1997-2025 Sam Lantinga <slouken@libsdl.org>` and contributors)
+
+### Wayland Client and Cursor
+
+- **Libraries:** `libwayland-client.so.0`, `libwayland-cursor.so.0` (used on Wayland sessions via `LiteWayland`)
+- **Project:** https://wayland.freedesktop.org/
+- **License:** MIT
+
+### libxkbcommon
+
+- **Library:** `libxkbcommon.so.0` (used on Wayland sessions via `LiteWayland` for keyboard layout and keymap translation)
+- **Project:** https://xkbcommon.org/
+- **License:** MIT
 
 ### FreeType
 

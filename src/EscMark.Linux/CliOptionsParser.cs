@@ -53,6 +53,7 @@ internal sealed class CliOptionsParser
         int? windowWidth = null;
         int? windowHeight = null;
         bool benchmarkFirstFrame = false;
+        string? backend = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -247,6 +248,24 @@ internal sealed class CliOptionsParser
                     benchmarkFirstFrame = true;
                     break;
 
+                case "--backend":
+                    if (!TryReadValue(args, ref i, arg, out string? backendValue, out errorMessage))
+                    {
+                        options = null;
+                        return false;
+                    }
+
+                    string normalizedBackend = backendValue.Trim().ToLowerInvariant();
+                    if (normalizedBackend is not ("auto" or "wayland" or "sdl2" or "offscreen"))
+                    {
+                        options = null;
+                        errorMessage = "Invalid value for --backend (expected auto, wayland, sdl2, or offscreen).";
+                        return false;
+                    }
+
+                    backend = normalizedBackend;
+                    break;
+
                 default:
                     if (arg.StartsWith('-'))
                     {
@@ -282,6 +301,7 @@ internal sealed class CliOptionsParser
             WindowWidth = windowWidth,
             WindowHeight = windowHeight,
             BenchmarkFirstFrame = benchmarkFirstFrame,
+            Backend = backend,
         };
         errorMessage = null;
         return true;
@@ -301,6 +321,7 @@ internal sealed class CliOptionsParser
         output.WriteLine("  --theme <name|path>             Built-in palette (rider, rider-light, terminal, terminal-light), Konsole .colorscheme, or WT .json");
         output.WriteLine("  --font <family>                 Monospace font family resolved via fontconfig");
         output.WriteLine($"  --font-size <pt>                Base font size in points ({WorkbenchMetrics.MinFontSizePoints}..{WorkbenchMetrics.MaxFontSizePoints})");
+        output.WriteLine("  --backend <mode>                Display backend: auto, wayland, sdl2, or offscreen");
         output.WriteLine("  -v, --version                   Show application version");
         output.WriteLine("  -h, --help                      Show this help text");
     }

@@ -18,6 +18,7 @@ internal sealed class EditorWrapMap
     private int[] _lineToFirstVisualRow = [0];
     private int[] _lineVisualRowCounts = [0];
     private int _builtLineCount;
+    private int _pipeTableCount;
     private int? _builtVersion;
     private int? _builtColumns;
     private bool _builtWordWrap;
@@ -63,15 +64,14 @@ internal sealed class EditorWrapMap
             && editedOldLineCount == 1
             && editedNewLineCount == 1
             && buffer.LineCount == _builtLineCount
-            && editedStartLine < _builtLineCount
-            && !IsLineInTable(editedStartLine);
+            && editedStartLine < _builtLineCount;
 
         _builtVersion = buffer.Version;
         _builtColumns = clampedCols;
         _builtWordWrap = wordWrap;
         _builtScrollEditorTables = scrollEditorTables;
 
-        if (canPatchSingleLine && TryPatchSingleLine(editedStartLine, buffer.Lines[editedStartLine], document, clampedCols, wordWrap))
+        if (canPatchSingleLine && TryPatchSingleLine(editedStartLine, buffer.Lines[editedStartLine], document, clampedCols, wordWrap, scrollEditorTables))
         {
             return;
         }
@@ -174,17 +174,40 @@ internal sealed class EditorWrapMap
         _builtLineCount = 0;
     }
 
-    private bool IsLineInTable(int lineIdx)
+    private EditorTableRegion? FindScrollableBlockAtLine(int lineIdx)
     {
-        for (int i = 0; i < _tables.Count; i++)
+        EditorTableRegion? found = BinarySearchRegion(0, _pipeTableCount, lineIdx);
+        if (found is not null)
         {
-            if (_tables[i].Lines.Contains(lineIdx))
+            return found;
+        }
+
+        return BinarySearchRegion(_pipeTableCount, _tables.Count, lineIdx);
+    }
+
+    private EditorTableRegion? BinarySearchRegion(int startInclusive, int endExclusive, int lineIdx)
+    {
+        int lo = startInclusive;
+        int hi = endExclusive - 1;
+        while (lo <= hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            EditorTableRegion region = _tables[mid];
+            if (lineIdx < region.Lines.StartLine)
             {
-                return true;
+                hi = mid - 1;
+            }
+            else if (lineIdx >= region.Lines.EndLine)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                return region;
             }
         }
 
-        return false;
+        return null;
     }
 
     private bool TryPatchSingleLine(
@@ -192,8 +215,15 @@ internal sealed class EditorWrapMap
         string line,
         IMarkdownDocument document,
         int clampedCols,
-        bool wordWrap)
+        bool wordWrap,
+        bool scrollEditorTables)
     {
+        EditorTableRegion? activeBlock = scrollEditorTables ? FindScrollableBlockAtLine(lineIdx) : null;
+        if (activeBlock is not null)
+        {
+            return TryPatchScrollableBlockLine(lineIdx, line, document, clampedCols, activeBlock);
+        }
+
         DocumentHighlight highlight = document.Highlight();
         ReadOnlyMemory<StyledSpan> spans = highlight.GetLineSpans(lineIdx);
         int firstVis = _lineToFirstVisualRow[lineIdx];
@@ -244,6 +274,75 @@ internal sealed class EditorWrapMap
         _rows.InsertRange(firstVis, replacement);
         _lineVisualRowCounts[lineIdx] = newRowCount;
         ShiftLineRowOffsetsAfter(lineIdx, newRowCount - oldRowCount);
+        return true;
+    }
+
+    private bool TryPatchScrollableBlockLine(
+        int lineIdx,
+        string line,
+        IMarkdownDocument document,
+        int clampedCols,
+        EditorTableRegion block)
+    {
+        if (!_tableRanges.TryGetValue(block.Id, out var range))
+        {
+            return false;
+        }
+
+        int firstVis = _lineToFirstVisualRow[lineIdx];
+        if (firstVis < 0 || firstVis >= _rows.Count)
+        {
+            return false;
+        }
+
+        WrappedEditorRow oldRow = _rows[firstVis];
+        if (oldRow.IsTableScrollbarRow || oldRow.TableId != block.Id)
+        {
+            return false;
+        }
+
+        int newLen = line.Length;
+        int maxCols = range.MaxContentColumns;
+        if (newLen > maxCols)
+        {
+            maxCols = newLen;
+        }
+        else if (oldRow.Length == maxCols && newLen < maxCols)
+        {
+            maxCols = newLen;
+            for (int r = range.FirstVisualRow; r <= range.LastContentVisualRow; r++)
+            {
+                if (r != firstVis)
+                {
+                    maxCols = Math.Max(maxCols, _rows[r].Length);
+                }
+            }
+        }
+
+        bool hadScrollbar = range.LastBlockVisualRow > range.LastContentVisualRow;
+        int visibleCols = Math.Max(8, clampedCols - 2);
+        bool needsScrollbar = maxCols > visibleCols;
+        if (hadScrollbar != needsScrollbar)
+        {
+            return false;
+        }
+
+        DocumentHighlight highlight = document.Highlight();
+        _rows[firstVis] = new WrappedEditorRow
+        {
+            LogicalLine = lineIdx,
+            StartColumn = 0,
+            Length = newLen,
+            IsFirstRowOfLine = true,
+            Spans = highlight.GetLineSpans(lineIdx),
+            TableId = block.Id,
+            IsTableScrollbarRow = false,
+        };
+        if (maxCols != range.MaxContentColumns)
+        {
+            _tableRanges[block.Id] = (range.FirstVisualRow, range.LastContentVisualRow, range.LastBlockVisualRow, maxCols);
+        }
+
         return true;
     }
 
@@ -301,25 +400,38 @@ internal sealed class EditorWrapMap
             _tables.Add(tables[i]);
         }
 
+        int pipeTableCount = _tables.Count;
+        _pipeTableCount = pipeTableCount;
+        AppendCodeFenceRegions(lines, pipeTableCount);
+        int totalBlockCount = _tables.Count;
+
         DocumentHighlight highlight = document.Highlight();
         ReadOnlySpan<StyledTextRow> hlRows = highlight.LineMemory.Span;
         bool useFastHl = hlRows.Length == lineCount;
 
         int tableIdx = 0;
-        int activeTableStartVisRow = 0;
-        int activeTableMaxCols = 0;
+        int fenceIdx = pipeTableCount;
+        int activeBlockStartVisRow = 0;
+        int activeBlockMaxCols = 0;
 
         for (int lineIdx = 0; lineIdx < lineCount; lineIdx++)
         {
             ReadOnlyMemory<StyledSpan> spans = useFastHl ? hlRows[lineIdx].Spans : highlight.GetLineSpans(lineIdx);
-            while (tableIdx < _tables.Count && _tables[tableIdx].Lines.EndLine <= lineIdx)
+            while (tableIdx < pipeTableCount && _tables[tableIdx].Lines.EndLine <= lineIdx)
             {
                 tableIdx++;
             }
 
-            EditorTableRegion? activeTable = tableIdx < _tables.Count && _tables[tableIdx].Lines.Contains(lineIdx)
+            while (fenceIdx < totalBlockCount && _tables[fenceIdx].Lines.EndLine <= lineIdx)
+            {
+                fenceIdx++;
+            }
+
+            EditorTableRegion? activeTable = tableIdx < pipeTableCount && _tables[tableIdx].Lines.Contains(lineIdx)
                 ? _tables[tableIdx]
-                : null;
+                : fenceIdx < totalBlockCount && _tables[fenceIdx].Lines.Contains(lineIdx)
+                    ? _tables[fenceIdx]
+                    : null;
 
             if (scrollEditorTables && activeTable is not null)
             {
@@ -327,12 +439,12 @@ internal sealed class EditorWrapMap
                 _lineToFirstVisualRow[lineIdx] = rowStartIdx;
                 if (lineIdx == activeTable.Lines.StartLine)
                 {
-                    activeTableStartVisRow = rowStartIdx;
-                    activeTableMaxCols = 0;
+                    activeBlockStartVisRow = rowStartIdx;
+                    activeBlockMaxCols = 0;
                 }
 
                 string line = lines[lineIdx];
-                activeTableMaxCols = Math.Max(activeTableMaxCols, line.Length);
+                activeBlockMaxCols = Math.Max(activeBlockMaxCols, line.Length);
                 _rows.Add(new WrappedEditorRow
                 {
                     LogicalLine = lineIdx,
@@ -348,7 +460,7 @@ internal sealed class EditorWrapMap
                 {
                     int lastContentVisRow = _rows.Count - 1;
                     int visibleCols = Math.Max(8, clampedCols - 2);
-                    if (activeTableMaxCols > visibleCols)
+                    if (activeBlockMaxCols > visibleCols)
                     {
                         _rows.Add(new WrappedEditorRow
                         {
@@ -363,8 +475,15 @@ internal sealed class EditorWrapMap
                     }
 
                     int lastBlockVisRow = _rows.Count - 1;
-                    _tableRanges[activeTable.Id] = (activeTableStartVisRow, lastContentVisRow, lastBlockVisRow, activeTableMaxCols);
-                    tableIdx++;
+                    _tableRanges[activeTable.Id] = (activeBlockStartVisRow, lastContentVisRow, lastBlockVisRow, activeBlockMaxCols);
+                    if (activeTable.IsCodeFence)
+                    {
+                        fenceIdx++;
+                    }
+                    else
+                    {
+                        tableIdx++;
+                    }
                 }
 
                 _lineVisualRowCounts[lineIdx] = _rows.Count - rowStartIdx;
@@ -471,6 +590,117 @@ internal sealed class EditorWrapMap
         }
 
         return built;
+    }
+
+    private void AppendCodeFenceRegions(IReadOnlyList<string> lines, int idStart)
+    {
+        int nextId = idStart;
+        int count = lines.Count;
+        int i = 0;
+        while (i < count)
+        {
+            if (TryMatchFenceOpen(lines[i].AsSpan(), out char marker, out int markerLen))
+            {
+                int start = i;
+                int end = i + 1;
+                while (end < count)
+                {
+                    if (IsFenceClose(lines[end].AsSpan(), marker, markerLen))
+                    {
+                        end++;
+                        break;
+                    }
+
+                    end++;
+                }
+
+                _tables.Add(new EditorTableRegion
+                {
+                    Id = new EditorTableId(nextId++),
+                    Lines = new LineRange(start, end),
+                    HeaderLine = start,
+                    DelimiterLine = start,
+                    NeedsFormatting = false,
+                    IsCodeFence = true,
+                });
+                i = end;
+                continue;
+            }
+
+            i++;
+        }
+    }
+
+    private static bool TryMatchFenceOpen(ReadOnlySpan<char> rawLine, out char marker, out int length)
+    {
+        marker = '\0';
+        length = 0;
+        ReadOnlySpan<char> trimmed = StripOptionalQuotePrefix(rawLine).TrimStart();
+        if (trimmed.Length < 3)
+        {
+            return false;
+        }
+
+        char ch = trimmed[0];
+        if (ch is not ('`' or '~'))
+        {
+            return false;
+        }
+
+        int n = 0;
+        while (n < trimmed.Length && trimmed[n] == ch)
+        {
+            n++;
+        }
+
+        if (n < 3)
+        {
+            return false;
+        }
+
+        if (ch == '`' && trimmed[n..].IndexOf('`') >= 0)
+        {
+            return false;
+        }
+
+        marker = ch;
+        length = n;
+        return true;
+    }
+
+    private static bool IsFenceClose(ReadOnlySpan<char> rawLine, char marker, int minLength)
+    {
+        ReadOnlySpan<char> trimmed = StripOptionalQuotePrefix(rawLine).Trim();
+        if (trimmed.Length < minLength)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < trimmed.Length; i++)
+        {
+            if (trimmed[i] != marker)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static ReadOnlySpan<char> StripOptionalQuotePrefix(ReadOnlySpan<char> line)
+    {
+        ReadOnlySpan<char> s = line;
+        while (true)
+        {
+            ReadOnlySpan<char> t = s.TrimStart();
+            if (t.Length > 0 && t[0] == '>')
+            {
+                s = t.Length > 1 && t[1] == ' ' ? t[2..] : t[1..];
+                continue;
+            }
+
+            return s;
+        }
     }
 
     private static int FindWrapTake(string line, int offset, int clampedCols)

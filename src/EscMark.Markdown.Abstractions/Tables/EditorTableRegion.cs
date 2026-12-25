@@ -24,4 +24,14 @@ public sealed class EditorTableRegion
     /// Zero-based logical line index of the table delimiter row.
     /// </summary>
     public required int DelimiterLine { get; init; }
+
+    /// <summary>
+    /// Whether formatting this table would change at least one source line.
+    /// </summary>
+    public bool NeedsFormatting { get; init; }
+
+    /// <summary>
+    /// Whether this scrollable editor block represents a fenced code block rather than a pipe table.
+    /// </summary>
+    public bool IsCodeFence { get; init; }
 }

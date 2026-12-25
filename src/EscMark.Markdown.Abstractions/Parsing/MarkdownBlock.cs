@@ -35,6 +35,11 @@ public abstract class MarkdownBlock
         /// Markdown heading level from 1 (largest) to 6 (smallest).
         /// </summary>
         public required byte Level { get; init; }
+
+        /// <summary>
+        /// Whether this heading should be horizontally centered within the preview content width.
+        /// </summary>
+        public bool Centered { get; init; }
     }
 
     /// <summary>
@@ -51,6 +56,11 @@ public abstract class MarkdownBlock
         /// Leading list marker width in character columns for hanging continuation indents.
         /// </summary>
         public required int ListMarkerWidth { get; init; }
+
+        /// <summary>
+        /// Whether wrapped lines of this block should be horizontally centered within the preview content width.
+        /// </summary>
+        public bool Centered { get; init; }
     }
 
     /// <summary>
@@ -123,5 +133,30 @@ public abstract class MarkdownBlock
         /// Hyperlink destination when the image is wrapped in a link, or <see langword="null"/> otherwise.
         /// </summary>
         public string? LinkTarget { get; init; }
+
+        /// <summary>
+        /// Optional dark-theme image source extracted from an HTML <c>&lt;picture&gt;</c> <c>prefers-color-scheme: dark</c> source.
+        /// </summary>
+        public string? DarkSource { get; init; }
+
+        /// <summary>
+        /// Optional light-theme image source extracted from an HTML <c>&lt;picture&gt;</c> <c>prefers-color-scheme: light</c> source.
+        /// </summary>
+        public string? LightSource { get; init; }
+
+        /// <summary>
+        /// Optional explicit display width hint in logical pixels (from HTML <c>width</c> attribute).
+        /// </summary>
+        public int? PreferredWidthPx { get; init; }
+
+        /// <summary>
+        /// Optional explicit display height hint in logical pixels (from HTML <c>height</c> attribute).
+        /// </summary>
+        public int? PreferredHeightPx { get; init; }
+
+        /// <summary>
+        /// Whether the image should be horizontally centered within the preview content width.
+        /// </summary>
+        public bool Centered { get; init; }
     }
 }

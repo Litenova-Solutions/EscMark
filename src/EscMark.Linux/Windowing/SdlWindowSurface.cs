@@ -3,8 +3,10 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using EscMark.Linux.Abstractions;
+using EscMark.Linux.Abstractions.Rendering;
 using EscMark.Linux.Imaging;
 using EscMark.Linux.Interop;
+using EscMark.Linux.Rendering;
 using EscMark.Linux.Typography;
 using EscMark.Workbench.Abstractions;
 using EscMark.Workbench.Abstractions.Input;
@@ -30,6 +32,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
     private GCHandle _selfHandle;
     private nint _window;
     private nint _renderer;
+    private IRenderTarget? _renderTarget;
     private uint _imageReadyEventType = SdlBindings.EventInvalid;
     private FontSet? _fonts;
     private GlyphAtlas? _atlas;
@@ -95,6 +98,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         _persistOnChanges = persistOnChanges && !hiddenForDump;
 
         InitializeSdl(hiddenForDump, useNativeWindowFrame, initialWidth, initialHeight, out string platformBackendName);
+        _renderTarget = new SdlRenderTarget(_renderer);
 
         _workbench = resolveWorkbench();
         _workbench.PlatformBackendName = platformBackendName;
@@ -109,11 +113,11 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
 
         PrebakedAtlas? prebaked = prebakedAtlasTask is not null ? prebakedAtlasTask.GetAwaiter().GetResult() : null;
         RebuildTypographyAndLayout(prebaked);
-        _imageTextureCache.DrainCompleted(_renderer);
+        _imageTextureCache.DrainCompleted(_renderTarget);
     }
 
-    /// <summary>Native SDL2 renderer handle.</summary>
-    public nint Renderer => _renderer;
+    /// <summary>Active SDL2 render target wrapper.</summary>
+    public IRenderTarget RenderTarget => _renderTarget ?? throw new InvalidOperationException("SDL render target is not initialized.");
 
     /// <summary>Active glyph, corner mask, and icon atlas.</summary>
     public GlyphAtlas? Atlas => _atlas;
@@ -129,12 +133,12 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
 
     /// <summary>Uploads any completed background image decodes on the main thread and returns whether a repaint is required.</summary>
     public bool DrainDecodedImages()
-        => !_disposed && _renderer != 0 && _imageTextureCache.DrainCompleted(_renderer);
+        => !_disposed && _renderTarget is not null && _imageTextureCache.DrainCompleted(_renderTarget);
 
     /// <summary>Waits for all in-flight image decodes to finish uploading on the main thread for headless frame dumps.</summary>
     /// <param name="timeout">Maximum duration to wait for background image decoding.</param>
     public bool WaitForPendingImages(TimeSpan timeout)
-        => !_disposed && _renderer != 0 && _imageTextureCache.WaitForPendingUploads(_renderer, timeout);
+        => !_disposed && _renderTarget is not null && _imageTextureCache.WaitForPendingUploads(_renderTarget, timeout);
 
     /// <summary>Scales a logical SDL coordinate to physical pixels.</summary>
     /// <param name="logicalCoord">Logical pointer coordinate.</param>
@@ -178,13 +182,13 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
             if (prebakedAtlas is not null && prebakedAtlas.Fonts.PixelSize == pixelSize)
             {
                 _fonts = prebakedAtlas.Fonts;
-                _atlas = new GlyphAtlas(_renderer, prebakedAtlas);
+                _atlas = new GlyphAtlas(RenderTarget, prebakedAtlas);
             }
             else
             {
                 prebakedAtlas?.Dispose();
                 _fonts = new FontSet(_fontFamily, pixelSize, new FontconfigResolver());
-                _atlas = new GlyphAtlas(_renderer, _fonts, new SdfIconRasterizer());
+                _atlas = new GlyphAtlas(RenderTarget, _fonts, new SdfIconRasterizer());
                 new FontPathCache().UpdateDpiScale(_fontFamily, nextScale);
             }
         }

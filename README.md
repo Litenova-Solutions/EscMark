@@ -26,7 +26,7 @@
 
 <br>
 
-EscMark ships as a 5.5 MiB standalone binary that opens in ~190-210 ms even on 1 MB Markdown files, pairing a live side-by-side editor and preview with syntax highlighting, local image viewing, formatted tables, and keyboard-first navigation.
+EscMark ships as a 5.6 MiB standalone binary that opens in ~20 ms on Wayland (and under 50 ms even on 1 MB Markdown files) using ~27 MiB RAM, pairing a live side-by-side editor and preview with syntax highlighting, local image viewing, formatted tables, and keyboard-first navigation.
 
 ![EscMark in Split Horizontal mode with Rider Dark Islands style, scaled headings, inline formatting, and live Markdown syntax highlighting](docs/screenshots/escmark-islands-dark.png)
 
@@ -51,32 +51,37 @@ EscMark ships as a 5.5 MiB standalone binary that opens in ~190-210 ms even on 1
 ## Features
 
 - **Flexible Layouts:** Switch between Preview, Split Horizontal, Split Vertical, and Editor views from the bottom status bar, `View` menu, or keyboard shortcuts, with draggable pane dividers and double-click 50/50 reset.
-- **Bidirectional Scroll and Selection Sync:** Scrolling in either pane keeps the opposite pane aligned (toggleable), and selecting text in Editor or Preview highlights the matching text live in the opposite pane.
+- **Direct Wayland SHM + SIMD Compositor (with X11 SDL2 Fallback):** Renders directly through `LiteWayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `wl_surface.frame` VSync pacing, and a hardware SIMD 2D compositor) for ~20 ms cold startup and ~27 MiB RAM on Wayland without flicker, falling back automatically to SDL2 on X11.
+- **Native Ahead-of-Time HTML Preview:** Renders common GitHub and Markdown HTML natively with zero browser engine and zero reflection, including `<div align="center">`, `<picture>` with dark/light `<source media="(prefers-color-scheme: ...)">` logo switching, `<img>` with `width`/`height`, clickable remote badge pills (`<a href><img alt></a>`), `<details>`/`<summary>`, `<table>`, headings, lists, blockquotes, `<hr>`, `<br>`, hidden `<!-- -->` comments, and inline `<strong>`, `<em>`, `<code>`, `<kbd>`, `<del>`, `<u>`, `<mark>`, `<sup>`, and `<sub>`.
+- **Bidirectional Scroll and Selection Sync:** Scrolling in either pane keeps the opposite pane aligned with proportional viewport anchoring (toggleable), and clicking, moving the caret, or selecting text in Editor or Preview highlights and reveals the matching text live in the opposite pane.
+- **Clean Content-Only Selection and Copy:** Dragging inside wrapped table cells stays scoped to the active cell; dragging across multiple cells or rows highlights only cell text and copies clean tab-separated values without box-drawing borders. Preview decorative chrome (code block frames, blockquote bars, horizontal rules, list bullets, task checkboxes, and alignment padding) is never highlighted or copied.
 - **Local Image Preview and Image Viewer:** Renders local PNG, JPEG, WebP, GIF, and BMP images asynchronously so text appears immediately without layout shift. Click any local image in Preview (or right-click linked images) to open the Image Viewer with cursor-anchored wheel zoom (`10%` to `1600%`), click-and-drag panning, Fit and `1:1` toggles, and Prev/Next navigation.
 - **Automatic Cursor Scrolling:** Moving the caret with arrows, `Home`, `End`, `PageUp`, `PageDown`, `Ctrl+Home`, `Ctrl+End`, Vim motions, or search jumps keeps the cursor visible in the active pane, including inside wide tables and code blocks.
-- **Syntax Highlighting:** Live highlighting in both Preview code blocks and the raw Markdown editor for C#, TypeScript, JavaScript, JSON, YAML, TOML, Diff, HTML/XML, Markdown, and other common languages.
-- **Markdown Tables:** Preview sizes columns proportionally so narrow columns stay readable beside wide text. Editor displays wide tables inside non-wrapping, horizontally scrollable blocks (toggleable via `View`, `Scrollable Tables`), with hover `Format` buttons and `Ctrl+Alt+L` pipe-table alignment.
-- **Fenced Code Blocks:** Bordered code blocks with subtle language labels, one-click Copy buttons with visual confirmation, and horizontal scrolling for wide lines.
+- **Syntax Highlighting:** Live zero-allocation highlighting in both Preview code blocks and the raw Markdown editor for 16 built-in languages: C#, TypeScript, JavaScript, Rust, Go, Python, SQL, Bash, CSS, Diff, JSON, YAML, TOML, HTML, XML, and Markdown.
+- **Scrollable Editor Blocks and Smart Table Formatting:** Preview sizes table columns proportionally so narrow columns stay readable beside wide prose. Editor renders both Markdown pipe tables and fenced code blocks as non-wrapping, horizontally scrollable framed boxes (toggleable via `View`, `Scrollable Blocks`) with O(1) incremental editing. The hover `Format` pill appears only on unaligned pipe tables and formats in place without losing scroll position (`Ctrl+Alt+L` aligns all tables).
+- **Fenced Code Blocks:** Bordered code blocks in Preview with subtle language labels, one-click Copy buttons with visual confirmation, and horizontal scrolling for wide lines.
 - **Themes and UI Styles:** Built-in JetBrains Rider Dark, Rider Light, Terminal Dark, and Terminal Light palettes, plus KDE Konsole `.colorscheme` and Windows Terminal `.json` support. Switch between `Flat`, `Classic TUI`, and `Islands` styles from the `View` menu or the bottom-left Theme/Style button.
 - **Workspace File Explorer and Search:** Sidebar with file count, open-file indicator, inline filter (`/`), fuzzy Quick File Finder (`Ctrl+P`), Link Picker (`o`), Find Bar (`Ctrl+F`) with Match Case (`Aa`), and workspace-scoped file creation, rename, move, and delete.
 - **Safe Editing:** Full undo/redo history, Vim Normal and Insert modes, `Alt+Drag` box selection, automatic reload on external disk changes, persisted preferences in `~/.config/escmark/settings.json`, and an Unsaved Changes prompt when closing or switching files.
 
+To try every feature and edge case interactively in one file (all 16 syntax highlighters, aligned vs. unaligned vs. wide tables, scrollable code fences, native HTML and dark/light `<picture>` switching, local images, non-selectable chrome, selection sync, and scroll anchoring), open `samples/kitchen-sink.md` in EscMark.
+
 ## Performance
 
-Measured on Linux x64 (Ubuntu 26.04, AMD Ryzen Threadripper PRO 5955WX, `.NET 11` Native AOT Release, stripped standalone binary `5.5 MiB`).
+Measured on Linux x64 (Ubuntu 26.04, AMD Ryzen Threadripper PRO 5955WX, `.NET 11` Native AOT Release, stripped standalone binary `5.6 MiB`).
 
 ### Application Footprint and Startup
 
-Measured end-to-end from process launch through SDL2 and FreeType initialization, document parsing, layout, and first rendered frame (`escmark <file> --style islands --theme rider-dark --dump-frame`), median of 15 headless (`SDL_VIDEODRIVER=dummy`) and 10 native desktop (Wayland) runs:
+Measured end-to-end from process launch through window creation, compositor configure, FreeType font loading, document parsing, layout, and first presented frame (`escmark <file> --no-settings --size 1440x900 --style islands --theme rider-dark --benchmark-first-frame`), median of 5 runs on a live Wayland desktop comparing the default direct Wayland SHM + SIMD backend (`LiteWayland`) against the SDL2 fallback (`--backend sdl2`):
 
-| Workload | Headless Startup | Desktop Startup | Peak RSS (Headless / Desktop) |
+| Workload | Wayland Direct (`--backend wayland`) | SDL2 Fallback (`--backend sdl2`) | Peak RSS (Wayland Direct / SDL2) |
 | --- | ---: | ---: | ---: |
-| `samples/kitchen-sink.md` (12 KB, 259 lines) | 122 ms | 192 ms | 62 MiB / 178 MiB |
-| `README.md` (13 KB + 5 `1840x1020` PNGs, waiting for visible image upload) | 148 ms | 239 ms | 76 MiB / 193 MiB |
-| Large Markdown file (260 KB, 6,048 lines) | 126 ms | 198 ms | 69 MiB / 185 MiB |
-| Very large Markdown file (1.0 MB, 24,195 lines) | 126 ms | 209 ms | 79 MiB / 195 MiB |
+| `samples/kitchen-sink.md` (12 KB, 259 lines) | 20.8 ms (min 19.1 ms) | 108.5 ms (min 85.2 ms) | 27.1 MiB / 91.5 MiB |
+| `README.md` (13 KB + 5 `1840x1020` PNGs) | 26.3 ms (min 22.2 ms) | 83.7 ms (min 76.9 ms) | 26.7 MiB / 92.5 MiB |
+| Large Markdown file (260 KB, 6,048 lines) | 28.6 ms (min 25.9 ms) | 91.4 ms (min 86.6 ms) | 36.7 MiB / 101.4 MiB |
+| Very large Markdown file (1.0 MB, 24,195 lines) | 48.2 ms (min 43.8 ms) | 98.6 ms (min 96.5 ms) | 62.0 MiB / 127.4 MiB |
 
-Startup measurements using `--dump-frame` include reading back the rendered frame and writing an uncompressed PPM image to disk. On warm starts, font paths are cached in `~/.cache/escmark/fonts.v1`, and document parsing, syntax highlighting, leading hero-image decoding, and glyph atlas rasterization overlap concurrently with SDL2 window and GPU context initialization.
+On Wayland desktops, EscMark bypasses SDL2 and Mesa OpenGL by talking directly to `libwayland-client`, `xdg-shell`, `wp_fractional_scale_v1`, `wp_viewporter`, `libxkbcommon`, and multi-buffered `wl_shm` with `wl_surface.frame` VSync pacing via the reusable `LiteWayland` library, cutting interactive startup latency by 2x-5x and peak RSS by 51%-71%. On X11 sessions (or with `--backend sdl2`), EscMark falls back automatically to SDL2. On warm starts, font paths are cached in `~/.cache/escmark/fonts.v1`, and document parsing, syntax highlighting, leading hero-image decoding, and glyph atlas rasterization overlap concurrently with compositor startup.
 
 ### Markdown Engine and Image Decoding
 
@@ -154,9 +159,9 @@ dotnet build -c Release
 
 ## Tech Stack and Architecture
 
-EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown parsing uses a custom zero-allocation, SIMD-accelerated CommonMark and GFM parser with zero NuGet dependencies, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`) with an optional `libwebp.so.7` fast path, and the Linux desktop host renders directly with SDL2, FreeType, and Fontconfig without a browser engine or managed UI toolkit.
+EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown parsing uses a custom zero-allocation, SIMD-accelerated CommonMark and GFM parser with zero NuGet dependencies, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`) with an optional `libwebp.so.7` fast path, and the Linux desktop host renders directly via `LiteWayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `libxkbcommon`, and a hardware SIMD 2D compositor) with automatic SDL2 fallback on X11, plus FreeType and Fontconfig without a browser engine or managed UI toolkit.
 
-The solution separates pure Markdown processing, UI-agnostic workbench state, and the Linux desktop host across five projects with strict inward dependencies:
+The solution separates pure Markdown processing, UI-agnostic workbench state, reusable Wayland windowing/rendering, and the Linux desktop host across seven projects with strict inward dependencies:
 
 | Project | Responsibility | Public Entry Point |
 |---|---|---|
@@ -164,7 +169,9 @@ The solution separates pure Markdown processing, UI-agnostic workbench state, an
 | `EscMark.Markdown` | Custom SIMD CommonMark/GFM parser, slab-allocated parallel layout strategies, `ILanguageTokenizer` syntax highlighters, O(1) incremental line highlighting, and GFM table formatting (zero NuGet dependencies) | `MarkdownDocumentFactory` |
 | `EscMark.Workbench.Abstractions` | Host-facing workbench contracts, scoped `WorkbenchCommand` unions, `InputEvent`/`HostEffect`, settings/theme ports, and 9 read-only `I*View` pane contracts | `IWorkbenchFactory`, `IWorkbench` |
 | `EscMark.Workbench` | Domain aggregates (`Workspace`, `OpenDocument`, `EditorPane`, `PreviewPane`, `FindBar`, `DialogOverlay`, `WorkbenchChrome`, `WorkbenchAppearance`, `WorkspaceLayout`), command handlers, and keyboard/pointer routers | `WorkbenchFactory` |
-| `EscMark.Linux` | Native AOT Linux desktop host using SDL2, FreeType, Fontconfig, pure-C# SIMD image codecs, GPU vertex batching, `ISurfaceStyle` strategies, and KDE Konsole theme discovery | `Program` |
+| `LiteWayland.Abstractions` | Reusable, EscMark-independent Wayland/2D surface contracts (`IWindowSurfaceFactory`, `IWindowSurface`, `ISurfaceCanvas`, `WindowEvent`, `WindowOptions`) with zero NuGet dependencies | `IWindowSurfaceFactory`, `IWindowSurface`, `ISurfaceCanvas` |
+| `LiteWayland` | Reusable Native AOT direct `libwayland-client` + `xdg-shell` + `wl_shm` + `libxkbcommon` host and SIMD BGRA8888 2D software compositor (zero NuGet dependencies) | `WaylandSurfaceFactory` |
+| `EscMark.Linux` | Native AOT Linux desktop host composing `LiteWayland` (Wayland SHM and headless offscreen) and SDL2 (X11 fallback) behind `IRenderTarget`, with FreeType, Fontconfig, pure-C# SIMD image codecs, `ISurfaceStyle` strategies, and KDE Konsole theme discovery | `Program` |
 
 ## CLI Usage
 
@@ -178,6 +185,7 @@ Options:
   --theme <name|path>             Built-in palette (rider, rider-light, terminal, terminal-light), Konsole .colorscheme, or WT .json
   --font <family>                 Monospace font family resolved via fontconfig
   --font-size <pt>                Base font size in points (8..36)
+  --backend <mode>                Display backend: auto, wayland, sdl2, or offscreen
   -v, --version                   Show application version
   -h, --help                      Show this help text
 ```
@@ -206,7 +214,7 @@ escmark samples/kitchen-sink.md --style classic --theme terminal-dark
 | `o` | Open document Link Picker (when browsing Preview) |
 | `[[` / `]]` | Jump to previous / next heading in Preview |
 | `Alt+Drag` | Rectangular box selection in Editor |
-| `Shift+Wheel` | Horizontal scroll over wide Preview code blocks or Editor table blocks |
+| `Shift+Wheel` | Horizontal scroll over wide Preview code blocks or Editor table and code blocks |
 | `Click image` | Open local image in Image Viewer (`Wheel` zoom, drag pan, `0` Fit, `1` 100%, `[`/`]` prev/next) |
 | `?` | Open Keyboard Shortcuts help dialog |
 

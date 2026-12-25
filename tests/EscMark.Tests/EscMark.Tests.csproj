@@ -21,5 +21,7 @@
     <ProjectReference Include="..\..\src\EscMark.Markdown\EscMark.Markdown.csproj" />
     <ProjectReference Include="..\..\src\EscMark.Workbench.Abstractions\EscMark.Workbench.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\EscMark.Workbench\EscMark.Workbench.csproj" />
+    <ProjectReference Include="..\..\src\LiteWayland.Abstractions\LiteWayland.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\LiteWayland\LiteWayland.csproj" />
   </ItemGroup>
 </Project>
