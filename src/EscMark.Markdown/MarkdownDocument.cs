@@ -11,7 +11,8 @@ using EscMark.Markdown.Tables;
 namespace EscMark.Markdown;
 
 /// <summary>
-/// Lazy aggregate root implementing <see cref="IMarkdownDocument"/> over either raw Markdown text or logical lines.
+/// Lazy aggregate root implementing <see cref="IMarkdownDocument"/> over either raw Markdown text or logical lines,
+/// supporting O(1) incremental line-edit highlight preservation.
 /// </summary>
 internal sealed class MarkdownDocument : IMarkdownDocument
 {
@@ -25,6 +26,7 @@ internal sealed class MarkdownDocument : IMarkdownDocument
     private ParsedMarkdown? _parsed;
     private IReadOnlyList<EditorTableRegion>? _tables;
     private DocumentHighlight? _highlight;
+    private ChunkedHighlightRows? _highlightRows;
     private DocumentLayout? _cachedLayout;
     private int _cachedMaxColumns;
     private bool _cachedUseScaledHeadings;
@@ -69,6 +71,30 @@ internal sealed class MarkdownDocument : IMarkdownDocument
         _tableFormatter = tableFormatter;
     }
 
+    private MarkdownDocument(
+        IReadOnlyList<string> sourceLines,
+        MarkdownParser parser,
+        LayoutComposer layoutComposer,
+        EditorMarkdownHighlighter editorHighlighter,
+        MarkdownTableFormatter tableFormatter,
+        ChunkedHighlightRows? highlightRows,
+        IReadOnlyList<EditorTableRegion>? tables)
+    {
+        _sourceLines = sourceLines;
+        _parser = parser;
+        _layoutComposer = layoutComposer;
+        _editorHighlighter = editorHighlighter;
+        _tableFormatter = tableFormatter;
+        _highlightRows = highlightRows;
+        _tables = tables;
+        if (highlightRows is not null)
+        {
+            _highlight = highlightRows.Count == 0
+                ? DocumentHighlight.Empty
+                : new DocumentHighlight { Lines = highlightRows };
+        }
+    }
+
     public string SourceText
     {
         get
@@ -106,7 +132,9 @@ internal sealed class MarkdownDocument : IMarkdownDocument
         {
             if (_tables is null)
             {
-                _tables = _tableFormatter.FindTables(SourceLines);
+                _tables = _sourceLines is not null
+                    ? _tableFormatter.FindTables(_sourceLines)
+                    : _tableFormatter.FindTables(_sourceText ?? string.Empty);
             }
 
             return _tables;
@@ -136,12 +164,27 @@ internal sealed class MarkdownDocument : IMarkdownDocument
     {
         if (_highlight is null)
         {
-            IReadOnlyList<string> lines = SourceLines;
-            _highlight = lines.Count == 0
+            ChunkedHighlightRows rows;
+            if (_sourceLines is not null)
+            {
+                rows = _sourceLines.Count == 0
+                    ? ChunkedHighlightRows.Empty
+                    : _editorHighlighter.HighlightDocument(_sourceLines);
+            }
+            else
+            {
+                string text = _sourceText ?? string.Empty;
+                rows = text.Length == 0
+                    ? ChunkedHighlightRows.Empty
+                    : _editorHighlighter.HighlightDocument(text);
+            }
+
+            _highlightRows = rows;
+            _highlight = rows.Count == 0
                 ? DocumentHighlight.Empty
                 : new DocumentHighlight
                 {
-                    Lines = _editorHighlighter.HighlightDocument(lines),
+                    Lines = rows,
                 };
         }
 
@@ -165,6 +208,42 @@ internal sealed class MarkdownDocument : IMarkdownDocument
         return TableFormatResult.Unchanged;
     }
 
+    public IMarkdownDocument WithLineEdit(
+        IReadOnlyList<string> updatedLines,
+        int startLine,
+        int oldLineCount,
+        int newLineCount,
+        bool mayAffectTables = true)
+    {
+        ArgumentNullException.ThrowIfNull(updatedLines);
+
+        ChunkedHighlightRows? nextRows = null;
+        if (_highlightRows is not null)
+        {
+            nextRows = _editorHighlighter.ApplyLineEdit(
+                updatedLines,
+                _highlightRows,
+                startLine,
+                oldLineCount,
+                newLineCount);
+        }
+
+        IReadOnlyList<EditorTableRegion>? preservedTables = null;
+        if (!mayAffectTables && oldLineCount == newLineCount && _tables is not null)
+        {
+            preservedTables = _tables;
+        }
+
+        return new MarkdownDocument(
+            updatedLines,
+            _parser,
+            _layoutComposer,
+            _editorHighlighter,
+            _tableFormatter,
+            nextRows,
+            preservedTables);
+    }
+
     private ParsedMarkdown GetParsed()
     {
         if (_parsed is null)
@@ -182,10 +261,23 @@ internal sealed class MarkdownDocument : IMarkdownDocument
             return [];
         }
 
-        List<string> lines = [];
-        foreach (ReadOnlySpan<char> line in text.AsSpan().EnumerateLines())
+        ReadOnlySpan<char> span = text.AsSpan();
+        int estimatedLines = Math.Max(16, text.Length / 40);
+        List<string> lines = new(estimatedLines);
+        int pos = 0;
+        while (pos <= span.Length)
         {
-            lines.Add(line.ToString());
+            int nl = span[pos..].IndexOf('\n');
+            if (nl < 0)
+            {
+                lines.Add(pos == 0 ? text : text[pos..]);
+                break;
+            }
+
+            int end = pos + nl;
+            int contentEnd = end > pos && span[end - 1] == '\r' ? end - 1 : end;
+            lines.Add(contentEnd == pos ? string.Empty : text[pos..contentEnd]);
+            pos = end + 1;
         }
 
         return lines;

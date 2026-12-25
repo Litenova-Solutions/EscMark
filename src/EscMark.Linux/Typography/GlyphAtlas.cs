@@ -1,54 +1,65 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using EscMark.Linux.Abstractions;
 using EscMark.Linux.Interop;
-using EscMark.Workbench.Abstractions.Settings;
 using EscMark.Workbench.Abstractions.Views.Chrome;
-using EscMark.Workbench.Abstractions.Views.Layout;
 
 namespace EscMark.Linux.Typography;
 
 /// <summary>
-/// Shelf-packed GPU <c>SDL_Texture</c> glyph, rounded-corner mask, and SDF icon cache with zero per-frame allocations.
+/// Shelf-packed GPU <c>SDL_Texture</c> glyph, rounded-corner mask, and SDF icon cache.
+/// Supports instant single-upload construction from an off-thread <see cref="PrebakedAtlas"/>.
 /// </summary>
 internal sealed unsafe class GlyphAtlas : IDisposable
 {
-    private const int AtlasSize = 2048;
+    private const int AtlasWidth = PrebakedAtlas.AtlasWidth;
+    private const int AtlasHeight = PrebakedAtlas.AtlasHeight;
 
     private readonly FontSet _fonts;
-    private readonly ISdfIconRasterizer _iconRasterizer;
-    private readonly CornerMaskRasterizer _cornerRasterizer;
-    private readonly ShelfPacker _packer = new(AtlasSize, padding: 1);
-    private readonly GlyphEntry[] _asciiCache = new GlyphEntry[Enum.GetValues<FontStyleVariant>().Length * 128];
-    private readonly byte[] _asciiCached = new byte[Enum.GetValues<FontStyleVariant>().Length * 128];
-    private readonly Dictionary<ulong, GlyphEntry> _cache = new(256);
-    private readonly GlyphEntry[] _icons = new GlyphEntry[Enum.GetValues<ChromeIcon>().Length];
+    private readonly ShelfPacker _packer;
+    private readonly GlyphEntry[] _asciiCache;
+    private readonly byte[] _asciiCached;
+    private readonly Dictionary<ulong, GlyphEntry> _cache;
+    private readonly GlyphEntry[] _icons;
     private uint[] _uploadBuffer = new uint[128 * 128];
     private bool _disposed;
 
     /// <summary>
-    /// Creates an atlas texture on <paramref name="renderer"/>, bakes anti-aliased rounded corner masks and icons, and pre-warms ASCII glyphs.
+    /// Creates an atlas texture on <paramref name="renderer"/>, baking corners, icons, and ASCII glyphs in a single upload.
     /// </summary>
-    /// <param name="renderer">Native SDL2 renderer handle.</param>
-    /// <param name="fonts">Loaded FreeType font set.</param>
-    /// <param name="iconRasterizer">Optional SDF icon rasterizer collaborator.</param>
-    /// <param name="cornerRasterizer">Optional corner mask rasterizer collaborator.</param>
     public GlyphAtlas(
         nint renderer,
         FontSet fonts,
         ISdfIconRasterizer? iconRasterizer = null,
         CornerMaskRasterizer? cornerRasterizer = null)
+        : this(renderer, PrebakedAtlas.BakeForFonts(fonts, iconRasterizer, cornerRasterizer))
     {
-        ArgumentNullException.ThrowIfNull(fonts);
-        _fonts = fonts;
-        _iconRasterizer = iconRasterizer ?? new SdfIconRasterizer();
-        _cornerRasterizer = cornerRasterizer ?? new CornerMaskRasterizer();
+    }
+
+    /// <summary>
+    /// Creates an atlas texture on <paramref name="renderer"/> from an already CPU-baked <see cref="PrebakedAtlas"/>
+    /// using a single <c>SDL_UpdateTexture</c> call.
+    /// </summary>
+    public GlyphAtlas(nint renderer, PrebakedAtlas prebaked)
+    {
+        ArgumentNullException.ThrowIfNull(prebaked);
+        _fonts = prebaked.Fonts;
+        _packer = prebaked.Packer;
+        _asciiCache = prebaked.AsciiCache;
+        _asciiCached = prebaked.AsciiCached;
+        _cache = prebaked.Cache;
+        _icons = prebaked.Icons;
+        IslandCornerFill = prebaked.IslandCornerFill;
+        IslandCornerStroke = prebaked.IslandCornerStroke;
+        PillCornerFill = prebaked.PillCornerFill;
+        PillCornerStroke = prebaked.PillCornerStroke;
 
         Texture = SdlBindings.CreateTexture(
             renderer,
             SdlBindings.PixelFormatArgb8888,
             SdlBindings.TextureAccessStatic,
-            AtlasSize,
-            AtlasSize);
+            AtlasWidth,
+            AtlasHeight);
 
         if (Texture == 0)
         {
@@ -57,12 +68,26 @@ internal sealed unsafe class GlyphAtlas : IDisposable
 
         SdlBindings.SetTextureBlendMode(Texture, SdlBindings.BlendModeBlend);
 
-        IslandCornerFill = BakeCornerMask(radius: 8, strokeOnly: false);
-        IslandCornerStroke = BakeCornerMask(radius: 8, strokeOnly: true);
-        PillCornerFill = BakeCornerMask(radius: 5, strokeOnly: false);
-        PillCornerStroke = BakeCornerMask(radius: 5, strokeOnly: true);
-        BakeAllIcons(WorkbenchMetrics.ComputeIconSizePx(fonts.CellHeightPx));
-        PrewarmAscii();
+        uint[]? staging = prebaked.DetachStagingPixels();
+        if (staging is not null)
+        {
+            try
+            {
+                if (prebaked.StagingMaxY > 0)
+                {
+                    int uploadH = Math.Min(AtlasHeight, prebaked.StagingMaxY + 1);
+                    SdlBindings.SdlRect rect = new() { X = 0, Y = 0, W = AtlasWidth, H = uploadH };
+                    fixed (uint* ptr = staging)
+                    {
+                        SdlBindings.UpdateTexture(Texture, &rect, ptr, AtlasWidth * 4);
+                    }
+                }
+            }
+            finally
+            {
+                ArrayPool<uint>.Shared.Return(staging);
+            }
+        }
     }
 
     /// <summary>Underlying SDL GPU texture handle.</summary>
@@ -84,15 +109,10 @@ internal sealed unsafe class GlyphAtlas : IDisposable
     public GlyphEntry PillCornerStroke { get; }
 
     /// <summary>Returns the pre-baked anti-aliased SDF icon quad for <paramref name="icon"/>.</summary>
-    /// <param name="icon">Icon identifier.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public GlyphEntry GetIcon(ChromeIcon icon) => _icons[(int)icon];
 
-    /// <summary>
-    /// Looks up or rasterizes <paramref name="codePoint"/> in <paramref name="variant"/>, using an O(1) flat ASCII cache.
-    /// </summary>
-    /// <param name="variant">Font face variant.</param>
-    /// <param name="codePoint">Unicode scalar value to look up.</param>
+    /// <summary>Looks up or rasterizes <paramref name="codePoint"/> in <paramref name="variant"/>, using an O(1) flat ASCII cache.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public GlyphEntry GetOrRasterize(FontStyleVariant variant, uint codePoint)
     {
@@ -130,47 +150,6 @@ internal sealed unsafe class GlyphAtlas : IDisposable
             SdlBindings.DestroyTexture(Texture);
             Texture = 0;
         }
-    }
-
-    private void PrewarmAscii()
-    {
-        for (uint ch = 33; ch <= 126; ch++)
-        {
-            GetOrRasterize(FontStyleVariant.Regular, ch);
-            GetOrRasterize(FontStyleVariant.Bold, ch);
-        }
-
-        for (uint ch = '0'; ch <= '9'; ch++)
-        {
-            GetOrRasterize(FontStyleVariant.Gutter, ch);
-        }
-    }
-
-    private void BakeAllIcons(int iconSize)
-    {
-        EnsureUploadCapacity(iconSize * iconSize);
-        for (int i = 0; i < _icons.Length; i++)
-        {
-            if (!_packer.TryAllocate(iconSize, iconSize, out int x, out int y))
-            {
-                continue;
-            }
-
-            _iconRasterizer.Rasterize((ChromeIcon)i, iconSize, _uploadBuffer);
-            _icons[i] = UploadRegion(x, y, iconSize, iconSize, bearingX: 0, bearingY: 0);
-        }
-    }
-
-    private GlyphEntry BakeCornerMask(int radius, bool strokeOnly)
-    {
-        EnsureUploadCapacity(radius * radius);
-        if (!_packer.TryAllocate(radius, radius, out int x, out int y))
-        {
-            return default;
-        }
-
-        _cornerRasterizer.Rasterize(radius, strokeOnly, _uploadBuffer);
-        return UploadRegion(x, y, radius, radius, bearingX: 0, bearingY: 0);
     }
 
     private GlyphEntry RasterizeAndCache(ulong key, FontStyleVariant variant, uint codePoint)
@@ -218,16 +197,19 @@ internal sealed unsafe class GlyphAtlas : IDisposable
     {
         int pitch = bitmap.Pitch;
         byte* srcBase = bitmap.Buffer;
-        for (int row = 0; row < height; row++)
+        fixed (uint* dstBase = _uploadBuffer)
         {
-            byte* srcRow = pitch >= 0
-                ? srcBase + (row * pitch)
-                : srcBase + ((height - 1 - row) * -pitch);
-            int dstOffset = row * width;
-
-            for (int col = 0; col < width; col++)
+            for (int row = 0; row < height; row++)
             {
-                _uploadBuffer[dstOffset + col] = ((uint)srcRow[col] << 24) | 0x00FFFFFFu;
+                byte* srcRow = pitch >= 0
+                    ? srcBase + (row * pitch)
+                    : srcBase + ((height - 1 - row) * -pitch);
+                uint* dstRow = dstBase + (row * width);
+
+                for (int col = 0; col < width; col++)
+                {
+                    dstRow[col] = ((uint)srcRow[col] << 24) | 0x00FFFFFFu;
+                }
             }
         }
     }
@@ -240,12 +222,13 @@ internal sealed unsafe class GlyphAtlas : IDisposable
             SdlBindings.UpdateTexture(Texture, &destRect, pixelsPtr, width * 4);
         }
 
-        float inv = 1f / AtlasSize;
+        const float invW = 1f / AtlasWidth;
+        const float invH = 1f / AtlasHeight;
         return new GlyphEntry(
-            x * inv,
-            y * inv,
-            (x + width) * inv,
-            (y + height) * inv,
+            x * invW,
+            y * invH,
+            (x + width) * invW,
+            (y + height) * invH,
             width,
             height,
             bearingX,

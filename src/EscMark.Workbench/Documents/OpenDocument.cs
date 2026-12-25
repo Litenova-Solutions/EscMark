@@ -128,13 +128,25 @@ internal sealed class OpenDocument : IOpenDocumentView
             UseScaledHeadings = useScaledHeadings,
         });
 
-    /// <summary>Records a buffer mutation and schedules debounced Preview relayout.</summary>
+    /// <summary>Records a buffer mutation, incrementally updates editor syntax highlighting, and schedules debounced Preview relayout.</summary>
     public void NotifyBufferEdited()
     {
         _pendingRecompileTimestamp = _timeProvider.GetTimestamp();
         if (_buffer is not null)
         {
-            MarkdownDocument = _markdownDocuments.Create(_buffer.Lines);
+            if (_buffer.LastEditStartLine >= 0)
+            {
+                MarkdownDocument = MarkdownDocument.WithLineEdit(
+                    _buffer.Lines,
+                    _buffer.LastEditStartLine,
+                    _buffer.LastEditOldLineCount,
+                    _buffer.LastEditNewLineCount,
+                    _buffer.LastEditMayAffectTables);
+            }
+            else
+            {
+                MarkdownDocument = _markdownDocuments.Create(_buffer.Lines);
+            }
         }
     }
 

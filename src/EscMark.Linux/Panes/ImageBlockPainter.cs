@@ -42,18 +42,47 @@ internal sealed class ImageBlockPainter
         int stroke = ctx.Style.GetBorderThicknessPx(cellW);
         RgbaColor borderColor = ctx.Style.GetFrameBorderColor(ctx.Palette);
 
-        for (int i = 0; i < images.Count; i++)
+        int padY = ctx.Layout.PanePaddingY;
+        int firstVisibleLine = Math.Max(0, preview.LineMetrics.FindLineAtY(preview.ScrollOffsetPx - padY - cellH) - 1);
+        int lastVisibleLine = preview.LineMetrics.FindLineAtY(preview.ScrollOffsetPx - padY + bodyRect.Height + cellH) + 1;
+
+        int lo = 0;
+        int hi = images.Count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (images[mid].VisualLineIndex < firstVisibleLine)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        for (int i = lo; i < images.Count; i++)
         {
             ImageRegion image = images[i];
+            if (image.VisualLineIndex > lastVisibleLine)
+            {
+                break;
+            }
+
             if (preview.ComputeImageBounds(image) is not { } bounds)
             {
                 continue;
             }
 
             PaneRect boxRect = bounds.BoxRect;
-            if (boxRect.Bottom < bodyRect.Y - cellH || boxRect.Y > bodyRect.Bottom + cellH)
+            if (boxRect.Bottom < bodyRect.Y - cellH)
             {
                 continue;
+            }
+
+            if (boxRect.Y > bodyRect.Bottom + cellH)
+            {
+                break;
             }
 
             using (ClipScope.Enter(ctx, bodyClip))

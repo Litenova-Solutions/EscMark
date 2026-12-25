@@ -133,11 +133,13 @@ public sealed class WorkbenchFactory : IWorkbenchFactory
     /// <param name="settings">Persisted workbench preferences.</param>
     /// <param name="initialThemeName">Optional initial active color theme name or path.</param>
     /// <param name="maxFileSizeBytes">Maximum allowed document size in bytes.</param>
+    /// <param name="deferInitialLayout">When <see langword="true"/>, skips initial placeholder layout until the host dispatches <see cref="Abstractions.Input.InputEvent.ViewportResized"/>.</param>
     public IWorkbench Open(
         string targetPath,
         WorkbenchSettings settings,
         string? initialThemeName = null,
-        long maxFileSizeBytes = WorkbenchMetrics.DefaultMaxFileSizeBytes)
+        long maxFileSizeBytes = WorkbenchMetrics.DefaultMaxFileSizeBytes,
+        bool deferInitialLayout = false)
         => new Workbench(
             targetPath,
             settings,
@@ -149,7 +151,8 @@ public sealed class WorkbenchFactory : IWorkbenchFactory
             _diagnostics,
             _timeProvider,
             _imageSizeReader,
-            maxFileSizeBytes);
+            maxFileSizeBytes,
+            deferInitialLayout);
 
     /// <summary>
     /// Assembles a complete 20-slot <see cref="ColorPalette"/> from terminal ANSI colors using EscMark's shared fallback colors and blend ratios.

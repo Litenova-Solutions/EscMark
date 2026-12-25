@@ -5,15 +5,15 @@ namespace EscMark.Markdown.Syntax;
 /// <summary>
 /// Output of highlighting a single line, pairing its styled spans with the resulting lexical state for the next line.
 /// </summary>
-internal sealed class HighlightedLine
+internal readonly struct HighlightedLine
 {
-    public static HighlightedLine Empty { get; } = new()
+    public static HighlightedLine Empty => new()
     {
-        Spans = [],
+        Spans = ReadOnlyMemory<StyledSpan>.Empty,
         NextState = SyntaxLineState.Initial,
     };
 
-    public required IReadOnlyList<StyledSpan> Spans { get; init; }
+    public required ReadOnlyMemory<StyledSpan> Spans { get; init; }
 
     public required SyntaxLineState NextState { get; init; }
 }

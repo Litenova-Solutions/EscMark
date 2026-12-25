@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Markdown.Styling;
@@ -5,17 +7,27 @@ using EscMark.Markdown.Styling;
 namespace EscMark.Markdown.Syntax;
 
 /// <summary>
-/// Zero-allocation stack cursor encapsulating line bounds, pending plain-text tracking, and token emission.
+/// Zero-allocation stack cursor encapsulating line bounds, pending plain-text tracking, and direct arena token emission.
 /// </summary>
 internal ref struct LineCursor
 {
+    private static readonly SearchValues<char> NumberChars =
+        SearchValues.Create("0123456789abcdefABCDEF._xXbBfFuUlLmM");
+
+    private static readonly SearchValues<char> IdentifierPartChars =
+        SearchValues.Create("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_");
+
+    public readonly ReadOnlyMemory<char> Source;
     public readonly ReadOnlySpan<char> Line;
+    public readonly int SourceOffsetBase;
     public int Position;
     public int PlainStart;
 
-    public LineCursor(ReadOnlySpan<char> line)
+    public LineCursor(ReadOnlyMemory<char> source, int sourceOffsetBase = -1)
     {
-        Line = line;
+        Source = source;
+        Line = source.Span;
+        SourceOffsetBase = sourceOffsetBase;
         Position = 0;
         PlainStart = 0;
     }
@@ -32,55 +44,69 @@ internal ref struct LineCursor
         return (uint)index < (uint)Line.Length ? Line[index] : null;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly bool StartsWith(ReadOnlySpan<char> value)
         => Remaining.StartsWith(value, StringComparison.Ordinal);
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Advance(int count = 1) => Position = Math.Min(Line.Length, Position + count);
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void SyncPlainStart() => PlainStart = Position;
 
-    public void FlushPlain(List<StyledSpan> spans)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void FlushPlain(SpanSlabArena arena, ref int mark)
     {
         if (Position > PlainStart)
         {
-            spans.Add(new StyledSpan(Line[PlainStart..Position].ToString(), SyntaxPalette.Plain));
+            Emit(arena, ref mark, PlainStart, Position, SyntaxPalette.Plain);
         }
 
         PlainStart = Position;
     }
 
-    public void Emit(List<StyledSpan> spans, int start, int end, TextStyle style)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public readonly void Emit(SpanSlabArena arena, ref int mark, int start, int end, TextStyle style)
     {
-        if (end > start)
+        int len = end - start;
+        if (len > 0)
         {
-            spans.Add(new StyledSpan(Line[start..end].ToString(), style));
+            SourceRange? range = SourceOffsetBase >= 0 ? new SourceRange(SourceOffsetBase + start, len) : null;
+            arena.Add(new StyledSpan(Source.Slice(start, len), style, null, range), ref mark);
         }
     }
 
-    public bool TryScanBlockCommentContinuation(List<StyledSpan> spans, bool inBlockComment)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public readonly void EmitLiteral(SpanSlabArena arena, ref int mark, string literal, int start, int len, TextStyle style)
+    {
+        SourceRange? range = SourceOffsetBase >= 0 ? new SourceRange(SourceOffsetBase + start, len) : null;
+        arena.Add(new StyledSpan(literal, style, null, range), ref mark);
+    }
+
+    public bool TryScanBlockCommentContinuation(SpanSlabArena arena, ref int mark, bool inBlockComment)
     {
         if (!inBlockComment)
         {
             return false;
         }
 
-        int endIdx = Remaining.IndexOf("*/");
+        int endIdx = Remaining.IndexOf("*/", StringComparison.Ordinal);
         if (endIdx < 0)
         {
-            Emit(spans, Position, Line.Length, SyntaxPalette.Comment);
+            Emit(arena, ref mark, Position, Line.Length, SyntaxPalette.Comment);
             Position = Line.Length;
             PlainStart = Position;
             return true;
         }
 
         int endPos = Position + endIdx + 2;
-        Emit(spans, Position, endPos, SyntaxPalette.Comment);
+        Emit(arena, ref mark, Position, endPos, SyntaxPalette.Comment);
         Position = endPos;
         PlainStart = Position;
         return false;
     }
 
-    public bool TryScanBlockCommentStart(List<StyledSpan> spans, out bool remainsOpen)
+    public bool TryScanBlockCommentStart(SpanSlabArena arena, ref int mark, out bool remainsOpen)
     {
         remainsOpen = false;
         if (Position + 1 >= Line.Length || Line[Position] != '/' || Line[Position + 1] != '*')
@@ -88,11 +114,11 @@ internal ref struct LineCursor
             return false;
         }
 
-        FlushPlain(spans);
-        int endIdx = Line[(Position + 2)..].IndexOf("*/");
+        FlushPlain(arena, ref mark);
+        int endIdx = Line[(Position + 2)..].IndexOf("*/", StringComparison.Ordinal);
         if (endIdx < 0)
         {
-            Emit(spans, Position, Line.Length, SyntaxPalette.Comment);
+            Emit(arena, ref mark, Position, Line.Length, SyntaxPalette.Comment);
             Position = Line.Length;
             PlainStart = Position;
             remainsOpen = true;
@@ -100,32 +126,42 @@ internal ref struct LineCursor
         }
 
         int endPos = Position + 2 + endIdx + 2;
-        Emit(spans, Position, endPos, SyntaxPalette.Comment);
+        Emit(arena, ref mark, Position, endPos, SyntaxPalette.Comment);
         Position = endPos;
         PlainStart = Position;
         return true;
     }
 
-    public void ScanEscapedString(List<StyledSpan> spans, char quote)
+    public void ScanEscapedString(SpanSlabArena arena, ref int mark, char quote)
     {
-        FlushPlain(spans);
+        FlushPlain(arena, ref mark);
         int segStart = Position;
         Position++;
 
         while (!IsEnd)
         {
-            if (Current == '\\' && Position + 1 < Line.Length)
+            int nextSpecial = Line[Position..].IndexOfAny(quote, '\\');
+            if (nextSpecial < 0)
             {
-                Emit(spans, segStart, Position, SyntaxPalette.String);
-                Emit(spans, Position, Position + 2, SyntaxPalette.Escape);
+                Emit(arena, ref mark, segStart, Line.Length, SyntaxPalette.String);
+                Position = Line.Length;
+                PlainStart = Position;
+                return;
+            }
+
+            Position += nextSpecial;
+            if (Line[Position] == '\\' && Position + 1 < Line.Length)
+            {
+                Emit(arena, ref mark, segStart, Position, SyntaxPalette.String);
+                Emit(arena, ref mark, Position, Position + 2, SyntaxPalette.Escape);
                 Position += 2;
                 segStart = Position;
                 continue;
             }
 
-            if (Current == quote)
+            if (Line[Position] == quote)
             {
-                Emit(spans, segStart, Position + 1, SyntaxPalette.String);
+                Emit(arena, ref mark, segStart, Position + 1, SyntaxPalette.String);
                 Position++;
                 PlainStart = Position;
                 return;
@@ -134,15 +170,22 @@ internal ref struct LineCursor
             Position++;
         }
 
-        Emit(spans, segStart, Line.Length, SyntaxPalette.String);
+        Emit(arena, ref mark, segStart, Line.Length, SyntaxPalette.String);
         PlainStart = Position;
     }
 
-    public int ScanQuotedEnd(int start, char quote)
+    public readonly int ScanQuotedEnd(int start, char quote)
     {
         int i = start + 1;
         while (i < Line.Length)
         {
+            int next = Line[i..].IndexOfAny(quote, '\\');
+            if (next < 0)
+            {
+                return Line.Length;
+            }
+
+            i += next;
             if (Line[i] == '\\' && i + 1 < Line.Length)
             {
                 i += 2;
@@ -160,26 +203,19 @@ internal ref struct LineCursor
         return Line.Length;
     }
 
-    public int ScanNumberEnd(int start)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public readonly int ScanNumberEnd(int start)
     {
-        int i = start;
-        while (i < Line.Length && (char.IsAsciiHexDigit(Line[i]) || Line[i] is '.' or '_' or 'x' or 'X' or 'b' or 'B' or 'f' or 'u' or 'l' or 'L' or 'm' or 'M'))
-        {
-            i++;
-        }
-
-        return i;
+        int rel = Line[start..].IndexOfAnyExcept(NumberChars);
+        return rel < 0 ? Line.Length : start + rel;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int ScanIdentifierEnd()
     {
         int start = Position;
-        Position++;
-        while (!IsEnd && IsIdentifierPart(Current))
-        {
-            Position++;
-        }
-
+        int rel = Line[(start + 1)..].IndexOfAnyExcept(IdentifierPartChars);
+        Position = rel < 0 ? Line.Length : start + 1 + rel;
         return start;
     }
 
@@ -231,6 +267,7 @@ internal ref struct LineCursor
         return afterGeneric < Line.Length && Line[afterGeneric] == '(';
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int SkipSpaces(ReadOnlySpan<char> line, int index)
     {
         int i = index;
@@ -242,8 +279,10 @@ internal ref struct LineCursor
         return i;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsIdentifierStart(char ch) => char.IsAsciiLetter(ch) || ch is '_' or '@';
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsIdentifierPart(char ch) => char.IsAsciiLetterOrDigit(ch) || ch == '_';
 
     public static bool EndsWithWord(ReadOnlySpan<char> text, ReadOnlySpan<char> word)
@@ -252,9 +291,9 @@ internal ref struct LineCursor
 
     public static bool HasLowerCase(ReadOnlySpan<char> word)
     {
-        foreach (char ch in word)
+        for (int i = 0; i < word.Length; i++)
         {
-            if (char.IsAsciiLetterLower(ch))
+            if (char.IsAsciiLetterLower(word[i]))
             {
                 return true;
             }

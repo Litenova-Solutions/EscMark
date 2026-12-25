@@ -6,17 +6,19 @@ using EscMark.Workbench.Layout;
 namespace EscMark.Workbench.Panes;
 
 /// <summary>
-/// Caches cumulative vertical offsets, line heights, and character cell widths for scaled Preview lines.
+/// Caches cumulative vertical offsets, line heights, and character cell widths for scaled Preview lines
+/// with reusable backing buffers and zero-allocation sorted region merging.
 /// </summary>
 internal sealed class PreviewLineMetrics : IPreviewLineMetrics
 {
     private int[] _lineTopsPx = [0];
     private int[] _lineCellWidthsPx = [];
+    private int _lineCount;
     private int _fallbackCellWidthPx = 10;
     private int _fallbackCellHeightPx = 20;
 
     /// <inheritdoc />
-    public int TotalHeightPx => _lineTopsPx.Length > 0 ? _lineTopsPx[^1] : 0;
+    public int TotalHeightPx => _lineTopsPx[_lineCount];
 
     /// <summary>Rebuilds cached line vertical offsets and character cell widths for the supplied layout.</summary>
     public void Rebuild(
@@ -37,32 +39,52 @@ internal sealed class PreviewLineMetrics : IPreviewLineMetrics
 
         imageResolver.ClearCache();
 
-        int count = layout.Lines.Count;
-        int[] tops = new int[count + 1];
-        int[] cellWidths = new int[count];
-        int baseH = Math.Max(8, geometry.CellHeightPx);
-        int baseW = Math.Max(1, geometry.CellWidthPx);
-        HashSet<int>? codeHeaders = null;
-        IReadOnlyList<CodeBlockRegion> codeBlocks = layout.CodeBlocks;
-        if (codeBlocks.Count > 0)
+        ReadOnlySpan<StyledLine> lineSpan = layout.LineSpan;
+        int count = lineSpan.Length > 0 ? lineSpan.Length : layout.Lines.Count;
+        bool useSpan = lineSpan.Length == count;
+
+        if (_lineTopsPx.Length < count + 1)
         {
-            codeHeaders = new HashSet<int>(codeBlocks.Count);
-            for (int i = 0; i < codeBlocks.Count; i++)
-            {
-                codeHeaders.Add(codeBlocks[i].Frame.HeaderLineIndex);
-            }
+            _lineTopsPx = new int[Math.Max(count + 1, _lineTopsPx.Length * 2)];
         }
 
-        Dictionary<int, int>? imageHeights = null;
-        IReadOnlyList<ImageRegion> images = layout.Images;
-        if (images.Count > 0)
+        if (_lineCellWidthsPx.Length < count)
         {
-            imageHeights = new Dictionary<int, int>(images.Count);
-            for (int i = 0; i < images.Count; i++)
+            _lineCellWidthsPx = new int[Math.Max(count, Math.Max(64, _lineCellWidthsPx.Length * 2))];
+        }
+
+        int[] tops = _lineTopsPx;
+        int[] cellWidths = _lineCellWidthsPx;
+        int baseH = Math.Max(8, geometry.CellHeightPx);
+        int baseW = Math.Max(1, geometry.CellWidthPx);
+
+        IReadOnlyList<CodeBlockRegion> codeBlocks = layout.CodeBlocks;
+        int codeBlockCount = codeBlocks.Count;
+        int codeIdx = 0;
+        int nextCodeHeader = codeBlockCount > 0 ? codeBlocks[0].Frame.HeaderLineIndex : -1;
+
+        IReadOnlyList<ImageRegion> images = layout.Images;
+        int imageCount = images.Count;
+        int imgIdx = 0;
+        int nextImgLine = imageCount > 0 ? images[0].VisualLineIndex : -1;
+
+        int y = 0;
+        for (int i = 0; i < count; i++)
+        {
+            tops[i] = y;
+            StyledLine line = useSpan ? lineSpan[i] : layout.Lines[i];
+            int lineH = ComputeLineHeight(in line, baseH, useScaledHeadings);
+
+            if (i == nextCodeHeader)
             {
-                ImageRegion image = images[i];
-                imageHeights[image.VisualLineIndex] = imageResolver.ComputeReservedHeightPx(
-                    image,
+                lineH = baseH + 4;
+                codeIdx++;
+                nextCodeHeader = codeIdx < codeBlockCount ? codeBlocks[codeIdx].Frame.HeaderLineIndex : -1;
+            }
+            else if (i == nextImgLine)
+            {
+                lineH = imageResolver.ComputeReservedHeightPx(
+                    images[imgIdx],
                     geometry,
                     activeFilePath,
                     workspaceRoot,
@@ -70,56 +92,40 @@ internal sealed class PreviewLineMetrics : IPreviewLineMetrics
                     viewMode,
                     sourceLineCount,
                     showLineNumbers);
-            }
-        }
-
-        int y = 0;
-
-        for (int i = 0; i < count; i++)
-        {
-            tops[i] = y;
-            StyledLine line = layout.Lines[i];
-            int lineH = ComputeLineHeight(line, baseH, useScaledHeadings);
-            if (codeHeaders is not null && codeHeaders.Contains(i))
-            {
-                lineH = baseH + 4;
-            }
-            else if (imageHeights is not null && imageHeights.TryGetValue(i, out int imageHeightPx))
-            {
-                lineH = imageHeightPx;
+                imgIdx++;
+                nextImgLine = imgIdx < imageCount ? images[imgIdx].VisualLineIndex : -1;
             }
 
             y += lineH;
-            cellWidths[i] = ComputeLineCellWidth(line, geometry, baseW, useScaledHeadings);
+            cellWidths[i] = ComputeLineCellWidth(in line, geometry, baseW, useScaledHeadings);
         }
 
         tops[count] = y;
-        _lineTopsPx = tops;
-        _lineCellWidthsPx = cellWidths;
+        _lineCount = count;
         _fallbackCellWidthPx = baseW;
         _fallbackCellHeightPx = baseH;
     }
 
     /// <inheritdoc />
     public int GetLineTopY(int lineIndex)
-        => lineIndex >= 0 && lineIndex < _lineTopsPx.Length ? _lineTopsPx[lineIndex] : TotalHeightPx;
+        => (uint)lineIndex <= (uint)_lineCount ? _lineTopsPx[lineIndex] : TotalHeightPx;
 
     /// <inheritdoc />
     public int GetLineHeight(int lineIndex)
-        => lineIndex >= 0 && lineIndex + 1 < _lineTopsPx.Length
+        => (uint)lineIndex < (uint)_lineCount
             ? _lineTopsPx[lineIndex + 1] - _lineTopsPx[lineIndex]
             : _fallbackCellHeightPx;
 
     /// <inheritdoc />
     public int GetLineCellWidth(int lineIndex)
-        => lineIndex >= 0 && lineIndex < _lineCellWidthsPx.Length
+        => (uint)lineIndex < (uint)_lineCount
             ? _lineCellWidthsPx[lineIndex]
             : _fallbackCellWidthPx;
 
     /// <inheritdoc />
     public int FindLineAtY(int contentY)
     {
-        int count = _lineTopsPx.Length - 1;
+        int count = _lineCount;
         if (count <= 0 || contentY <= 0)
         {
             return 0;
@@ -129,7 +135,7 @@ internal sealed class PreviewLineMetrics : IPreviewLineMetrics
         int hi = count - 1;
         while (lo < hi)
         {
-            int mid = lo + ((hi - lo) / 2);
+            int mid = lo + ((hi - lo) >> 1);
             if (_lineTopsPx[mid + 1] <= contentY)
             {
                 lo = mid + 1;
@@ -143,9 +149,9 @@ internal sealed class PreviewLineMetrics : IPreviewLineMetrics
         return lo;
     }
 
-    private static int ComputeLineHeight(StyledLine line, int baseH, bool useScaledHeadings)
+    private static int ComputeLineHeight(in StyledLine line, int baseH, bool useScaledHeadings)
     {
-        if (!useScaledHeadings)
+        if (!useScaledHeadings || line.HeadingLevel == 0)
         {
             return baseH;
         }
@@ -159,9 +165,9 @@ internal sealed class PreviewLineMetrics : IPreviewLineMetrics
         };
     }
 
-    private static int ComputeLineCellWidth(StyledLine line, WorkspaceLayout geometry, int baseW, bool useScaledHeadings)
+    private static int ComputeLineCellWidth(in StyledLine line, WorkspaceLayout geometry, int baseW, bool useScaledHeadings)
     {
-        if (!useScaledHeadings)
+        if (!useScaledHeadings || line.HeadingLevel == 0)
         {
             return baseW;
         }

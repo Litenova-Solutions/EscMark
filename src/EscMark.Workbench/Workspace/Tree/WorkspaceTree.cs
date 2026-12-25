@@ -208,16 +208,17 @@ internal sealed class WorkspaceTree
 
     internal void ExpandDirectory(string directoryPath) => _expandedDirs.Add(directoryPath);
 
-    private void ScanDirectory(string directory, int depth, bool includeInVisible)
+    private bool ScanDirectory(string directory, int depth, bool includeInVisible)
     {
         if (!TryReadDirectoryEntries(directory, out string[] subDirs, out string[] files))
         {
-            return;
+            return false;
         }
 
         bool hasFilter = !string.IsNullOrWhiteSpace(FilterQuery);
-        ScanSubdirectories(subDirs, depth, includeInVisible, hasFilter);
-        ScanFiles(files, depth, includeInVisible, hasFilter);
+        bool foundAny = ScanSubdirectories(subDirs, depth, includeInVisible, hasFilter);
+        foundAny |= ScanFiles(files, depth, includeInVisible, hasFilter);
+        return foundAny;
     }
 
     private bool TryReadDirectoryEntries(string directory, out string[] subDirs, out string[] files)
@@ -244,12 +245,13 @@ internal sealed class WorkspaceTree
         return false;
     }
 
-    private void ScanSubdirectories(string[] subDirs, int depth, bool includeInVisible, bool hasFilter)
+    private bool ScanSubdirectories(string[] subDirs, int depth, bool includeInVisible, bool hasFilter)
     {
+        bool foundAny = false;
         foreach (string subDir in subDirs)
         {
             string name = Path.GetFileName(subDir);
-            if (_fuzzyMatcher.IsIgnoredDirectory(name) || !_fuzzyMatcher.ContainsMarkdown(subDir))
+            if (_fuzzyMatcher.IsIgnoredDirectory(name))
             {
                 continue;
             }
@@ -269,16 +271,30 @@ internal sealed class WorkspaceTree
             }
 
             int beforeChildren = _visibleNodes.Count;
-            ScanDirectory(subDir, depth + 1, includeInVisible && expanded);
+            bool subHasMarkdown = ScanDirectory(subDir, depth + 1, includeInVisible && expanded);
+            if (!subHasMarkdown)
+            {
+                if (includeInVisible)
+                {
+                    _visibleNodes.RemoveAt(dirInsertIndex);
+                }
+
+                continue;
+            }
+
+            foundAny = true;
             if (hasFilter && includeInVisible && _visibleNodes.Count == beforeChildren && !name.Contains(FilterQuery, StringComparison.OrdinalIgnoreCase))
             {
                 _visibleNodes.RemoveAt(dirInsertIndex);
             }
         }
+
+        return foundAny;
     }
 
-    private void ScanFiles(string[] files, int depth, bool includeInVisible, bool hasFilter)
+    private bool ScanFiles(string[] files, int depth, bool includeInVisible, bool hasFilter)
     {
+        bool foundAny = false;
         foreach (string file in files)
         {
             if (!_fuzzyMatcher.IsMarkdownFile(file))
@@ -286,6 +302,7 @@ internal sealed class WorkspaceTree
                 continue;
             }
 
+            foundAny = true;
             FileEntryId id = new(file);
             _allMarkdownFiles.Add(id);
             string name = Path.GetFileName(file);
@@ -301,5 +318,7 @@ internal sealed class WorkspaceTree
                 });
             }
         }
+
+        return foundAny;
     }
 }

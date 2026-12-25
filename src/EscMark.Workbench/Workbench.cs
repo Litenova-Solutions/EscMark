@@ -57,7 +57,8 @@ internal sealed class Workbench : IWorkbench
         IDiagnosticSink diagnostics,
         TimeProvider timeProvider,
         IImageSizeReader imageSizeReader,
-        long maxFileSizeBytes = WorkbenchMetrics.DefaultMaxFileSizeBytes)
+        long maxFileSizeBytes = WorkbenchMetrics.DefaultMaxFileSizeBytes,
+        bool deferInitialLayout = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
         ArgumentNullException.ThrowIfNull(settings);
@@ -108,7 +109,7 @@ internal sealed class Workbench : IWorkbench
         _keyboard = new KeyboardRouter(this, timeProvider);
         _pointer = new PointerRouter(this);
 
-        InitializeTarget(fullPath, settings, fileSystem);
+        InitializeTarget(fullPath, settings, fileSystem, deferInitialLayout);
     }
 
     public Workspace.Workspace Workspace { get; }
@@ -264,8 +265,8 @@ internal sealed class Workbench : IWorkbench
 
     public void OnEditorMutated()
     {
-        Editor.EnsureWrapUpdated();
         Document.NotifyBufferEdited();
+        Editor.EnsureWrapUpdated();
         Editor.EnsureCursorVisible();
         if (Appearance.SyncScroll) ScrollSync.SyncPreviewToEditor();
         EmitWindowTitle();
@@ -273,6 +274,9 @@ internal sealed class Workbench : IWorkbench
     }
 
     public void OpenFile(FileEntryId fileId, bool revealInTree = false)
+        => OpenFileInternal(fileId, revealInTree, deferLayout: false);
+
+    private void OpenFileInternal(FileEntryId fileId, bool revealInTree, bool deferLayout)
     {
         DocumentLoadResult result = Workspace.LoadDocument(fileId);
         if (result is not DocumentLoadResult.Loaded loaded) { ReportLoadFailure(result); return; }
@@ -282,15 +286,16 @@ internal sealed class Workbench : IWorkbench
         Preview.ResetScroll();
         Editor.ResetScroll();
         Editor.SyncedSelectionFromPreview = null;
-        Document.Rewrap(GetPreviewWrapColumns(), Appearance.UseScaledHeadings);
-        OnPreviewLayoutChanged();
 
         if (revealInTree) Workspace.RevealFile(fileId);
         Chrome.SetFocus(Appearance.ViewMode == ViewMode.Preview ? PaneFocus.Preview : PaneFocus.Editor);
         Chrome.SetMode(IsEditing ? SessionMode.EditNormal : SessionMode.Browse);
         SetStatus($"Opened {displayPath}");
         EmitWindowTitle();
-        RewrapAndRebuildLayout();
+        if (!deferLayout)
+        {
+            RewrapAndRebuildLayout();
+        }
     }
 
     public void RequestOpenFile(FileEntryId fileId, bool revealInTree = false)
@@ -373,7 +378,11 @@ internal sealed class Workbench : IWorkbench
     public void OnPreviewLayoutChanged()
     {
         Preview.RebuildMetrics();
-        Editor.EnsureWrapUpdated();
+        if (Layout.EditorRect.IsVisible || Appearance.ViewMode != ViewMode.Preview)
+        {
+            Editor.EnsureWrapUpdated();
+        }
+
         SyncPreviewSelectionToEditor();
         ClampAllScrolls();
         if (FindBar.IsOpen || FindBar.IsActive) FindBar.Recompute(Document.Layout, Document.Buffer);
@@ -742,7 +751,7 @@ internal sealed class Workbench : IWorkbench
         }
     }
 
-    private void InitializeTarget(string fullPath, WorkbenchSettings settings, IFileSystem fileSystem)
+    private void InitializeTarget(string fullPath, WorkbenchSettings settings, IFileSystem fileSystem, bool deferInitialLayout)
     {
         Workspace.StartWatching();
         if (fileSystem.FileExists(fullPath))
@@ -750,8 +759,7 @@ internal sealed class Workbench : IWorkbench
             Appearance.Display.ShowFileTree = settings.ShowFileTree;
             Appearance.Display.ViewMode = settings.ViewMode;
             Chrome.SetFocus(Appearance.ViewMode == ViewMode.Preview ? PaneFocus.Preview : PaneFocus.Editor);
-            OpenFile(new FileEntryId(fullPath));
-            Workspace.RevealFile(new FileEntryId(fullPath));
+            OpenFileInternal(new FileEntryId(fullPath), revealInTree: true, deferLayout: deferInitialLayout);
         }
         else
         {
@@ -759,9 +767,12 @@ internal sealed class Workbench : IWorkbench
             Appearance.Display.ViewMode = ViewMode.Preview;
             Chrome.SetFocus(PaneFocus.FileTree);
             EmitWindowTitle();
+            if (!deferInitialLayout)
+            {
+                RewrapAndRebuildLayout();
+            }
         }
 
-        RewrapAndRebuildLayout();
         EmitPersistSettings();
         IsRepaintRequired = true;
     }

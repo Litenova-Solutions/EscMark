@@ -1,143 +1,299 @@
 using System.Runtime.CompilerServices;
+using EscMark.Markdown.Abstractions.Layout;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Styling;
+using EscMark.Markdown.Styling;
 
 namespace EscMark.Markdown.Layout;
 
 /// <summary>
-/// Word-wraps styled span sequences across first-line and continuation column widths with zero unnecessary allocations.
+/// Word-wraps styled span sequences directly into a <see cref="SpanSlabArena"/> without allocating strings or per-line lists.
 /// </summary>
 internal sealed class SpanWordWrapper
 {
-    internal static int Measure(IReadOnlyList<StyledSpan> spans)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int Measure(ReadOnlySpan<StyledSpan> spans)
     {
         int width = 0;
-        for (int i = 0; i < spans.Count; i++)
+        for (int i = 0; i < spans.Length; i++)
         {
-            width += spans[i].Text.Length;
+            width += spans[i].Length;
         }
 
         return width;
     }
 
-    internal List<List<StyledSpan>> Wrap(IReadOnlyList<StyledSpan> spans, int firstLineWidth, int continuationWidth)
+    /// <summary>
+    /// Wraps <paramref name="spansMemory"/> and emits finalized <see cref="StyledLine"/> entries directly into <paramref name="output"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal void WrapIntoLines(
+        ReadOnlyMemory<StyledSpan> spansMemory,
+        int firstLineWidth,
+        int continuationWidth,
+        int blockquoteDepth,
+        int listMarkerWidth,
+        int sourceOffset,
+        int? sourceLine,
+        byte headingLevel,
+        bool bottomRuleOnLastLine,
+        LayoutContext context,
+        List<StyledLine> output)
     {
-        if (spans.Count == 0)
+        ReadOnlySpan<StyledSpan> spans = spansMemory.Span;
+        if (spans.Length == 0)
         {
-            return [[]];
+            ReadOnlyMemory<StyledSpan> emptySpans = context.BuildBlockquoteOnlySpans(blockquoteDepth);
+            output.Add(new StyledLine(emptySpans, sourceOffset, headingLevel, sourceLine, hasBottomRule: bottomRuleOnLastLine));
+            return;
         }
 
         int totalLength = Measure(spans);
         if (totalLength <= firstLineWidth)
         {
-            return [CloneSpans(spans)];
+            ReadOnlyMemory<StyledSpan> lineSpans;
+            if (blockquoteDepth == 0)
+            {
+                lineSpans = spansMemory;
+            }
+            else
+            {
+                int mark = context.Arena.Begin();
+                context.AppendBlockquoteBars(ref mark, blockquoteDepth);
+                context.Arena.AddRange(spans, ref mark);
+                lineSpans = context.Arena.Commit(mark);
+            }
+
+            output.Add(new StyledLine(lineSpans, sourceOffset, headingLevel, sourceLine, hasBottomRule: bottomRuleOnLastLine));
+            return;
         }
 
-        WrapState state = new(firstLineWidth, continuationWidth, totalLength);
-        for (int i = 0; i < spans.Count; i++)
+        int firstOutputIdx = output.Count;
+        DirectLineSink sink = new(
+            firstLineWidth,
+            continuationWidth,
+            blockquoteDepth,
+            listMarkerWidth,
+            sourceOffset,
+            sourceLine,
+            headingLevel,
+            context,
+            output);
+
+        for (int i = 0; i < spans.Length; i++)
         {
-            WrapSpan(spans[i], state);
+            WrapSpanDirect(spans[i], ref sink);
         }
 
-        state.Finish();
-        return state.Lines;
+        sink.Finish();
+
+        if (bottomRuleOnLastLine && output.Count > firstOutputIdx)
+        {
+            int lastIdx = output.Count - 1;
+            StyledLine last = output[lastIdx];
+            output[lastIdx] = new StyledLine(
+                last.Spans,
+                last.SourceOffset,
+                last.HeadingLevel,
+                last.SourceLineNumber,
+                hasBottomRule: true);
+        }
     }
 
-    private static void WrapSpan(StyledSpan span, WrapState state)
+    /// <summary>
+    /// Wraps cell spans into a caller-owned slice list backed by <paramref name="arena"/> (used for table cell layout).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal int WrapCell(
+        ReadOnlyMemory<StyledSpan> spansMemory,
+        int columnWidth,
+        SpanSlabArena arena,
+        List<ReadOnlyMemory<StyledSpan>> destination)
     {
-        string fullText = span.Text;
-        if (fullText.Length == 0)
+        int startCount = destination.Count;
+        ReadOnlySpan<StyledSpan> spans = spansMemory.Span;
+        if (spans.Length == 0)
+        {
+            destination.Add(ReadOnlyMemory<StyledSpan>.Empty);
+            return 1;
+        }
+
+        int totalLength = Measure(spans);
+        if (totalLength <= columnWidth)
+        {
+            destination.Add(spansMemory);
+            return 1;
+        }
+
+        CellLineSink sink = new(columnWidth, arena, destination);
+        for (int i = 0; i < spans.Length; i++)
+        {
+            WrapSpanCell(spans[i], ref sink);
+        }
+
+        sink.Finish();
+        return destination.Count - startCount;
+    }
+
+    private static void WrapSpanDirect(in StyledSpan span, ref DirectLineSink sink)
+    {
+        ReadOnlySpan<char> fullText = span.TextSpan;
+        if (fullText.IsEmpty)
         {
             return;
         }
 
-        bool leadingSpaceOnContinuation = state.CurrentWidth == 0 && state.Lines.Count > 0 && fullText[0] == ' ';
-        if (state.CurrentWidth + fullText.Length <= state.Limit && !leadingSpaceOnContinuation)
+        bool leadingSpaceOnContinuation = sink.CurrentWidth == 0 && sink.LineIndex > 0 && fullText[0] == ' ';
+        if (sink.CurrentWidth + fullText.Length <= sink.Limit && !leadingSpaceOnContinuation)
         {
-            state.CurrentLine.Add(span);
-            state.CurrentWidth += fullText.Length;
+            sink.AddSpan(in span);
+            sink.CurrentWidth += fullText.Length;
             return;
         }
 
-        WrapTokens(span, fullText.AsSpan(), state);
-    }
-
-    private static void WrapTokens(StyledSpan span, ReadOnlySpan<char> text, WrapState state)
-    {
         int pos = 0;
-        int? runStart = null;
+        int runStart = -1;
         int runEnd = 0;
 
-        while (pos < text.Length)
+        while (pos < fullText.Length)
         {
-            ReadNextToken(text, ref pos, out int tokenStart, out int tokenEnd, out bool isSpaceRun);
+            ReadNextToken(fullText, ref pos, out int tokenStart, out int tokenEnd, out bool isSpaceRun);
             int tokenLength = tokenEnd - tokenStart;
 
-            if (isSpaceRun && state.CurrentWidth == 0 && state.Lines.Count > 0)
+            if (isSpaceRun && sink.CurrentWidth == 0 && sink.LineIndex > 0)
             {
                 continue;
             }
 
-            if (state.CurrentWidth + tokenLength <= state.Limit)
+            if (sink.CurrentWidth + tokenLength <= sink.Limit)
             {
-                runStart ??= tokenStart;
+                if (runStart < 0)
+                {
+                    runStart = tokenStart;
+                }
+
                 runEnd = tokenEnd;
-                state.CurrentWidth += tokenLength;
+                sink.CurrentWidth += tokenLength;
                 continue;
             }
 
-            FlushRun(span, ref runStart, runEnd, state.CurrentLine);
-            HandleOverflowToken(span, tokenStart, tokenLength, isSpaceRun, ref runStart, ref runEnd, state);
-        }
+            FlushRunDirect(in span, ref runStart, runEnd, ref sink);
 
-        FlushRun(span, ref runStart, runEnd, state.CurrentLine);
-    }
-
-    private static void HandleOverflowToken(
-        StyledSpan span,
-        int tokenStart,
-        int tokenLength,
-        bool isSpaceRun,
-        ref int? runStart,
-        ref int runEnd,
-        WrapState state)
-    {
-        if (isSpaceRun)
-        {
-            state.StartNewLine();
-            return;
-        }
-
-        if (state.CurrentWidth > 0 && tokenLength <= state.ContinuationWidth)
-        {
-            state.StartNewLine();
-            runStart = tokenStart;
-            runEnd = tokenStart + tokenLength;
-            state.CurrentWidth = tokenLength;
-            return;
-        }
-
-        SplitLongToken(span, tokenStart, tokenLength, state);
-    }
-
-    private static void SplitLongToken(StyledSpan span, int tokenStart, int tokenLength, WrapState state)
-    {
-        int offset = 0;
-        while (offset < tokenLength)
-        {
-            int remaining = state.Limit - state.CurrentWidth;
-            if (remaining <= 0)
+            if (isSpaceRun)
             {
-                state.StartNewLine();
-                remaining = state.Limit;
+                sink.StartNewLine();
+                continue;
             }
 
-            int take = Math.Min(remaining, tokenLength - offset);
-            EmitSlice(state.CurrentLine, span, tokenStart + offset, take);
-            state.CurrentWidth += take;
-            offset += take;
+            if (sink.CurrentWidth > 0 && tokenLength <= sink.ContinuationWidth)
+            {
+                sink.StartNewLine();
+                runStart = tokenStart;
+                runEnd = tokenStart + tokenLength;
+                sink.CurrentWidth = tokenLength;
+                continue;
+            }
+
+            int offset = 0;
+            while (offset < tokenLength)
+            {
+                int remaining = sink.Limit - sink.CurrentWidth;
+                if (remaining <= 0)
+                {
+                    sink.StartNewLine();
+                    remaining = sink.Limit;
+                }
+
+                int take = Math.Min(remaining, tokenLength - offset);
+                EmitSliceDirect(in span, tokenStart + offset, take, ref sink);
+                sink.CurrentWidth += take;
+                offset += take;
+            }
         }
+
+        FlushRunDirect(in span, ref runStart, runEnd, ref sink);
     }
 
+    private static void WrapSpanCell(in StyledSpan span, ref CellLineSink sink)
+    {
+        ReadOnlySpan<char> fullText = span.TextSpan;
+        if (fullText.IsEmpty)
+        {
+            return;
+        }
+
+        bool leadingSpaceOnContinuation = sink.CurrentWidth == 0 && sink.LineIndex > 0 && fullText[0] == ' ';
+        if (sink.CurrentWidth + fullText.Length <= sink.Limit && !leadingSpaceOnContinuation)
+        {
+            sink.AddSpan(in span);
+            sink.CurrentWidth += fullText.Length;
+            return;
+        }
+
+        int pos = 0;
+        int runStart = -1;
+        int runEnd = 0;
+
+        while (pos < fullText.Length)
+        {
+            ReadNextToken(fullText, ref pos, out int tokenStart, out int tokenEnd, out bool isSpaceRun);
+            int tokenLength = tokenEnd - tokenStart;
+
+            if (isSpaceRun && sink.CurrentWidth == 0 && sink.LineIndex > 0)
+            {
+                continue;
+            }
+
+            if (sink.CurrentWidth + tokenLength <= sink.Limit)
+            {
+                if (runStart < 0)
+                {
+                    runStart = tokenStart;
+                }
+
+                runEnd = tokenEnd;
+                sink.CurrentWidth += tokenLength;
+                continue;
+            }
+
+            FlushRunCell(in span, ref runStart, runEnd, ref sink);
+
+            if (isSpaceRun)
+            {
+                sink.StartNewLine();
+                continue;
+            }
+
+            if (sink.CurrentWidth > 0 && tokenLength <= sink.Limit)
+            {
+                sink.StartNewLine();
+                runStart = tokenStart;
+                runEnd = tokenStart + tokenLength;
+                sink.CurrentWidth = tokenLength;
+                continue;
+            }
+
+            int offset = 0;
+            while (offset < tokenLength)
+            {
+                int remaining = sink.Limit - sink.CurrentWidth;
+                if (remaining <= 0)
+                {
+                    sink.StartNewLine();
+                    remaining = sink.Limit;
+                }
+
+                int take = Math.Min(remaining, tokenLength - offset);
+                EmitSliceCell(in span, tokenStart + offset, take, ref sink);
+                sink.CurrentWidth += take;
+                offset += take;
+            }
+        }
+
+        FlushRunCell(in span, ref runStart, runEnd, ref sink);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void ReadNextToken(
         ReadOnlySpan<char> text,
         ref int pos,
@@ -167,70 +323,115 @@ internal sealed class SpanWordWrapper
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void FlushRun(StyledSpan span, ref int? runStart, int runEnd, List<StyledSpan> line)
+    private static void FlushRunDirect(in StyledSpan span, ref int runStart, int runEnd, ref DirectLineSink sink)
     {
-        if (runStart is { } start)
+        if (runStart >= 0)
         {
-            EmitSlice(line, span, start, runEnd - start);
-            runStart = null;
+            EmitSliceDirect(in span, runStart, runEnd - runStart, ref sink);
+            runStart = -1;
         }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void EmitSlice(List<StyledSpan> line, StyledSpan span, int localStart, int localLength)
+    private static void EmitSliceDirect(in StyledSpan span, int localStart, int localLength, ref DirectLineSink sink)
     {
         if (localLength <= 0)
         {
             return;
         }
 
-        if (localStart == 0 && localLength == span.Text.Length)
+        if (localStart == 0 && localLength == span.Length)
         {
-            line.Add(span);
+            sink.AddSpan(in span);
             return;
         }
 
-        SourceRange? src = SliceSourceRange(span, localStart, localLength);
-        line.Add(new StyledSpan(span.Text.Substring(localStart, localLength), span.Style, span.LinkTarget, src));
+        SourceRange? src = SliceSourceRange(in span, localStart, localLength);
+        sink.AddSpan(span.Slice(localStart, localLength, src));
     }
 
-    private static SourceRange? SliceSourceRange(StyledSpan span, int localOffset, int localLength)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void FlushRunCell(in StyledSpan span, ref int runStart, int runEnd, ref CellLineSink sink)
+    {
+        if (runStart >= 0)
+        {
+            EmitSliceCell(in span, runStart, runEnd - runStart, ref sink);
+            runStart = -1;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void EmitSliceCell(in StyledSpan span, int localStart, int localLength, ref CellLineSink sink)
+    {
+        if (localLength <= 0)
+        {
+            return;
+        }
+
+        if (localStart == 0 && localLength == span.Length)
+        {
+            sink.AddSpan(in span);
+            return;
+        }
+
+        SourceRange? src = SliceSourceRange(in span, localStart, localLength);
+        sink.AddSpan(span.Slice(localStart, localLength, src));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static SourceRange? SliceSourceRange(in StyledSpan span, int localOffset, int localLength)
     {
         if (span.Source is not { Length: > 0 } source || localLength <= 0)
         {
             return null;
         }
 
-        if (source.Length == span.Text.Length)
+        if (source.Length == span.Length)
         {
             return new SourceRange(source.Start + localOffset, localLength);
         }
 
-        int textLen = Math.Max(1, span.Text.Length);
+        int textLen = Math.Max(1, span.Length);
         int relStart = (localOffset * source.Length) / textLen;
         int relEnd = ((localOffset + localLength) * source.Length) / textLen;
         return new SourceRange(source.Start + relStart, Math.Max(1, relEnd - relStart));
     }
 
-    private static List<StyledSpan> CloneSpans(IReadOnlyList<StyledSpan> spans)
+    private ref struct DirectLineSink
     {
-        List<StyledSpan> copy = new(spans.Count);
-        for (int i = 0; i < spans.Count; i++)
-        {
-            copy.Add(spans[i]);
-        }
+        private readonly LayoutContext _context;
+        private readonly List<StyledLine> _output;
+        private readonly int _blockquoteDepth;
+        private readonly int _listMarkerWidth;
+        private readonly int _sourceOffset;
+        private readonly int? _sourceLine;
+        private readonly byte _headingLevel;
+        private int _mark;
 
-        return copy;
-    }
-
-    private sealed class WrapState
-    {
-        public WrapState(int firstLineWidth, int continuationWidth, int totalLength)
+        public DirectLineSink(
+            int firstLineWidth,
+            int continuationWidth,
+            int blockquoteDepth,
+            int listMarkerWidth,
+            int sourceOffset,
+            int? sourceLine,
+            byte headingLevel,
+            LayoutContext context,
+            List<StyledLine> output)
         {
+            _context = context;
+            _output = output;
+            _blockquoteDepth = blockquoteDepth;
+            _listMarkerWidth = listMarkerWidth;
+            _sourceOffset = sourceOffset;
+            _sourceLine = sourceLine;
+            _headingLevel = headingLevel;
             ContinuationWidth = continuationWidth;
             Limit = firstLineWidth;
-            Lines = new List<List<StyledSpan>>(Math.Max(2, (totalLength / Math.Max(1, continuationWidth)) + 1));
-            CurrentLine = new List<StyledSpan>(8);
+            CurrentWidth = 0;
+            LineIndex = 0;
+            _mark = context.Arena.Begin();
+            BeginLinePrefix(isFirst: true);
         }
 
         public int ContinuationWidth { get; }
@@ -239,18 +440,80 @@ internal sealed class SpanWordWrapper
 
         public int CurrentWidth { get; set; }
 
-        public List<List<StyledSpan>> Lines { get; }
+        public int LineIndex { get; private set; }
 
-        public List<StyledSpan> CurrentLine { get; private set; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void AddSpan(in StyledSpan span) => _context.Arena.Add(in span, ref _mark);
 
         public void StartNewLine()
         {
-            Lines.Add(CurrentLine);
-            CurrentLine = [];
+            EmitCurrentLine();
+            LineIndex++;
             CurrentWidth = 0;
             Limit = ContinuationWidth;
+            _mark = _context.Arena.Begin();
+            BeginLinePrefix(isFirst: false);
         }
 
-        public void Finish() => Lines.Add(CurrentLine);
+        public void Finish() => EmitCurrentLine();
+
+        private void BeginLinePrefix(bool isFirst)
+        {
+            if (_blockquoteDepth > 0)
+            {
+                _context.AppendBlockquoteBars(ref _mark, _blockquoteDepth);
+            }
+
+            if (!isFirst && _listMarkerWidth > 0)
+            {
+                _context.Arena.Add(new StyledSpan(_context.Spaces.Get(_listMarkerWidth), TextStyle.Default), ref _mark);
+            }
+        }
+
+        private void EmitCurrentLine()
+        {
+            ReadOnlyMemory<StyledSpan> committed = _context.Arena.Commit(_mark);
+            _output.Add(new StyledLine(
+                committed,
+                _sourceOffset,
+                _headingLevel,
+                LineIndex == 0 ? _sourceLine : null));
+        }
+    }
+
+    private ref struct CellLineSink
+    {
+        private readonly SpanSlabArena _arena;
+        private readonly List<ReadOnlyMemory<StyledSpan>> _destination;
+        private int _mark;
+
+        public CellLineSink(int columnWidth, SpanSlabArena arena, List<ReadOnlyMemory<StyledSpan>> destination)
+        {
+            _arena = arena;
+            _destination = destination;
+            Limit = columnWidth;
+            CurrentWidth = 0;
+            LineIndex = 0;
+            _mark = arena.Begin();
+        }
+
+        public int Limit { get; }
+
+        public int CurrentWidth { get; set; }
+
+        public int LineIndex { get; private set; }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void AddSpan(in StyledSpan span) => _arena.Add(in span, ref _mark);
+
+        public void StartNewLine()
+        {
+            _destination.Add(_arena.Commit(_mark));
+            LineIndex++;
+            CurrentWidth = 0;
+            _mark = _arena.Begin();
+        }
+
+        public void Finish() => _destination.Add(_arena.Commit(_mark));
     }
 }

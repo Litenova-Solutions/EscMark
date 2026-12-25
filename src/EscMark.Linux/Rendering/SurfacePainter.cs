@@ -32,6 +32,11 @@ internal sealed class SurfacePainter : ISurfacePainter
     private readonly FileTreePainter _fileTreePainter;
     private readonly PreviewPanePainter _previewPainter;
     private readonly EditorPanePainter _editorPainter;
+    private int _cachedVisibleNodeCount = -1;
+    private int _cachedMarkdownFileCount = -1;
+    private string _cachedFileCountText = "0 files";
+    private string? _cachedRootDir;
+    private string _cachedWorkspaceTitle = "Workspace";
 
     /// <summary>Creates a surface painter with explicit rendering collaborators.</summary>
     public SurfacePainter(
@@ -99,23 +104,37 @@ internal sealed class SurfacePainter : ISurfacePainter
             + (layout.PreviewRect.IsVisible ? 1 : 0);
         string docTitle = TextTruncator.FormatDocumentTitle(workbench.Document);
         int docHeaderH = layout.DocumentHeaderHeightPx;
-        string workspaceTitle = Path.GetFileName(workbench.Workspace.RootDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        if (string.IsNullOrEmpty(workspaceTitle))
+        string rootDir = workbench.Workspace.RootDirectory;
+        if (!string.Equals(_cachedRootDir, rootDir, StringComparison.Ordinal))
         {
-            workspaceTitle = "Workspace";
+            _cachedRootDir = rootDir;
+            string title = Path.GetFileName(rootDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            _cachedWorkspaceTitle = string.IsNullOrEmpty(title) ? "Workspace" : title;
+            _cachedVisibleNodeCount = -1;
         }
 
-        int fileCount = 0;
+        string workspaceTitle = _cachedWorkspaceTitle;
         IReadOnlyList<FileTreeNode> visibleNodes = workbench.Workspace.VisibleNodes;
-        for (int i = 0; i < visibleNodes.Count; i++)
+        if (visibleNodes.Count != _cachedVisibleNodeCount)
         {
-            if (visibleNodes[i].Kind == FileEntryKind.MarkdownFile)
+            int fileCount = 0;
+            for (int i = 0; i < visibleNodes.Count; i++)
             {
-                fileCount++;
+                if (visibleNodes[i].Kind == FileEntryKind.MarkdownFile)
+                {
+                    fileCount++;
+                }
+            }
+
+            _cachedVisibleNodeCount = visibleNodes.Count;
+            if (fileCount != _cachedMarkdownFileCount)
+            {
+                _cachedMarkdownFileCount = fileCount;
+                _cachedFileCountText = fileCount == 1 ? "1 file" : $"{fileCount} files";
             }
         }
 
-        string fileCountText = fileCount == 1 ? "1 file" : $"{fileCount} files";
+        string fileCountText = _cachedFileCountText;
 
         PaintPane(ctx, _fileTreePainter, layout.FileTreeRect, workspaceTitle, fileCountText, layout.PaneHeaderHeightPx, visiblePanes > 1 && chrome.Focus == PaneFocus.FileTree);
         PaintPane(ctx, _editorPainter, layout.EditorRect, docTitle, "Markdown", docHeaderH, visiblePanes > 1 && chrome.Focus == PaneFocus.Editor);

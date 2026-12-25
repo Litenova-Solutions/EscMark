@@ -4,9 +4,9 @@ using EscMark.Markdown.Abstractions.Tables;
 namespace EscMark.Workbench.Abstractions.Views.Document;
 
 /// <summary>
-/// A single visual row in the raw markdown editor after optional soft wrapping.
+/// A single visual row in the raw markdown editor after optional soft wrapping, stored compactly as a value type.
 /// </summary>
-public sealed class WrappedEditorRow
+public readonly struct WrappedEditorRow
 {
     /// <summary>Zero-based logical line index inside the source text buffer.</summary>
     public required int LogicalLine { get; init; }
@@ -21,7 +21,7 @@ public sealed class WrappedEditorRow
     public required bool IsFirstRowOfLine { get; init; }
 
     /// <summary>Syntax-highlighted spans sliced to this visual row.</summary>
-    public required IReadOnlyList<StyledSpan> Spans { get; init; }
+    public required ReadOnlyMemory<StyledSpan> Spans { get; init; }
 
     /// <summary>Identifier of the scrollable editor table block this row belongs to, or <see langword="null"/> for normal lines.</summary>
     public EditorTableId? TableId { get; init; }

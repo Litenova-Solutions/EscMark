@@ -7,6 +7,84 @@ namespace EscMark.Markdown.Tables;
 /// </summary>
 internal sealed class MarkdownTableFormatter
 {
+    public IReadOnlyList<EditorTableRegion> FindTables(string sourceText)
+    {
+        ArgumentNullException.ThrowIfNull(sourceText);
+        if (sourceText.Length == 0 || !sourceText.Contains('|'))
+        {
+            return [];
+        }
+
+        ReadOnlySpan<char> src = sourceText.AsSpan();
+        List<Parsing.MarkdownBlockScanner.LineInfo> bounds = Parsing.MarkdownBlockScanner.SplitLineBounds(src);
+        int count = bounds.Count;
+        if (count < 2)
+        {
+            return [];
+        }
+
+        List<EditorTableRegion> regions = [];
+        bool inCodeFence = false;
+        char fenceMarker = '\0';
+        int fenceLength = 0;
+        int i = 0;
+
+        while (i < count)
+        {
+            ReadOnlySpan<char> line = src.Slice(bounds[i].Start, bounds[i].Length);
+            if (inCodeFence)
+            {
+                if (GfmTableSyntax.IsFenceClose(line, fenceMarker, fenceLength))
+                {
+                    inCodeFence = false;
+                }
+
+                i++;
+                continue;
+            }
+
+            if (GfmTableSyntax.TryMatchFenceOpen(line, out char openMarker, out int openLength))
+            {
+                inCodeFence = true;
+                fenceMarker = openMarker;
+                fenceLength = openLength;
+                i++;
+                continue;
+            }
+
+            if (i + 1 < count
+                && GfmTableSyntax.IsPotentialRow(line)
+                && GfmTableSyntax.IsDelimiterRow(src.Slice(bounds[i + 1].Start, bounds[i + 1].Length)))
+            {
+                int end = i + 2;
+                while (end < count)
+                {
+                    ReadOnlySpan<char> nextLine = src.Slice(bounds[end].Start, bounds[end].Length);
+                    if (!GfmTableSyntax.IsPotentialRow(nextLine) || GfmTableSyntax.IsDelimiterRow(nextLine))
+                    {
+                        break;
+                    }
+
+                    end++;
+                }
+
+                regions.Add(new EditorTableRegion
+                {
+                    Id = new EditorTableId(regions.Count),
+                    Lines = new LineRange(i, end),
+                    HeaderLine = i,
+                    DelimiterLine = i + 1,
+                });
+                i = end;
+                continue;
+            }
+
+            i++;
+        }
+
+        return regions;
+    }
+
     public IReadOnlyList<EditorTableRegion> FindTables(IReadOnlyList<string> lines)
     {
         ArgumentNullException.ThrowIfNull(lines);

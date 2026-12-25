@@ -7,8 +7,4 @@
   <ItemGroup>
     <ProjectReference Include="..\EscMark.Markdown.Abstractions\EscMark.Markdown.Abstractions.csproj" />
   </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Markdig" Version="1.4.0" />
-  </ItemGroup>
 </Project>

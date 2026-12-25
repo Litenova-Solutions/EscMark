@@ -1,6 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Text;
-using EscMark.Markdown.Abstractions.Layout;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Styling;
 
@@ -46,27 +44,33 @@ internal sealed class TableBorderFormatter
         return pad < _midSeparators.Length ? _midSeparators[pad] : string.Concat(spaces.Get(pad), " │ ");
     }
 
-    internal StyledLine BuildBorderLine(
-        int blockquoteDepth,
+    internal ReadOnlyMemory<StyledSpan> BuildBorderSpans(
         int[] columnWidths,
         TableBorderStyle border,
-        int sourceOffset,
-        LayoutContext context)
+        SpanSlabArena arena)
     {
-        StringBuilder sb = new(TableColumnBudget.Sum(columnWidths) + (columnWidths.Length * 3) + 2);
-        sb.Append(border.Left);
-        for (int i = 0; i < columnWidths.Length; i++)
+        int totalLength = TableColumnBudget.Sum(columnWidths) + (columnWidths.Length * (TableColumnBudget.CellPadding + 1)) + 1;
+        string borderText = string.Create(totalLength, (columnWidths, border), static (dest, state) =>
         {
-            sb.Append(border.Fill, columnWidths[i] + TableColumnBudget.CellPadding);
-            if (i < columnWidths.Length - 1)
+            int[] widths = state.columnWidths;
+            TableBorderStyle style = state.border;
+            int pos = 0;
+            dest[pos++] = style.Left;
+            for (int i = 0; i < widths.Length; i++)
             {
-                sb.Append(border.Middle);
+                int fillLen = widths[i] + TableColumnBudget.CellPadding;
+                dest.Slice(pos, fillLen).Fill(style.Fill);
+                pos += fillLen;
+                if (i < widths.Length - 1)
+                {
+                    dest[pos++] = style.Middle;
+                }
             }
-        }
 
-        sb.Append(border.Right);
-        StyledSpan span = new(sb.ToString(), MarkdownStyles.Border);
-        return context.BuildBoxLine(blockquoteDepth, [span], sourceOffset, sourceLineNumber: null);
+            dest[pos] = style.Right;
+        });
+
+        return arena.Single(new StyledSpan(borderText, MarkdownStyles.Border));
     }
 
     private static string[] CreatePaddedSeparators(int count, string suffix)

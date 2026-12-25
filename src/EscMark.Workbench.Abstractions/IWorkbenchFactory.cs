@@ -36,9 +36,11 @@ public interface IWorkbenchFactory
     /// <param name="settings">Initial user and layout settings.</param>
     /// <param name="initialThemeName">Optional theme name or file path overriding <paramref name="settings"/>.</param>
     /// <param name="maxFileSizeBytes">Maximum markdown file size in bytes.</param>
+    /// <param name="deferInitialLayout">When <see langword="true"/>, skips initial placeholder layout until the host dispatches <see cref="Input.InputEvent.ViewportResized"/>.</param>
     IWorkbench Open(
         string targetPath,
         WorkbenchSettings settings,
         string? initialThemeName = null,
-        long maxFileSizeBytes = WorkbenchMetrics.DefaultMaxFileSizeBytes);
+        long maxFileSizeBytes = WorkbenchMetrics.DefaultMaxFileSizeBytes,
+        bool deferInitialLayout = false);
 }

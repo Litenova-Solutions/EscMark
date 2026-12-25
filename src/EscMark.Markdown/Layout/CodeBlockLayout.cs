@@ -18,30 +18,29 @@ internal sealed class CodeBlockLayout : IBlockLayout
             return;
         }
 
+        ReadOnlySpan<StyledTextRow> codeLines = codeBlock.Lines.Span;
         int bqCols = codeBlock.BlockquoteDepth * LayoutContext.BlockquoteIndentColumns;
         int effective = Math.Max(12, context.MaxColumns - bqCols);
-        int maxContent = MeasureMaxLineWidth(codeBlock.Lines);
+        int maxContent = MeasureMaxLineWidth(codeLines);
         int maxAllowed = Math.Max(8, effective - BorderPadding - 2);
         int boxContentWidth = Math.Clamp(Math.Max(MinimumBoxWidth, maxContent), 8, maxAllowed);
         int innerWidth = boxContentWidth + BorderPadding;
 
         CodeBlockId blockId = new(context.CodeBlocks.Count);
         int headerLineIdx = output.Count;
-        List<StyledSpan> bqOnlySpans = BuildBlockquotePrefix(codeBlock.BlockquoteDepth, context);
+        ReadOnlyMemory<StyledSpan> bqOnlySpans = context.BuildBlockquoteOnlySpans(codeBlock.BlockquoteDepth);
 
         output.Add(CreateFrameLine(bqOnlySpans, codeBlock.SourceOffset, codeBlock.SourceLine, blockId));
 
-        for (int i = 0; i < codeBlock.Lines.Count; i++)
+        for (int i = 0; i < codeLines.Length; i++)
         {
-            output.Add(new StyledLine
-            {
-                Spans = codeBlock.Lines[i].Spans,
-                SourceOffset = codeBlock.SourceOffset,
-                HeadingLevel = 0,
-                SourceLineNumber = codeBlock.SourceLine is { } src ? src + i + 1 : null,
-                CodeBlockId = blockId,
-                IsCodeFrameLine = false,
-            });
+            output.Add(new StyledLine(
+                codeLines[i].Spans,
+                codeBlock.SourceOffset,
+                headingLevel: 0,
+                sourceLineNumber: codeBlock.SourceLine is { } src ? src + i + 1 : null,
+                codeBlockId: blockId,
+                isCodeFrameLine: false));
         }
 
         output.Add(CreateFrameLine(bqOnlySpans, codeBlock.SourceOffset, sourceLineNumber: null, blockId));
@@ -64,12 +63,12 @@ internal sealed class CodeBlockLayout : IBlockLayout
         });
     }
 
-    private static int MeasureMaxLineWidth(IReadOnlyList<StyledTextRow> lines)
+    private static int MeasureMaxLineWidth(ReadOnlySpan<StyledTextRow> lines)
     {
         int maxContent = 0;
-        for (int i = 0; i < lines.Count; i++)
+        for (int i = 0; i < lines.Length; i++)
         {
-            int width = SpanWordWrapper.Measure(lines[i].Spans);
+            int width = SpanWordWrapper.Measure(lines[i].Spans.Span);
             if (width > maxContent)
             {
                 maxContent = width;
@@ -79,29 +78,16 @@ internal sealed class CodeBlockLayout : IBlockLayout
         return maxContent;
     }
 
-    private static List<StyledSpan> BuildBlockquotePrefix(int depth, LayoutContext context)
-    {
-        List<StyledSpan> spans = [];
-        if (depth > 0)
-        {
-            context.AppendBlockquoteBars(spans, depth);
-        }
-
-        return spans;
-    }
-
     private static StyledLine CreateFrameLine(
-        List<StyledSpan> bqOnlySpans,
+        ReadOnlyMemory<StyledSpan> bqOnlySpans,
         int sourceOffset,
         int? sourceLineNumber,
         CodeBlockId blockId)
-        => new()
-        {
-            Spans = bqOnlySpans,
-            SourceOffset = sourceOffset,
-            HeadingLevel = 0,
-            SourceLineNumber = sourceLineNumber,
-            CodeBlockId = blockId,
-            IsCodeFrameLine = true,
-        };
+        => new(
+            bqOnlySpans,
+            sourceOffset,
+            headingLevel: 0,
+            sourceLineNumber: sourceLineNumber,
+            codeBlockId: blockId,
+            isCodeFrameLine: true);
 }

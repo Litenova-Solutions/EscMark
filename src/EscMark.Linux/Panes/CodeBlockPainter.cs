@@ -51,18 +51,34 @@ internal sealed class CodeBlockPainter
         int stroke = ctx.Style.GetBorderThicknessPx(cellW);
         RgbaColor borderColor = ctx.Style.GetFrameBorderColor(ctx.Palette);
 
-        for (int i = 0; i < blocks.Count; i++)
+        // Binary-search the first code block whose EndLineIndex >= firstVisibleLine (O(log B) instead of O(B)).
+        int padY = ctx.Layout.PanePaddingY;
+        int firstVisibleLine = Math.Max(0, preview.LineMetrics.FindLineAtY(preview.ScrollOffsetPx - padY - cellH) - 1);
+        int lastVisibleLine = preview.LineMetrics.FindLineAtY(preview.ScrollOffsetPx - padY + bodyRect.Height + cellH) + 1;
+        int startIdx = FindFirstPotentiallyVisibleBlock(blocks, firstVisibleLine);
+
+        for (int i = startIdx; i < blocks.Count; i++)
         {
             CodeBlockRegion block = blocks[i];
+            if (block.Frame.HeaderLineIndex > lastVisibleLine)
+            {
+                break;
+            }
+
             if (preview.ComputeCodeBlockBounds(block) is not { } bounds)
             {
                 continue;
             }
 
             PaneRect boxRect = bounds.BoxRect;
-            if (boxRect.Bottom < bodyRect.Y - cellH || boxRect.Y > bodyRect.Bottom + cellH)
+            if (boxRect.Bottom < bodyRect.Y - cellH)
             {
                 continue;
+            }
+
+            if (boxRect.Y > bodyRect.Bottom + cellH)
+            {
+                break;
             }
 
             using (ClipScope.Enter(ctx, bodyClip))
@@ -272,6 +288,26 @@ internal sealed class CodeBlockPainter
         float ix = MathF.Round(btn.X + ((btn.Width - glyph.Width) * 0.5f));
         float iy = MathF.Round(btn.Y + ((btn.Height - glyph.Height) * 0.5f));
         ctx.Batch.AddGlyph(ix, iy, glyph, fg);
+    }
+
+    private static int FindFirstPotentiallyVisibleBlock(IReadOnlyList<CodeBlockRegion> blocks, int firstVisibleLine)
+    {
+        int lo = 0;
+        int hi = blocks.Count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (blocks[mid].Frame.EndLineIndex < firstVisibleLine)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        return lo;
     }
 
     private static PaneRect IntersectRect(PaneRect a, PaneRect b)

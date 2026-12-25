@@ -49,15 +49,43 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         int initialWidth,
         int initialHeight,
         bool hiddenForDump = false)
+        : this(
+            () => workbench,
+            wb => hitTest,
+            settingsStore,
+            imageTextureCache,
+            fontFamily,
+            fontSizePoints,
+            initialWidth,
+            initialHeight,
+            workbench.Appearance.UseNativeWindowFrame,
+            hiddenForDump,
+            prebakedAtlasTask: null)
     {
-        ArgumentNullException.ThrowIfNull(workbench);
-        ArgumentNullException.ThrowIfNull(hitTest);
+    }
+
+    /// <summary>
+    /// Initializes SDL2 on the main thread while concurrently awaiting pre-started workbench and pre-baked atlas tasks.
+    /// </summary>
+    public SdlWindowSurface(
+        Func<IWorkbench> resolveWorkbench,
+        Func<IWorkbench, BorderlessWindowHitTest> createHitTest,
+        ISettingsStore settingsStore,
+        ImageTextureCache imageTextureCache,
+        string fontFamily,
+        int fontSizePoints,
+        int initialWidth,
+        int initialHeight,
+        bool useNativeWindowFrame,
+        bool hiddenForDump,
+        Task<PrebakedAtlas>? prebakedAtlasTask)
+    {
+        ArgumentNullException.ThrowIfNull(resolveWorkbench);
+        ArgumentNullException.ThrowIfNull(createHitTest);
         ArgumentNullException.ThrowIfNull(settingsStore);
         ArgumentNullException.ThrowIfNull(imageTextureCache);
         ArgumentException.ThrowIfNullOrWhiteSpace(fontFamily);
 
-        _workbench = workbench;
-        _hitTest = hitTest;
         _settingsStore = settingsStore;
         _imageTextureCache = imageTextureCache;
         _fontFamily = fontFamily;
@@ -65,11 +93,22 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         _fontSizePoints = _defaultFontSizePoints;
         _persistOnChanges = !hiddenForDump;
 
-        InitializeSdl(hiddenForDump, initialWidth, initialHeight);
+        InitializeSdl(hiddenForDump, useNativeWindowFrame, initialWidth, initialHeight, out string platformBackendName);
+
+        _workbench = resolveWorkbench();
+        _workbench.PlatformBackendName = platformBackendName;
+        _hitTest = createHitTest(_workbench);
+
+        _selfHandle = GCHandle.Alloc(this);
+        ConfigureHitTest(!_workbench.Appearance.UseNativeWindowFrame);
+
         _imageReadyEventType = SdlBindings.RegisterEvents(1);
         _imageTextureCache.SetCompletionNotifier(NotifyImageDecoded);
         _cursorManager = new SdlCursorHost();
-        RebuildTypographyAndLayout();
+
+        PrebakedAtlas? prebaked = prebakedAtlasTask is not null ? prebakedAtlasTask.GetAwaiter().GetResult() : null;
+        RebuildTypographyAndLayout(prebaked);
+        _imageTextureCache.DrainCompleted(_renderer);
     }
 
     /// <summary>Native SDL2 renderer handle.</summary>
@@ -121,7 +160,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
     public void ApplyCursor() => _cursorManager.Apply(_workbench.Chrome.CursorShape);
 
     /// <summary>Rebuilds fonts/atlas if DPI or point size changed and dispatches <see cref="InputEvent.ViewportResized"/>.</summary>
-    public void RebuildTypographyAndLayout()
+    public void RebuildTypographyAndLayout(PrebakedAtlas? prebakedAtlas = null)
     {
         SdlBindings.GetWindowSize(_window, out int winW, out int winH);
         SdlBindings.GetRendererOutputSize(_renderer, out int outW, out int outH);
@@ -135,8 +174,22 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
             _hitTest.SetDpiScale(nextScale);
             _atlas?.Dispose();
             _fonts?.Dispose();
-            _fonts = new FontSet(_fontFamily, pixelSize, new FontconfigResolver());
-            _atlas = new GlyphAtlas(_renderer, _fonts, new SdfIconRasterizer());
+            if (prebakedAtlas is not null && prebakedAtlas.Fonts.PixelSize == pixelSize)
+            {
+                _fonts = prebakedAtlas.Fonts;
+                _atlas = new GlyphAtlas(_renderer, prebakedAtlas);
+            }
+            else
+            {
+                prebakedAtlas?.Dispose();
+                _fonts = new FontSet(_fontFamily, pixelSize, new FontconfigResolver());
+                _atlas = new GlyphAtlas(_renderer, _fonts, new SdfIconRasterizer());
+                new FontPathCache().UpdateDpiScale(_fontFamily, nextScale);
+            }
+        }
+        else
+        {
+            prebakedAtlas?.Dispose();
         }
 
         _workbench.Dispatch(new InputEvent.ViewportResized
@@ -298,14 +351,14 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         SdlBindings.Quit();
     }
 
-    private void InitializeSdl(bool hiddenForDump, int initialWidth, int initialHeight)
+    private void InitializeSdl(bool hiddenForDump, bool useNativeWindowFrame, int initialWidth, int initialHeight, out string platformBackendName)
     {
         SdlBindings.SetHint("SDL_APP_ID", "escmark");
         SdlBindings.SetHint("SDL_APP_NAME", AppMetadata.Current.Name);
         SdlBindings.SetHint("SDL_VIDEO_WAYLAND_WMCLASS", "escmark");
         SdlBindings.SetHint("SDL_VIDEO_X11_WMCLASS", "escmark");
         SdlBindings.SetHint("SDL_VIDEODRIVER", Environment.GetEnvironmentVariable("SDL_VIDEODRIVER") ?? "wayland,x11");
-        SdlBindings.SetHint("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", _workbench.Appearance.UseNativeWindowFrame ? "1" : "0");
+        SdlBindings.SetHint("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", useNativeWindowFrame ? "1" : "0");
         SdlBindings.SetHint("SDL_RENDER_SCALE_QUALITY", "0");
 
         if (SdlBindings.Init(SdlBindings.InitVideo) != 0)
@@ -313,7 +366,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
             throw new InvalidOperationException($"SDL_Init failed: {ReadSdlError()}");
         }
 
-        _workbench.PlatformBackendName = Marshal.PtrToStringUTF8(SdlBindings.GetCurrentVideoDriver()) switch
+        platformBackendName = Marshal.PtrToStringUTF8(SdlBindings.GetCurrentVideoDriver()) switch
         {
             "wayland" => "Linux (Wayland)",
             "x11" => "Linux (X11)",
@@ -322,7 +375,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         };
 
         uint windowFlags = SdlBindings.WindowResizable | SdlBindings.WindowAllowHighDpi
-            | (!_workbench.Appearance.UseNativeWindowFrame ? SdlBindings.WindowBorderless : 0u)
+            | (!useNativeWindowFrame ? SdlBindings.WindowBorderless : 0u)
             | (hiddenForDump ? SdlBindings.WindowHidden : 0u);
 
         _window = SdlBindings.CreateWindow(
@@ -338,10 +391,8 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
             throw new InvalidOperationException($"SDL_CreateWindow failed: {ReadSdlError()}");
         }
 
-        _selfHandle = GCHandle.Alloc(this);
         SdlBindings.SetWindowResizable(_window, true);
         SdlBindings.SetWindowMinimumSize(_window, 640, 420);
-        ConfigureHitTest(!_workbench.Appearance.UseNativeWindowFrame);
 
         uint rendererFlags = hiddenForDump
             ? SdlBindings.RendererSoftware

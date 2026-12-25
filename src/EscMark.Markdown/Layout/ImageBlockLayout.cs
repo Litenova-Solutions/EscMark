@@ -18,20 +18,14 @@ internal sealed class ImageBlockLayout : IBlockLayout
         ImageId id = new(context.Images.Count);
         int visualLineIndex = output.Count;
         int bqCols = image.BlockquoteDepth * LayoutContext.BlockquoteIndentColumns;
-        List<StyledSpan> bqOnlySpans = [];
-        if (image.BlockquoteDepth > 0)
-        {
-            context.AppendBlockquoteBars(bqOnlySpans, image.BlockquoteDepth);
-        }
+        ReadOnlyMemory<StyledSpan> bqOnlySpans = context.BuildBlockquoteOnlySpans(image.BlockquoteDepth);
 
-        output.Add(new StyledLine
-        {
-            Spans = bqOnlySpans,
-            SourceOffset = image.SourceOffset,
-            HeadingLevel = 0,
-            SourceLineNumber = image.SourceLine,
-            ImageId = id,
-        });
+        output.Add(new StyledLine(
+            bqOnlySpans,
+            image.SourceOffset,
+            headingLevel: 0,
+            sourceLineNumber: image.SourceLine,
+            imageId: id));
 
         context.Images.Add(new ImageRegion
         {

@@ -20,10 +20,10 @@ internal sealed class TableColumnBudget
 
     internal static TableColumnBudget Compute(IReadOnlyList<TableRow> rows, int columnCount, int effectiveTableWidth)
     {
-        int[] maxWidths = new int[columnCount];
-        int[] minWidths = new int[columnCount];
-        Array.Fill(maxWidths, MinimumColumnWidth);
-        Array.Fill(minWidths, MinimumColumnWidth);
+        Span<int> maxWidths = columnCount <= 32 ? stackalloc int[columnCount] : new int[columnCount];
+        Span<int> minWidths = columnCount <= 32 ? stackalloc int[columnCount] : new int[columnCount];
+        maxWidths.Fill(MinimumColumnWidth);
+        minWidths.Fill(MinimumColumnWidth);
 
         MeasureBounds(rows, minWidths, maxWidths);
 
@@ -38,13 +38,14 @@ internal sealed class TableColumnBudget
         return new TableColumnBudget(widths);
     }
 
-    private static void MeasureBounds(IReadOnlyList<TableRow> rows, int[] minWidths, int[] maxWidths)
+    private static void MeasureBounds(IReadOnlyList<TableRow> rows, Span<int> minWidths, Span<int> maxWidths)
     {
-        foreach (TableRow row in rows)
+        for (int r = 0; r < rows.Count; r++)
         {
-            for (int c = 0; c < row.Cells.Count; c++)
+            IReadOnlyList<TableCell> cells = rows[r].Cells;
+            for (int c = 0; c < cells.Count; c++)
             {
-                IReadOnlyList<StyledSpan> spans = row.Cells[c].Spans;
+                ReadOnlySpan<StyledSpan> spans = cells[c].Spans.Span;
                 int width = SpanWordWrapper.Measure(spans);
                 if (width > maxWidths[c])
                 {
@@ -60,13 +61,13 @@ internal sealed class TableColumnBudget
         }
     }
 
-    private static int[] AllocateWidths(int[] minWidths, int[] maxWidths, int availableContent)
+    private static int[] AllocateWidths(ReadOnlySpan<int> minWidths, ReadOnlySpan<int> maxWidths, int availableContent)
     {
         int n = maxWidths.Length;
         int totalMax = Sum(maxWidths);
         if (totalMax <= availableContent)
         {
-            return [.. maxWidths];
+            return maxWidths.ToArray();
         }
 
         int totalMin = Sum(minWidths);
@@ -75,14 +76,15 @@ internal sealed class TableColumnBudget
             return ScaleDownProportionally(minWidths, availableContent, totalMin);
         }
 
-        int[] widths = [.. minWidths];
-        bool[] locked = new bool[n];
+        int[] widths = minWidths.ToArray();
+        Span<bool> locked = n <= 32 ? stackalloc bool[n] : new bool[n];
+        locked.Clear();
         int remaining = LockFittingColumns(widths, maxWidths, locked, availableContent - totalMin);
         DistributeRemainingSqrt(widths, maxWidths, locked, remaining);
         return widths;
     }
 
-    private static int[] ScaleDownProportionally(int[] minWidths, int availableContent, int totalMin)
+    private static int[] ScaleDownProportionally(ReadOnlySpan<int> minWidths, int availableContent, int totalMin)
     {
         int[] widths = new int[minWidths.Length];
         for (int i = 0; i < minWidths.Length; i++)
@@ -93,7 +95,7 @@ internal sealed class TableColumnBudget
         return widths;
     }
 
-    private static int LockFittingColumns(int[] widths, int[] maxWidths, bool[] locked, int remainingBudget)
+    private static int LockFittingColumns(int[] widths, ReadOnlySpan<int> maxWidths, Span<bool> locked, int remainingBudget)
     {
         int n = widths.Length;
         bool changed = true;
@@ -128,7 +130,7 @@ internal sealed class TableColumnBudget
         return remainingBudget;
     }
 
-    private static int CountAndLockSatisfied(int[] widths, int[] maxWidths, bool[] locked)
+    private static int CountAndLockSatisfied(int[] widths, ReadOnlySpan<int> maxWidths, Span<bool> locked)
     {
         int unlockedCount = 0;
         for (int i = 0; i < widths.Length; i++)
@@ -151,7 +153,7 @@ internal sealed class TableColumnBudget
         return unlockedCount;
     }
 
-    private static void DistributeRemainingSqrt(int[] widths, int[] maxWidths, bool[] locked, int remainingBudget)
+    private static void DistributeRemainingSqrt(int[] widths, ReadOnlySpan<int> maxWidths, Span<bool> locked, int remainingBudget)
     {
         if (remainingBudget <= 0)
         {
@@ -159,7 +161,8 @@ internal sealed class TableColumnBudget
         }
 
         double totalWeight = 0;
-        double[] weights = new double[widths.Length];
+        Span<double> weights = widths.Length <= 32 ? stackalloc double[widths.Length] : new double[widths.Length];
+        weights.Clear();
         for (int i = 0; i < widths.Length; i++)
         {
             if (!locked[i] && maxWidths[i] > widths[i])
@@ -194,13 +197,13 @@ internal sealed class TableColumnBudget
         }
     }
 
-    private static int MeasureLongestWord(IReadOnlyList<StyledSpan> spans)
+    private static int MeasureLongestWord(ReadOnlySpan<StyledSpan> spans)
     {
         int best = MinimumColumnWidth;
         int current = 0;
-        for (int i = 0; i < spans.Count; i++)
+        for (int i = 0; i < spans.Length; i++)
         {
-            string text = spans[i].Text;
+            ReadOnlySpan<char> text = spans[i].TextSpan;
             for (int j = 0; j < text.Length; j++)
             {
                 if (char.IsWhiteSpace(text[j]))
@@ -222,7 +225,7 @@ internal sealed class TableColumnBudget
         return Math.Max(best, current);
     }
 
-    internal static int Sum(int[] values)
+    internal static int Sum(ReadOnlySpan<int> values)
     {
         int total = 0;
         for (int i = 0; i < values.Length; i++)

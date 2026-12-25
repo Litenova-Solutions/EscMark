@@ -14,11 +14,18 @@ internal static class InterpolatedStringScanner
         int depth = 1;
         while (i < line.Length && depth > 0)
         {
+            int next = line[i..].IndexOfAny('{', '}');
+            if (next < 0)
+            {
+                return line.Length;
+            }
+
+            i += next;
             if (line[i] == '{')
             {
                 depth++;
             }
-            else if (line[i] == '}')
+            else
             {
                 depth--;
                 if (depth == 0)
@@ -33,11 +40,19 @@ internal static class InterpolatedStringScanner
         return i;
     }
 
-    internal static void FlushStringSegment(ReadOnlySpan<char> line, int start, int end, List<StyledSpan> spans)
+    internal static void FlushStringSegment(
+        ReadOnlyMemory<char> line,
+        int start,
+        int end,
+        int sourceOffsetBase,
+        SpanSlabArena arena,
+        ref int mark)
     {
-        if (end > start)
+        int len = end - start;
+        if (len > 0)
         {
-            spans.Add(new StyledSpan(line[start..end].ToString(), SyntaxPalette.String));
+            SourceRange? range = sourceOffsetBase >= 0 ? new SourceRange(sourceOffsetBase + start, len) : null;
+            arena.Add(new StyledSpan(line.Slice(start, len), SyntaxPalette.String, null, range), ref mark);
         }
     }
 }

@@ -17,6 +17,7 @@ internal sealed class ImageTextureCache : IDisposable
     private const long FailedRetryIntervalMs = 2000;
 
     private readonly SimdImageDecoder _decoder;
+    private readonly Lock _enqueueLock = new();
     private readonly Dictionary<string, CacheEntry> _entries = new(StringComparer.Ordinal);
     private readonly LinkedList<string> _lru = new();
     private readonly Dictionary<string, long> _failedUntilMs = new(StringComparer.Ordinal);
@@ -39,14 +40,46 @@ internal sealed class ImageTextureCache : IDisposable
         _decoder = decoder;
         _jobs = Channel.CreateUnbounded<DecodeJob>(new UnboundedChannelOptions
         {
-            SingleWriter = true,
+            SingleWriter = false,
             SingleReader = false,
             AllowSynchronousContinuations = false,
         });
     }
 
     /// <summary>Whether any background image decode or main-thread texture upload is currently pending.</summary>
-    public bool HasPendingWork => _inFlight.Count > 0 || !_completed.IsEmpty;
+    public bool HasPendingWork
+    {
+        get
+        {
+            lock (_enqueueLock)
+            {
+                return _inFlight.Count > 0 || !_completed.IsEmpty;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Enqueues an off-thread RGBA decode before an SDL renderer exists so images upload immediately on frame 1.
+    /// </summary>
+    /// <param name="fullPath">Absolute local image file path.</param>
+    public void Predecode(string fullPath)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(fullPath))
+        {
+            return;
+        }
+
+        bool added;
+        lock (_enqueueLock)
+        {
+            added = _inFlight.Add(fullPath);
+        }
+
+        if (added)
+        {
+            EnqueueJob(new DecodeJob(fullPath, nint.Zero));
+        }
+    }
 
     /// <summary>Registers a thread-safe callback invoked whenever a background decode completes and is ready for upload.</summary>
     /// <param name="notifier">Callback used to wake the main SDL event loop, or <see langword="null"/> to detach.</param>
@@ -82,8 +115,16 @@ internal sealed class ImageTextureCache : IDisposable
                         return ImageTextureLookup.Unavailable;
                     }
 
-                    if ((existing.LastWriteTimeUtc != lastWriteUtc || existing.FileLength != fileLength)
-                        && _inFlight.Add(fullPath))
+                    bool enqueueStale = false;
+                    if (existing.LastWriteTimeUtc != lastWriteUtc || existing.FileLength != fileLength)
+                    {
+                        lock (_enqueueLock)
+                        {
+                            enqueueStale = _inFlight.Add(fullPath);
+                        }
+                    }
+
+                    if (enqueueStale)
                     {
                         EnqueueJob(new DecodeJob(fullPath, renderer));
                     }
@@ -95,9 +136,12 @@ internal sealed class ImageTextureCache : IDisposable
             RemoveEntry(fullPath);
         }
 
-        if (_inFlight.Contains(fullPath))
+        lock (_enqueueLock)
         {
-            return ImageTextureLookup.Loading;
+            if (_inFlight.Contains(fullPath))
+            {
+                return ImageTextureLookup.Loading;
+            }
         }
 
         if (_failedUntilMs.TryGetValue(fullPath, out long retryAfterMs))
@@ -110,7 +154,13 @@ internal sealed class ImageTextureCache : IDisposable
             _failedUntilMs.Remove(fullPath);
         }
 
-        if (_inFlight.Add(fullPath))
+        bool started;
+        lock (_enqueueLock)
+        {
+            started = _inFlight.Add(fullPath);
+        }
+
+        if (started)
         {
             EnqueueJob(new DecodeJob(fullPath, renderer));
         }
@@ -136,9 +186,12 @@ internal sealed class ImageTextureCache : IDisposable
         while (_completed.TryDequeue(out CompletedDecode item))
         {
             using DecodedImageBuffer? buffer = item.Buffer;
-            _inFlight.Remove(item.FullPath);
+            lock (_enqueueLock)
+            {
+                _inFlight.Remove(item.FullPath);
+            }
 
-            if (item.Renderer != renderer || buffer is null || !buffer.Dimensions.IsValid)
+            if ((item.Renderer != renderer && item.Renderer != nint.Zero) || buffer is null || !buffer.Dimensions.IsValid)
             {
                 _failedUntilMs[item.FullPath] = nowMs + FailedRetryIntervalMs;
                 changed = true;
@@ -270,19 +323,27 @@ internal sealed class ImageTextureCache : IDisposable
 
     private void EnsureWorkersStarted()
     {
-        if (_workers is not null)
+        if (Volatile.Read(ref _workers) is not null)
         {
             return;
         }
 
-        int workerCount = Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
-        Task[] workers = new Task[workerCount];
-        for (int i = 0; i < workerCount; i++)
+        lock (_enqueueLock)
         {
-            workers[i] = Task.Run(RunWorkerAsync);
-        }
+            if (_workers is not null)
+            {
+                return;
+            }
 
-        _workers = workers;
+            int workerCount = Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
+            Task[] workers = new Task[workerCount];
+            for (int i = 0; i < workerCount; i++)
+            {
+                workers[i] = Task.Run(RunWorkerAsync);
+            }
+
+            Volatile.Write(ref _workers, workers);
+        }
     }
 
     private async Task RunWorkerAsync()

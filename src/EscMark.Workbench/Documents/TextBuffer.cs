@@ -39,6 +39,10 @@ internal sealed class TextBuffer : IReadOnlyTextBuffer
     public IReadOnlyList<string> Lines => _core.Lines;
     public int LineCount => _core.Lines.Count;
     public int Version => _core.Version;
+    public int LastEditStartLine => _core.LastEditStartLine;
+    public int LastEditOldLineCount => _core.LastEditOldLineCount;
+    public int LastEditNewLineCount => _core.LastEditNewLineCount;
+    public bool LastEditMayAffectTables => _core.LastEditMayAffectTables;
     public TextPosition Cursor => _cursor.Cursor;
     public TextSelection? Selection { get => _cursor.Selection; set => _cursor.Selection = value; }
     public bool CanUndo => _core.History.CanUndo;

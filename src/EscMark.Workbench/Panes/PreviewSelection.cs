@@ -260,21 +260,23 @@ internal sealed class PreviewSelection
 
     private static void ExpandRangeFromLine(StyledLine line, int colStart, int colEnd, ref int minOffset, ref int maxOffset)
     {
+        ReadOnlySpan<StyledSpan> spans = line.Spans.Span;
         int spanCol = 0;
-        for (int s = 0; s < line.Spans.Count; s++)
+        for (int s = 0; s < spans.Length; s++)
         {
-            StyledSpan span = line.Spans[s];
-            int spanEnd = spanCol + span.Text.Length;
+            StyledSpan span = spans[s];
+            int spanLen = span.Length;
+            int spanEnd = spanCol + spanLen;
             if (span.Source is { Length: > 0 } source && spanEnd > colStart && spanCol < colEnd)
             {
                 int ovLocalStart = Math.Max(0, colStart - spanCol);
-                int ovLocalEnd = Math.Min(span.Text.Length, colEnd - spanCol);
+                int ovLocalEnd = Math.Min(spanLen, colEnd - spanCol);
                 if (ovLocalEnd > ovLocalStart)
                 {
-                    int mappedStart = MapLocalOffset(source, span.Text.Length, ovLocalStart);
-                    int mappedEnd = source.Length == span.Text.Length
+                    int mappedStart = MapLocalOffset(source, spanLen, ovLocalStart);
+                    int mappedEnd = source.Length == spanLen
                         ? source.Start + ovLocalEnd
-                        : Math.Max(mappedStart + 1, MapLocalOffset(source, span.Text.Length, ovLocalEnd));
+                        : Math.Max(mappedStart + 1, MapLocalOffset(source, spanLen, ovLocalEnd));
                     minOffset = Math.Min(minOffset, mappedStart);
                     maxOffset = Math.Max(maxOffset, mappedEnd);
                 }
@@ -291,28 +293,30 @@ internal sealed class PreviewSelection
 
     private static string ExtractSelectableLineSlice(StyledLine line, int colStart, int colEnd)
     {
+        ReadOnlySpan<StyledSpan> spans = line.Spans.Span;
         int len = line.PlainTextLength;
         int start = Math.Clamp(colStart, 0, len);
         int end = Math.Clamp(colEnd, start, len);
-        if (end <= start || line.Spans.Count == 0)
+        if (end <= start || spans.Length == 0)
         {
             return string.Empty;
         }
 
         var sb = new StringBuilder(end - start);
         int cursor = 0;
-        for (int i = 0; i < line.Spans.Count; i++)
+        for (int i = 0; i < spans.Length; i++)
         {
-            StyledSpan span = line.Spans[i];
-            int spanEnd = cursor + span.Text.Length;
+            StyledSpan span = spans[i];
+            int spanLen = span.Length;
+            int spanEnd = cursor + spanLen;
             bool isSyntheticBorder = span.Source is null && span.Style.Foreground == ColorSlot.Border;
             if (!isSyntheticBorder && spanEnd > start && cursor < end)
             {
                 int localS = Math.Max(0, start - cursor);
-                int localE = Math.Min(span.Text.Length, end - cursor);
+                int localE = Math.Min(spanLen, end - cursor);
                 if (localE > localS)
                 {
-                    sb.Append(span.Text.AsSpan(localS, localE - localS));
+                    sb.Append(span.TextSpan.Slice(localS, localE - localS));
                 }
             }
 

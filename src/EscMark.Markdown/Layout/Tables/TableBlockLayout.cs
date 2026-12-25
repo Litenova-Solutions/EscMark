@@ -6,7 +6,7 @@ using EscMark.Markdown.Styling;
 namespace EscMark.Markdown.Layout.Tables;
 
 /// <summary>
-/// Lays out <see cref="MarkdownBlock.Table"/> blocks using <see cref="TableColumnBudget"/> and <see cref="TableBorderFormatter"/>.
+/// Lays out <see cref="MarkdownBlock.Table"/> blocks directly into the layout arena using <see cref="TableColumnBudget"/> and <see cref="TableBorderFormatter"/>.
 /// </summary>
 internal sealed class TableBlockLayout : IBlockLayout
 {
@@ -30,15 +30,35 @@ internal sealed class TableBlockLayout : IBlockLayout
         int effectiveWidth = Math.Max(16, context.MaxColumns - bqCols);
         TableColumnBudget budget = TableColumnBudget.Compute(table.Rows, columnCount, effectiveWidth);
 
-        output.Add(_borders.BuildBorderLine(table.BlockquoteDepth, budget.ColumnWidths, TableBorderStyle.Top, table.SourceOffset, context));
+        ReadOnlyMemory<StyledSpan> topBorder = _borders.BuildBorderSpans(budget.ColumnWidths, TableBorderStyle.Top, context.Arena);
+        ReadOnlyMemory<StyledSpan>? headerDivider = table.Rows.Count > 1
+            ? _borders.BuildBorderSpans(budget.ColumnWidths, TableBorderStyle.HeaderDivider, context.Arena)
+            : null;
+        ReadOnlyMemory<StyledSpan>? rowDivider = table.Rows.Count > 2
+            ? _borders.BuildBorderSpans(budget.ColumnWidths, TableBorderStyle.RowDivider, context.Arena)
+            : null;
+        ReadOnlyMemory<StyledSpan> bottomBorder = _borders.BuildBorderSpans(budget.ColumnWidths, TableBorderStyle.Bottom, context.Arena);
+
+        output.Add(context.BuildBoxLine(table.BlockquoteDepth, topBorder, table.SourceOffset, sourceLineNumber: null));
+
+        List<ReadOnlyMemory<StyledSpan>> wrappedCellLines = new(columnCount * 2);
+        int[] cellStarts = new int[columnCount];
+        int[] cellCounts = new int[columnCount];
 
         for (int r = 0; r < table.Rows.Count; r++)
         {
-            EmitTableRow(table, r, columnCount, budget.ColumnWidths, context, output);
-            EmitRowDivider(table, r, budget.ColumnWidths, context, output);
+            EmitTableRow(table, r, columnCount, budget.ColumnWidths, wrappedCellLines, cellStarts, cellCounts, context, output);
+            if (r == 0 && headerDivider.HasValue)
+            {
+                output.Add(context.BuildBoxLine(table.BlockquoteDepth, headerDivider.Value, table.SourceOffset, sourceLineNumber: null));
+            }
+            else if (r > 0 && r < table.Rows.Count - 1 && rowDivider.HasValue)
+            {
+                output.Add(context.BuildBoxLine(table.BlockquoteDepth, rowDivider.Value, table.SourceOffset, sourceLineNumber: null));
+            }
         }
 
-        output.Add(_borders.BuildBorderLine(table.BlockquoteDepth, budget.ColumnWidths, TableBorderStyle.Bottom, table.SourceOffset, context));
+        output.Add(context.BuildBoxLine(table.BlockquoteDepth, bottomBorder, table.SourceOffset, sourceLineNumber: null));
     }
 
     private void EmitTableRow(
@@ -46,76 +66,73 @@ internal sealed class TableBlockLayout : IBlockLayout
         int rowIndex,
         int columnCount,
         int[] columnWidths,
+        List<ReadOnlyMemory<StyledSpan>> wrappedCellLines,
+        int[] cellStarts,
+        int[] cellCounts,
         LayoutContext context,
         List<StyledLine> output)
     {
         TableRow row = table.Rows[rowIndex];
-        List<List<StyledSpan>>[] wrappedCells = WrapRowCells(row, columnCount, columnWidths, context.Wrapper, out int rowHeight);
-
-        for (int sub = 0; sub < rowHeight; sub++)
-        {
-            List<StyledSpan> lineSpans = BuildSubRowSpans(wrappedCells, sub, columnCount, columnWidths, table.Alignments, context.Spaces);
-            int? rowSourceLine = sub == 0 && table.SourceLine is { } src
-                ? src + (rowIndex == 0 ? 0 : rowIndex + 1)
-                : null;
-            output.Add(context.BuildBoxLine(table.BlockquoteDepth, lineSpans, table.SourceOffset, rowSourceLine));
-        }
-    }
-
-    private void EmitRowDivider(
-        MarkdownBlock.Table table,
-        int rowIndex,
-        int[] columnWidths,
-        LayoutContext context,
-        List<StyledLine> output)
-    {
-        if (rowIndex == 0 && table.Rows.Count > 1)
-        {
-            output.Add(_borders.BuildBorderLine(table.BlockquoteDepth, columnWidths, TableBorderStyle.HeaderDivider, table.SourceOffset, context));
-        }
-        else if (rowIndex > 0 && rowIndex < table.Rows.Count - 1)
-        {
-            output.Add(_borders.BuildBorderLine(table.BlockquoteDepth, columnWidths, TableBorderStyle.RowDivider, table.SourceOffset, context));
-        }
-    }
-
-    private static List<List<StyledSpan>>[] WrapRowCells(
-        TableRow row,
-        int columnCount,
-        int[] columnWidths,
-        SpanWordWrapper wrapper,
-        out int rowHeight)
-    {
-        List<List<StyledSpan>>[] wrapped = new List<List<StyledSpan>>[columnCount];
-        rowHeight = 1;
+        wrappedCellLines.Clear();
+        int rowHeight = 1;
 
         for (int c = 0; c < columnCount; c++)
         {
-            IReadOnlyList<StyledSpan> cellSpans = c < row.Cells.Count ? row.Cells[c].Spans : [];
-            wrapped[c] = wrapper.Wrap(cellSpans, columnWidths[c], columnWidths[c]);
-            if (wrapped[c].Count > rowHeight)
+            cellStarts[c] = wrappedCellLines.Count;
+            ReadOnlyMemory<StyledSpan> cellSpans = c < row.Cells.Count ? row.Cells[c].Spans : ReadOnlyMemory<StyledSpan>.Empty;
+            int linesForCell = context.Wrapper.WrapCell(cellSpans, columnWidths[c], context.Arena, wrappedCellLines);
+            cellCounts[c] = linesForCell;
+            if (linesForCell > rowHeight)
             {
-                rowHeight = wrapped[c].Count;
+                rowHeight = linesForCell;
             }
         }
 
-        return wrapped;
+        for (int sub = 0; sub < rowHeight; sub++)
+        {
+            ReadOnlyMemory<StyledSpan> lineSpans = BuildSubRowSpans(
+                table.BlockquoteDepth,
+                wrappedCellLines,
+                cellStarts,
+                cellCounts,
+                sub,
+                columnCount,
+                columnWidths,
+                table.Alignments,
+                context);
+            int? rowSourceLine = sub == 0 && table.SourceLine is { } src
+                ? src + (rowIndex == 0 ? 0 : rowIndex + 1)
+                : null;
+            output.Add(new StyledLine(lineSpans, table.SourceOffset, headingLevel: 0, sourceLineNumber: rowSourceLine));
+        }
     }
 
-    private List<StyledSpan> BuildSubRowSpans(
-        List<List<StyledSpan>>[] wrappedCells,
+    private ReadOnlyMemory<StyledSpan> BuildSubRowSpans(
+        int blockquoteDepth,
+        List<ReadOnlyMemory<StyledSpan>> wrappedCellLines,
+        int[] cellStarts,
+        int[] cellCounts,
         int subRow,
         int columnCount,
         int[] columnWidths,
         IReadOnlyList<TableAlignment> alignments,
-        SpaceCache spaces)
+        LayoutContext context)
     {
-        List<StyledSpan> lineSpans = new((columnCount * 3) + 2) { LeftBorderSpan };
+        SpanSlabArena arena = context.Arena;
+        int mark = arena.Begin();
+        if (blockquoteDepth > 0)
+        {
+            context.AppendBlockquoteBars(ref mark, blockquoteDepth);
+        }
+
+        arena.Add(in LeftBorderSpan, ref mark);
 
         for (int c = 0; c < columnCount; c++)
         {
-            List<StyledSpan>? cellLine = subRow < wrappedCells[c].Count ? wrappedCells[c][subRow] : null;
-            int contentWidth = cellLine is not null ? SpanWordWrapper.Measure(cellLine) : 0;
+            ReadOnlyMemory<StyledSpan> cellLine = subRow < cellCounts[c]
+                ? wrappedCellLines[cellStarts[c] + subRow]
+                : ReadOnlyMemory<StyledSpan>.Empty;
+            int contentWidth = cellLine.IsEmpty ? 0 : SpanWordWrapper.Measure(cellLine.Span);
             int pad = Math.Max(0, columnWidths[c] - contentWidth);
             TableAlignment align = c < alignments.Count ? alignments[c] : TableAlignment.Left;
 
@@ -129,18 +146,20 @@ internal sealed class TableBlockLayout : IBlockLayout
 
             if (leftPad > 0)
             {
-                lineSpans.Add(new StyledSpan(spaces.Get(leftPad), TextStyle.Default));
+                arena.Add(new StyledSpan(context.Spaces.Get(leftPad), TextStyle.Default), ref mark);
             }
 
-            if (cellLine is not null)
+            if (!cellLine.IsEmpty)
             {
-                lineSpans.AddRange(cellLine);
+                arena.AddRange(cellLine.Span, ref mark);
             }
 
-            lineSpans.Add(new StyledSpan(_borders.GetRightSeparator(rightPad, isLastColumn: c == columnCount - 1, spaces), MarkdownStyles.Border));
+            arena.Add(
+                new StyledSpan(_borders.GetRightSeparator(rightPad, isLastColumn: c == columnCount - 1, context.Spaces), MarkdownStyles.Border),
+                ref mark);
         }
 
-        return lineSpans;
+        return arena.Commit(mark);
     }
 
     private static int CountColumns(IReadOnlyList<TableRow> rows)

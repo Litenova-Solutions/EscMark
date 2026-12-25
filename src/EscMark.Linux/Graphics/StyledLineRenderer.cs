@@ -78,7 +78,8 @@ internal sealed class StyledLineRenderer
     /// <param name="sourceRange">Target UTF-16 source range.</param>
     public static ColumnRange? GetOverlapColumns(StyledSpan span, SourceRange sourceRange)
     {
-        if (span.Source is not { } src || src.Start < 0 || src.Length <= 0 || span.Text.Length == 0 || sourceRange.IsEmpty)
+        int spanLen = span.Length;
+        if (span.Source is not { } src || src.Start < 0 || src.Length <= 0 || spanLen == 0 || sourceRange.IsEmpty)
         {
             return null;
         }
@@ -92,19 +93,19 @@ internal sealed class StyledLineRenderer
 
         int localStart;
         int localEnd;
-        if (src.Length == span.Text.Length)
+        if (src.Length == spanLen)
         {
             localStart = ovStart - src.Start;
             localEnd = ovEnd - src.Start;
         }
         else
         {
-            localStart = ((ovStart - src.Start) * span.Text.Length) / src.Length;
-            localEnd = Math.Max(localStart + 1, ((ovEnd - src.Start) * span.Text.Length) / src.Length);
+            localStart = ((ovStart - src.Start) * spanLen) / src.Length;
+            localEnd = Math.Max(localStart + 1, ((ovEnd - src.Start) * spanLen) / src.Length);
         }
 
-        localStart = Math.Clamp(localStart, 0, span.Text.Length);
-        localEnd = Math.Clamp(localEnd, localStart, span.Text.Length);
+        localStart = Math.Clamp(localStart, 0, spanLen);
+        localEnd = Math.Clamp(localEnd, localStart, spanLen);
         return localEnd > localStart ? new ColumnRange(localStart, localEnd) : null;
     }
 
@@ -124,8 +125,8 @@ internal sealed class StyledLineRenderer
 
         bool hasMatch = false;
         int col = 0;
-        IReadOnlyList<StyledSpan> spans = line.Spans;
-        for (int i = 0; i < spans.Count; i++)
+        ReadOnlySpan<StyledSpan> spans = line.Spans.Span;
+        for (int i = 0; i < spans.Length; i++)
         {
             StyledSpan span = spans[i];
             if (GetOverlapColumns(span, sync) is { } overlap)
@@ -139,7 +140,7 @@ internal sealed class StyledLineRenderer
                     ctx.Palette[ColorSlot.AccentBlue].WithAlpha(92));
             }
 
-            col += span.Text.Length;
+            col += span.Length;
         }
 
         return hasMatch;
@@ -161,12 +162,27 @@ internal sealed class StyledLineRenderer
 
         SearchMatch? active = results.ActiveMatch;
         IReadOnlyList<SearchMatch> matches = results.Matches;
-        for (int i = 0; i < matches.Count; i++)
+        int lo = 0;
+        int hi = matches.Count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (matches[mid].Line < lineIndex)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        for (int i = lo; i < matches.Count; i++)
         {
             SearchMatch match = matches[i];
             if (match.Line != lineIndex)
             {
-                continue;
+                break;
             }
 
             bool isCurrent = active is { } cur && cur == match;
@@ -190,8 +206,8 @@ internal sealed class StyledLineRenderer
     {
         float x = drawX;
         int colCursor = 0;
-        IReadOnlyList<StyledSpan> spans = line.Spans;
-        for (int i = 0; i < spans.Count; i++)
+        ReadOnlySpan<StyledSpan> spans = line.Spans.Span;
+        for (int i = 0; i < spans.Length; i++)
         {
             StyledSpan span = spans[i];
             TextStyle style = span.Style;
@@ -200,12 +216,12 @@ internal sealed class StyledLineRenderer
                 style = style.WithForeground(ColorSlot.AccentCyan).WithFlags(TextStyleFlags.Underline);
             }
 
-            int spanEnd = colCursor + span.Text.Length;
+            int spanEnd = colCursor + span.Length;
             bool overlapsSel = selection is { IsEmpty: false } sel && spanEnd > sel.StartColumn && colCursor < sel.EndColumn;
             bool overlapsSynced = syncedSourceRange is { IsEmpty: false } sync && GetOverlapColumns(span, sync) is not null;
 
             x = ctx.Batch.DrawTextRun(
-                span.Text,
+                span.TextSpan,
                 x,
                 topY,
                 style,

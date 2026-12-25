@@ -7,16 +7,17 @@ using EscMark.Workbench.Abstractions.Views.Document;
 namespace EscMark.Workbench.Documents.Wrapping;
 
 /// <summary>
-/// Soft-wraps syntax-highlighted <see cref="IReadOnlyTextBuffer"/> lines with per-line incremental
-/// wrapping cache and O(1) coordinate mapping.
+/// Soft-wraps syntax-highlighted <see cref="IReadOnlyTextBuffer"/> lines with O(1) incremental single-line updates,
+/// flat struct storage, and O(1) coordinate mapping.
 /// </summary>
 internal sealed class EditorWrapMap
 {
     private readonly List<WrappedEditorRow> _rows = [];
     private readonly List<EditorTableRegion> _tables = [];
     private readonly Dictionary<EditorTableId, (int FirstVisualRow, int LastContentVisualRow, int LastBlockVisualRow, int MaxContentColumns)> _tableRanges = [];
-    private readonly List<CachedLineEntry> _lineCache = [];
     private int[] _lineToFirstVisualRow = [0];
+    private int[] _lineVisualRowCounts = [0];
+    private int _builtLineCount;
     private int? _builtVersion;
     private int? _builtColumns;
     private bool _builtWordWrap;
@@ -29,7 +30,16 @@ internal sealed class EditorWrapMap
     public IReadOnlyList<EditorTableRegion> Tables => _tables;
 
     /// <inheritdoc/>
-    public void EnsureUpdated(IReadOnlyTextBuffer buffer, IMarkdownDocument document, int columns, bool wordWrap, bool scrollEditorTables = true)
+    public void EnsureUpdated(
+        IReadOnlyTextBuffer buffer,
+        IMarkdownDocument document,
+        int columns,
+        bool wordWrap,
+        bool scrollEditorTables = true,
+        int editedStartLine = -1,
+        int editedOldLineCount = 0,
+        int editedNewLineCount = 0,
+        bool mayAffectTables = true)
     {
         ArgumentNullException.ThrowIfNull(buffer);
         ArgumentNullException.ThrowIfNull(document);
@@ -45,11 +55,28 @@ internal sealed class EditorWrapMap
         bool geometryChanged = _builtColumns != clampedCols
             || _builtWordWrap != wordWrap
             || _builtScrollEditorTables != scrollEditorTables;
+
+        bool canPatchSingleLine = !geometryChanged
+            && _builtVersion is not null
+            && !mayAffectTables
+            && editedStartLine >= 0
+            && editedOldLineCount == 1
+            && editedNewLineCount == 1
+            && buffer.LineCount == _builtLineCount
+            && editedStartLine < _builtLineCount
+            && !IsLineInTable(editedStartLine);
+
         _builtVersion = buffer.Version;
         _builtColumns = clampedCols;
         _builtWordWrap = wordWrap;
         _builtScrollEditorTables = scrollEditorTables;
-        RebuildRows(buffer.Lines, document, clampedCols, wordWrap, scrollEditorTables, geometryChanged);
+
+        if (canPatchSingleLine && TryPatchSingleLine(editedStartLine, buffer.Lines[editedStartLine], document, clampedCols, wordWrap))
+        {
+            return;
+        }
+
+        RebuildRows(buffer.Lines, document, clampedCols, wordWrap, scrollEditorTables);
     }
 
     /// <summary>Returns the visual row range and max column width for <paramref name="table"/>.</summary>
@@ -75,7 +102,7 @@ internal sealed class EditorWrapMap
             return (0, 0);
         }
 
-        int line = Math.Clamp(position.Line, 0, Math.Max(0, _lineCache.Count - 1));
+        int line = Math.Clamp(position.Line, 0, Math.Max(0, _builtLineCount - 1));
         int startIdx = line < _lineToFirstVisualRow.Length ? _lineToFirstVisualRow[line] : 0;
         for (int i = startIdx; i < _rows.Count; i++)
         {
@@ -144,7 +171,105 @@ internal sealed class EditorWrapMap
     public void Invalidate()
     {
         _builtVersion = null;
-        _lineCache.Clear();
+        _builtLineCount = 0;
+    }
+
+    private bool IsLineInTable(int lineIdx)
+    {
+        for (int i = 0; i < _tables.Count; i++)
+        {
+            if (_tables[i].Lines.Contains(lineIdx))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryPatchSingleLine(
+        int lineIdx,
+        string line,
+        IMarkdownDocument document,
+        int clampedCols,
+        bool wordWrap)
+    {
+        DocumentHighlight highlight = document.Highlight();
+        ReadOnlyMemory<StyledSpan> spans = highlight.GetLineSpans(lineIdx);
+        int firstVis = _lineToFirstVisualRow[lineIdx];
+        int oldRowCount = _lineVisualRowCounts[lineIdx];
+
+        if (!wordWrap || line.Length <= clampedCols)
+        {
+            WrappedEditorRow single = new()
+            {
+                LogicalLine = lineIdx,
+                StartColumn = 0,
+                Length = line.Length,
+                IsFirstRowOfLine = true,
+                Spans = spans,
+            };
+
+            if (oldRowCount == 1)
+            {
+                _rows[firstVis] = single;
+                return true;
+            }
+
+            _rows[firstVis] = single;
+            int removeCount = oldRowCount - 1;
+            if (removeCount > 0)
+            {
+                _rows.RemoveRange(firstVis + 1, removeCount);
+                ShiftLineRowOffsetsAfter(lineIdx, -removeCount);
+            }
+
+            _lineVisualRowCounts[lineIdx] = 1;
+            return true;
+        }
+
+        List<WrappedEditorRow> replacement = BuildWrappedRows(lineIdx, line, spans, clampedCols);
+        int newRowCount = replacement.Count;
+        if (newRowCount == oldRowCount)
+        {
+            for (int i = 0; i < newRowCount; i++)
+            {
+                _rows[firstVis + i] = replacement[i];
+            }
+
+            return true;
+        }
+
+        _rows.RemoveRange(firstVis, oldRowCount);
+        _rows.InsertRange(firstVis, replacement);
+        _lineVisualRowCounts[lineIdx] = newRowCount;
+        ShiftLineRowOffsetsAfter(lineIdx, newRowCount - oldRowCount);
+        return true;
+    }
+
+    private void ShiftLineRowOffsetsAfter(int editedLineIdx, int delta)
+    {
+        if (delta == 0)
+        {
+            return;
+        }
+
+        for (int i = editedLineIdx + 1; i < _builtLineCount; i++)
+        {
+            _lineToFirstVisualRow[i] += delta;
+        }
+
+        if (_tables.Count > 0)
+        {
+            for (int i = 0; i < _tables.Count; i++)
+            {
+                EditorTableRegion t = _tables[i];
+                if (t.Lines.StartLine > editedLineIdx && _tableRanges.TryGetValue(t.Id, out var r))
+                {
+                    _tableRanges[t.Id] = (r.FirstVisualRow + delta, r.LastContentVisualRow + delta, r.LastBlockVisualRow + delta, r.MaxContentColumns);
+                }
+            }
+        }
     }
 
     private void RebuildRows(
@@ -152,16 +277,22 @@ internal sealed class EditorWrapMap
         IMarkdownDocument document,
         int clampedCols,
         bool wordWrap,
-        bool scrollEditorTables,
-        bool geometryChanged)
+        bool scrollEditorTables)
     {
         int lineCount = lines.Count;
         if (_lineToFirstVisualRow.Length < lineCount)
         {
-            _lineToFirstVisualRow = new int[Math.Max(lineCount, _lineToFirstVisualRow.Length * 2)];
+            int nextCap = Math.Max(lineCount, _lineToFirstVisualRow.Length * 2);
+            _lineToFirstVisualRow = new int[nextCap];
+            _lineVisualRowCounts = new int[nextCap];
         }
 
         _rows.Clear();
+        if (_rows.Capacity < lineCount)
+        {
+            _rows.Capacity = lineCount + Math.Min(lineCount / 4, 4096);
+        }
+
         _tables.Clear();
         _tableRanges.Clear();
         IReadOnlyList<EditorTableRegion> tables = document.Tables;
@@ -171,13 +302,16 @@ internal sealed class EditorWrapMap
         }
 
         DocumentHighlight highlight = document.Highlight();
+        ReadOnlySpan<StyledTextRow> hlRows = highlight.LineMemory.Span;
+        bool useFastHl = hlRows.Length == lineCount;
+
         int tableIdx = 0;
         int activeTableStartVisRow = 0;
         int activeTableMaxCols = 0;
 
         for (int lineIdx = 0; lineIdx < lineCount; lineIdx++)
         {
-            IReadOnlyList<StyledSpan> spans = highlight.GetLineSpans(lineIdx);
+            ReadOnlyMemory<StyledSpan> spans = useFastHl ? hlRows[lineIdx].Spans : highlight.GetLineSpans(lineIdx);
             while (tableIdx < _tables.Count && _tables[tableIdx].Lines.EndLine <= lineIdx)
             {
                 tableIdx++;
@@ -189,10 +323,11 @@ internal sealed class EditorWrapMap
 
             if (scrollEditorTables && activeTable is not null)
             {
-                _lineToFirstVisualRow[lineIdx] = _rows.Count;
+                int rowStartIdx = _rows.Count;
+                _lineToFirstVisualRow[lineIdx] = rowStartIdx;
                 if (lineIdx == activeTable.Lines.StartLine)
                 {
-                    activeTableStartVisRow = _rows.Count;
+                    activeTableStartVisRow = rowStartIdx;
                     activeTableMaxCols = 0;
                 }
 
@@ -209,21 +344,6 @@ internal sealed class EditorWrapMap
                     IsTableScrollbarRow = false,
                 });
 
-                CachedLineEntry tableEntry = new()
-                {
-                    LineRef = line,
-                    Spans = spans,
-                    WrappedRows = null,
-                };
-                if (lineIdx < _lineCache.Count)
-                {
-                    _lineCache[lineIdx] = tableEntry;
-                }
-                else
-                {
-                    _lineCache.Add(tableEntry);
-                }
-
                 if (lineIdx == activeTable.Lines.EndLine - 1)
                 {
                     int lastContentVisRow = _rows.Count - 1;
@@ -236,7 +356,7 @@ internal sealed class EditorWrapMap
                             StartColumn = 0,
                             Length = 0,
                             IsFirstRowOfLine = false,
-                            Spans = [],
+                            Spans = ReadOnlyMemory<StyledSpan>.Empty,
                             TableId = activeTable.Id,
                             IsTableScrollbarRow = true,
                         });
@@ -247,20 +367,44 @@ internal sealed class EditorWrapMap
                     tableIdx++;
                 }
 
+                _lineVisualRowCounts[lineIdx] = _rows.Count - rowStartIdx;
                 continue;
             }
 
-            ProcessLine(lineIdx, lines[lineIdx], spans, clampedCols, wordWrap, geometryChanged);
+            int startVis = _rows.Count;
+            _lineToFirstVisualRow[lineIdx] = startVis;
+            string lineText = lines[lineIdx];
+            if (!wordWrap || lineText.Length <= clampedCols)
+            {
+                _rows.Add(new WrappedEditorRow
+                {
+                    LogicalLine = lineIdx,
+                    StartColumn = 0,
+                    Length = lineText.Length,
+                    IsFirstRowOfLine = true,
+                    Spans = spans,
+                });
+                _lineVisualRowCounts[lineIdx] = 1;
+            }
+            else
+            {
+                AppendWrappedRows(lineIdx, lineText, spans, clampedCols);
+                _lineVisualRowCounts[lineIdx] = _rows.Count - startVis;
+            }
         }
 
-        if (_lineCache.Count > lineCount)
-        {
-            _lineCache.RemoveRange(lineCount, _lineCache.Count - lineCount);
-        }
+        _builtLineCount = lineCount;
 
         if (_rows.Count == 0)
         {
-            _rows.Add(new WrappedEditorRow { LogicalLine = 0, StartColumn = 0, Length = 0, IsFirstRowOfLine = true, Spans = [] });
+            _rows.Add(new WrappedEditorRow
+            {
+                LogicalLine = 0,
+                StartColumn = 0,
+                Length = 0,
+                IsFirstRowOfLine = true,
+                Spans = ReadOnlyMemory<StyledSpan>.Empty,
+            });
         }
 
         if (!scrollEditorTables && lineCount > 0)
@@ -271,11 +415,7 @@ internal sealed class EditorWrapMap
                 int startLine = Math.Clamp(table.Lines.StartLine, 0, lineCount - 1);
                 int endLine = Math.Clamp(Math.Max(startLine, table.Lines.EndLine - 1), startLine, lineCount - 1);
                 int firstVisRow = _lineToFirstVisualRow[startLine];
-                int lastVisRow = _lineToFirstVisualRow[endLine];
-                while (lastVisRow + 1 < _rows.Count && _rows[lastVisRow + 1].LogicalLine == endLine)
-                {
-                    lastVisRow++;
-                }
+                int lastVisRow = _lineToFirstVisualRow[endLine] + Math.Max(0, _lineVisualRowCounts[endLine] - 1);
 
                 int maxCols = 0;
                 for (int l = startLine; l <= endLine; l++)
@@ -288,76 +428,29 @@ internal sealed class EditorWrapMap
         }
     }
 
-    private void ProcessLine(
-        int lineIdx,
-        string line,
-        IReadOnlyList<StyledSpan> spans,
-        int clampedCols,
-        bool wordWrap,
-        bool geometryChanged)
+    private void AppendWrappedRows(int lineIdx, string line, ReadOnlyMemory<StyledSpan> spans, int clampedCols)
     {
-        _lineToFirstVisualRow[lineIdx] = _rows.Count;
-        if (!geometryChanged && lineIdx < _lineCache.Count)
+        int offset = 0;
+        while (offset < line.Length)
         {
-            CachedLineEntry cached = _lineCache[lineIdx];
-            if (ReferenceEquals(cached.LineRef, line)
-                && cached.WrappedRows is not null
-                && SpansEqual(cached.Spans, spans))
+            int remaining = line.Length - offset;
+            int take = remaining <= clampedCols
+                ? remaining
+                : FindWrapTake(line, offset, clampedCols);
+            _rows.Add(new WrappedEditorRow
             {
-                _rows.AddRange(cached.WrappedRows);
-                return;
-            }
+                LogicalLine = lineIdx,
+                StartColumn = offset,
+                Length = take,
+                IsFirstRowOfLine = offset == 0,
+                Spans = SliceSpans(spans, offset, take),
+            });
+            offset += take;
         }
-
-        WrappedEditorRow[] wrapped = WrapLine(lineIdx, line, spans, clampedCols, wordWrap);
-        CachedLineEntry entry = new()
-        {
-            LineRef = line,
-            Spans = spans,
-            WrappedRows = wrapped,
-        };
-        if (lineIdx < _lineCache.Count)
-        {
-            _lineCache[lineIdx] = entry;
-        }
-        else
-        {
-            _lineCache.Add(entry);
-        }
-
-        _rows.AddRange(wrapped);
     }
 
-    private static bool SpansEqual(IReadOnlyList<StyledSpan> left, IReadOnlyList<StyledSpan> right)
+    private static List<WrappedEditorRow> BuildWrappedRows(int lineIdx, string line, ReadOnlyMemory<StyledSpan> spans, int clampedCols)
     {
-        if (ReferenceEquals(left, right))
-        {
-            return true;
-        }
-
-        if (left.Count != right.Count)
-        {
-            return false;
-        }
-
-        for (int i = 0; i < left.Count; i++)
-        {
-            if (left[i] != right[i])
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static WrappedEditorRow[] WrapLine(int lineIdx, string line, IReadOnlyList<StyledSpan> spans, int clampedCols, bool wordWrap)
-    {
-        if (!wordWrap || line.Length <= clampedCols)
-        {
-            return [new WrappedEditorRow { LogicalLine = lineIdx, StartColumn = 0, Length = line.Length, IsFirstRowOfLine = true, Spans = spans }];
-        }
-
         List<WrappedEditorRow> built = [];
         int offset = 0;
         while (offset < line.Length)
@@ -377,7 +470,7 @@ internal sealed class EditorWrapMap
             offset += take;
         }
 
-        return [.. built];
+        return built;
     }
 
     private static int FindWrapTake(string line, int offset, int clampedCols)
@@ -386,15 +479,18 @@ internal sealed class EditorWrapMap
         return breakPos > offset ? (breakPos - offset) + 1 : clampedCols;
     }
 
-    private static List<StyledSpan> SliceSpans(IReadOnlyList<StyledSpan> lineSpans, int start, int length)
+    private static ReadOnlyMemory<StyledSpan> SliceSpans(ReadOnlyMemory<StyledSpan> lineSpansMem, int start, int length)
     {
+        ReadOnlySpan<StyledSpan> lineSpans = lineSpansMem.Span;
         int end = start + length;
-        List<StyledSpan> result = new(Math.Min(lineSpans.Count, 8));
+        StyledSpan[]? rented = null;
+        int count = 0;
         int cursor = 0;
-        for (int i = 0; i < lineSpans.Count; i++)
+
+        for (int i = 0; i < lineSpans.Length; i++)
         {
             StyledSpan span = lineSpans[i];
-            int spanEnd = cursor + span.Text.Length;
+            int spanEnd = cursor + span.Length;
             if (spanEnd <= start)
             {
                 cursor = spanEnd;
@@ -407,22 +503,29 @@ internal sealed class EditorWrapMap
             }
 
             int sliceStart = Math.Max(0, start - cursor);
-            int sliceEnd = Math.Min(span.Text.Length, end - cursor);
+            int sliceEnd = Math.Min(span.Length, end - cursor);
             if (sliceEnd > sliceStart)
             {
-                result.Add(sliceStart == 0 && sliceEnd == span.Text.Length ? span : span with { Text = span.Text[sliceStart..sliceEnd] });
+                StyledSpan sliced = sliceStart == 0 && sliceEnd == span.Length
+                    ? span
+                    : span.Slice(sliceStart, sliceEnd - sliceStart, span.Source);
+                if (rented is null)
+                {
+                    rented = new StyledSpan[Math.Min(lineSpans.Length - i, 8)];
+                }
+                else if (count == rented.Length)
+                {
+                    Array.Resize(ref rented, rented.Length * 2);
+                }
+
+                rented[count++] = sliced;
             }
 
             cursor = spanEnd;
         }
 
-        return result;
-    }
-
-    private sealed class CachedLineEntry
-    {
-        public required string LineRef { get; init; }
-        public required IReadOnlyList<StyledSpan> Spans { get; init; }
-        public required WrappedEditorRow[]? WrappedRows { get; init; }
+        return count == 0 || rented is null
+            ? ReadOnlyMemory<StyledSpan>.Empty
+            : new ReadOnlyMemory<StyledSpan>(rented, 0, count);
     }
 }
