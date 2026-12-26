@@ -97,8 +97,13 @@ internal sealed class WaylandEventLoop
         _workbench.IsRepaintRequired = true;
         RenderIfDirty(ignoreFramePacing: true);
 
-        if (_surface.WaitForPendingImages(TimeSpan.FromSeconds(5)))
+        for (int pass = 0; pass < 2; pass++)
         {
+            if (!_surface.WaitForPendingImages(TimeSpan.FromSeconds(5)))
+            {
+                break;
+            }
+
             _workbench.IsRepaintRequired = true;
             RenderIfDirty(ignoreFramePacing: true);
         }

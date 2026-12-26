@@ -129,6 +129,7 @@ internal sealed class FileSettingsStore : ISettingsStore
             ScrollEditorTables = settings.ScrollEditorTables,
             SyncScrolling = settings.SyncScrolling,
             ScaledHeadings = settings.ScaledHeadings,
+            LoadRemoteImages = settings.LoadRemoteImages,
             PreviewWidthPercent = DisplayPreferences.NormalizePreviewWidthPercent(settings.PreviewWidthPercent),
             ShowMenuBar = settings.ShowMenuBar,
             UseNativeWindowFrame = settings.UseNativeWindowFrame,

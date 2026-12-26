@@ -41,6 +41,9 @@ public sealed class WorkbenchSettings
     /// <summary>Whether Preview renders GitHub-style scaled headings (larger H1-H3 with H1/H2 bottom dividers).</summary>
     public bool ScaledHeadings { get; init; } = true;
 
+    /// <summary>Whether remote HTTP/HTTPS images are fetched asynchronously and rendered in Preview.</summary>
+    public bool LoadRemoteImages { get; init; } = true;
+
     /// <summary>Centered content column width percentage used when Preview spans the full window (50, 65, 80, or 100).</summary>
     public int PreviewWidthPercent { get; init; } = 100;
 
@@ -83,6 +86,7 @@ public sealed class WorkbenchSettings
         bool? scrollEditorTables = null,
         bool? syncScrolling = null,
         bool? scaledHeadings = null,
+        bool? loadRemoteImages = null,
         int? previewWidthPercent = null,
         bool? showMenuBar = null,
         bool? useNativeWindowFrame = null,
@@ -104,6 +108,7 @@ public sealed class WorkbenchSettings
             ScrollEditorTables = scrollEditorTables ?? ScrollEditorTables,
             SyncScrolling = syncScrolling ?? SyncScrolling,
             ScaledHeadings = scaledHeadings ?? ScaledHeadings,
+            LoadRemoteImages = loadRemoteImages ?? LoadRemoteImages,
             PreviewWidthPercent = previewWidthPercent ?? PreviewWidthPercent,
             ShowMenuBar = showMenuBar ?? ShowMenuBar,
             UseNativeWindowFrame = useNativeWindowFrame ?? UseNativeWindowFrame,

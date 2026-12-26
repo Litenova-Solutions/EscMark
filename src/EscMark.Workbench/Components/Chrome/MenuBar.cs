@@ -240,6 +240,7 @@ internal sealed class MenuBar
             Item("Scrollable Blocks", string.Empty, new ViewCommand.ToggleScrollEditorTables(), state.ScrollEditorTables),
             Item("Sync Scrolling", string.Empty, new ViewCommand.ToggleSyncScrolling(), state.SyncScrolling),
             Item("Scaled Headings", string.Empty, new ViewCommand.ToggleScaledHeadings(), state.ScaledHeadings),
+            Item("Remote Images", string.Empty, new ViewCommand.ToggleLoadRemoteImages(), state.LoadRemoteImages),
             Item("Native Window Frame", string.Empty, new WindowCommand.ToggleNativeFrame(), state.UseNativeWindowFrame),
         ],
     };

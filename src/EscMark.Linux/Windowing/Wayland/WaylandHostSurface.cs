@@ -27,6 +27,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
     private readonly BorderlessWindowHitTest _hitTest;
     private readonly ISettingsStore _settingsStore;
     private readonly ImageTextureCache _imageTextureCache;
+    private readonly RemoteImageCache _remoteImageCache;
     private readonly WaylandKeyMapper _keyMapper;
     private readonly string _fontFamily;
     private readonly int _defaultFontSizePoints;
@@ -48,6 +49,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
         Func<IWorkbench, BorderlessWindowHitTest> createHitTest,
         ISettingsStore settingsStore,
         ImageTextureCache imageTextureCache,
+        RemoteImageCache remoteImageCache,
         WaylandKeyMapper keyMapper,
         string fontFamily,
         int fontSizePoints,
@@ -60,6 +62,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
         ArgumentNullException.ThrowIfNull(createHitTest);
         ArgumentNullException.ThrowIfNull(settingsStore);
         ArgumentNullException.ThrowIfNull(imageTextureCache);
+        ArgumentNullException.ThrowIfNull(remoteImageCache);
         ArgumentNullException.ThrowIfNull(keyMapper);
         ArgumentException.ThrowIfNullOrWhiteSpace(fontFamily);
 
@@ -67,6 +70,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
         _renderTarget = new FramebufferRenderTarget(windowSurface);
         _settingsStore = settingsStore;
         _imageTextureCache = imageTextureCache;
+        _remoteImageCache = remoteImageCache;
         _keyMapper = keyMapper;
         _fontFamily = fontFamily;
         _defaultFontSizePoints = WorkbenchMetrics.ClampFontSizePoints(fontSizePoints);
@@ -80,6 +84,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
 
         ConfigureHitTest(!_workbench.Appearance.UseNativeWindowFrame);
         _imageTextureCache.SetCompletionNotifier(_windowSurface.Wake);
+        _remoteImageCache.SetCompletionNotifier(_windowSurface.Wake);
 
         PrebakedAtlas? prebaked = prebakedAtlasTask is not null ? prebakedAtlasTask.GetAwaiter().GetResult() : null;
         RebuildTypographyAndLayout(prebaked);
@@ -98,13 +103,51 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
     /// <summary>Whether <see cref="RequestClose"/> has been triggered.</summary>
     public bool CloseRequested => _closeRequested;
 
-    /// <summary>Uploads any completed background image decodes on the main thread.</summary>
+    /// <summary>Uploads any completed background image decodes and applies completed remote fetches on the main thread.</summary>
     public bool DrainDecodedImages()
-        => !_disposed && _imageTextureCache.DrainCompleted(_renderTarget);
+    {
+        if (_disposed)
+        {
+            return false;
+        }
 
-    /// <summary>Waits for all in-flight image decodes to finish uploading on the main thread.</summary>
+        bool changed = false;
+        if (_remoteImageCache.ConsumeCompletedUpdates())
+        {
+            _workbench.Dispatch(new InputEvent.RemoteImagesUpdated());
+            changed = true;
+        }
+
+        if (_imageTextureCache.DrainCompleted(_renderTarget))
+        {
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    /// <summary>Waits for all in-flight remote downloads and image decodes to finish uploading on the main thread.</summary>
     public bool WaitForPendingImages(TimeSpan timeout)
-        => !_disposed && _imageTextureCache.WaitForPendingUploads(_renderTarget, timeout);
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        bool changed = false;
+        if (_remoteImageCache.WaitForPendingDownloads(timeout))
+        {
+            _workbench.Dispatch(new InputEvent.RemoteImagesUpdated());
+            changed = true;
+        }
+
+        if (_imageTextureCache.WaitForPendingUploads(_renderTarget, timeout))
+        {
+            changed = true;
+        }
+
+        return changed;
+    }
 
     /// <summary>Updates the edge resize cursor override for the current physical pointer position.</summary>
     public void UpdateEdgeCursor(int physicalX, int physicalY, bool buttonHeld)
@@ -266,6 +309,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
 
         _disposed = true;
         _imageTextureCache.SetCompletionNotifier(null);
+        _remoteImageCache.SetCompletionNotifier(null);
         _windowSurface.SetHitTestClassifier(null);
         _imageTextureCache.Dispose();
         _atlas?.Dispose();

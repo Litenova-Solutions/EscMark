@@ -57,6 +57,7 @@ internal sealed class Workbench : IWorkbench
         IDiagnosticSink diagnostics,
         TimeProvider timeProvider,
         IImageSizeReader imageSizeReader,
+        IRemoteImageStore remoteImageStore,
         long maxFileSizeBytes = WorkbenchMetrics.DefaultMaxFileSizeBytes,
         bool deferInitialLayout = false)
     {
@@ -69,6 +70,7 @@ internal sealed class Workbench : IWorkbench
         ArgumentNullException.ThrowIfNull(diagnostics);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(imageSizeReader);
+        ArgumentNullException.ThrowIfNull(remoteImageStore);
 
         _fileSystem = fileSystem;
         _preferredDocumentViewMode = settings.ViewMode;
@@ -90,7 +92,7 @@ internal sealed class Workbench : IWorkbench
         Editor = new EditorPane(Document, Layout, Appearance, new TableFormatAction(timeProvider), new EditorTableViewport());
 
         var codeBlocks = new CodeBlockViewport(timeProvider);
-        var imageResolver = new PreviewImageResolver(fileSystem, imageSizeReader);
+        var imageResolver = new PreviewImageResolver(fileSystem, imageSizeReader, remoteImageStore);
         Preview = new PreviewPane(Document, Layout, Appearance, new PreviewLineMetrics(), codeBlocks, new PreviewSelection(codeBlocks), imageResolver, rootDir);
         ScrollSync = new ScrollSynchronizer(Editor, Preview, Layout, Document);
 
@@ -154,7 +156,21 @@ internal sealed class Workbench : IWorkbench
             case InputEvent.PointerMoved moved: _pointer.HandlePointerMoved(moved); break;
             case InputEvent.PointerUp up: _pointer.HandlePointerUp(up); break;
             case InputEvent.MouseWheel wheel: _pointer.HandleWheel(wheel); break;
+            case InputEvent.RemoteImagesUpdated: OnRemoteImagesUpdated(); break;
         }
+    }
+
+    public void OnRemoteImagesUpdated()
+    {
+        Preview.RefreshRemoteImages(resetFailures: false);
+        IsRepaintRequired = true;
+    }
+
+    public void OnRemoteImagesSettingChanged(bool enabled)
+    {
+        Preview.RefreshRemoteImages(resetFailures: enabled);
+        RefreshChrome();
+        SetStatus(enabled ? "Remote images: On" : "Remote images: Off");
     }
 
     public void Tick()
@@ -469,6 +485,7 @@ internal sealed class Workbench : IWorkbench
             ScrollEditorTables = Appearance.ScrollEditorTables,
             SyncScrolling = Appearance.SyncScroll,
             ScaledHeadings = Appearance.ScaledHeadingsPreference,
+            LoadRemoteImages = Appearance.LoadRemoteImages,
             UseNativeWindowFrame = Appearance.UseNativeWindowFrame,
             HasUnsavedChanges = Document.IsDirty,
             IsFindBarOpen = FindBar.IsOpen,

@@ -21,6 +21,7 @@ public sealed class WorkbenchFactory : IWorkbenchFactory
     private readonly IMarkdownDocumentFactory _markdownDocuments;
     private readonly IDirectoryWatcherFactory _watcherFactory;
     private readonly IImageSizeReader _imageSizeReader;
+    private readonly IRemoteImageStore _remoteImageStore;
     private readonly IDiagnosticSink _diagnostics;
     private readonly TimeProvider _timeProvider;
     private readonly ThemeId? _defaultHostTheme;
@@ -37,6 +38,7 @@ public sealed class WorkbenchFactory : IWorkbenchFactory
     /// <param name="diagnosticSink">Optional diagnostic sink for non-fatal I/O and parse errors.</param>
     /// <param name="timeProvider">Optional clock used for debouncing and feedback timers; defaults to <see cref="TimeProvider.System"/>.</param>
     /// <param name="imageSizeReader">Optional header-only image dimension reader used for preview image layout.</param>
+    /// <param name="remoteImageStore">Optional asynchronous remote HTTP/HTTPS image cache store.</param>
     public WorkbenchFactory(
         IMarkdownDocumentFactory markdownDocuments,
         IFileSystem? fileSystem = null,
@@ -46,7 +48,8 @@ public sealed class WorkbenchFactory : IWorkbenchFactory
         ThemeId? defaultHostTheme = null,
         IDiagnosticSink? diagnosticSink = null,
         TimeProvider? timeProvider = null,
-        IImageSizeReader? imageSizeReader = null)
+        IImageSizeReader? imageSizeReader = null,
+        IRemoteImageStore? remoteImageStore = null)
     {
         ArgumentNullException.ThrowIfNull(markdownDocuments);
 
@@ -55,6 +58,7 @@ public sealed class WorkbenchFactory : IWorkbenchFactory
         Environment = environment ?? LocalEnvironment.Default;
         _watcherFactory = watcherFactory ?? new LocalDirectoryWatcherFactory();
         _imageSizeReader = imageSizeReader ?? NullImageSizeReader.Instance;
+        _remoteImageStore = remoteImageStore ?? NullRemoteImageStore.Instance;
         _diagnostics = diagnosticSink ?? NullDiagnosticSink.Instance;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _defaultHostTheme = defaultHostTheme;
@@ -102,13 +106,15 @@ public sealed class WorkbenchFactory : IWorkbenchFactory
     /// <param name="diagnosticSink">Optional diagnostic sink for non-fatal I/O and parse errors.</param>
     /// <param name="timeProvider">Optional clock used for debouncing and feedback timers.</param>
     /// <param name="imageSizeReader">Optional header-only image dimension reader used for preview image layout.</param>
+    /// <param name="remoteImageStore">Optional asynchronous remote HTTP/HTTPS image cache store.</param>
     public static WorkbenchFactory CreateDefault(
         IMarkdownDocumentFactory markdownDocuments,
         IReadOnlyList<IThemeReader>? extraThemeReaders = null,
         ThemeId? defaultHostTheme = null,
         IDiagnosticSink? diagnosticSink = null,
         TimeProvider? timeProvider = null,
-        IImageSizeReader? imageSizeReader = null)
+        IImageSizeReader? imageSizeReader = null,
+        IRemoteImageStore? remoteImageStore = null)
         => new(
             markdownDocuments,
             fileSystem: LocalFileSystem.Default,
@@ -118,7 +124,8 @@ public sealed class WorkbenchFactory : IWorkbenchFactory
             defaultHostTheme: defaultHostTheme,
             diagnosticSink: diagnosticSink,
             timeProvider: timeProvider,
-            imageSizeReader: imageSizeReader);
+            imageSizeReader: imageSizeReader,
+            remoteImageStore: remoteImageStore);
 
     /// <summary>Returns the default local OS <see cref="IFileSystem"/> implementation for host composition roots.</summary>
     public static IFileSystem CreateDefaultFileSystem() => LocalFileSystem.Default;
@@ -151,6 +158,7 @@ public sealed class WorkbenchFactory : IWorkbenchFactory
             _diagnostics,
             _timeProvider,
             _imageSizeReader,
+            _remoteImageStore,
             maxFileSizeBytes,
             deferInitialLayout);
 

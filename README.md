@@ -188,6 +188,8 @@ Options:
   --font <family>                 Monospace font family resolved via fontconfig
   --font-size <pt>                Base font size in points (8..36)
   --backend <mode>                Display backend: auto, wayland, sdl2, or offscreen
+  --remote-images                 Enable remote HTTP/HTTPS image loading
+  --no-remote-images              Disable remote HTTP/HTTPS image loading
   -v, --version                   Show application version
   -h, --help                      Show this help text
 ```

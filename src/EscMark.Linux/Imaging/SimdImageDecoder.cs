@@ -26,6 +26,22 @@ internal sealed class SimdImageDecoder
     public bool IsValidDimension(int width, int height)
         => width > 0 && height > 0 && width <= MaxDimensionPx && height <= MaxDimensionPx;
 
+    /// <summary>Checks whether <paramref name="data"/> begins with a supported raster or SVG image signature.</summary>
+    public bool CanDecodeBytes(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 10)
+        {
+            return false;
+        }
+
+        return PngImageDecoder.CanDecode(data)
+            || JpegImageDecoder.CanDecode(data)
+            || WebpImageDecoder.CanDecode(data)
+            || GifImageDecoder.CanDecode(data)
+            || BmpImageDecoder.CanDecode(data)
+            || (NativeSvgDecoder.IsAvailable && NativeSvgDecoder.IsSvgData(data));
+    }
+
     /// <summary>Probes image dimensions from the leading file header bytes without decoding pixel payloads.</summary>
     /// <param name="fullPath">Absolute local path to the image file.</param>
     public ImageDimensions? TryReadDimensions(string fullPath)
@@ -49,6 +65,11 @@ internal sealed class SimdImageDecoder
             if (JpegImageDecoder.CanDecode(probe))
             {
                 return TryReadJpegDimensions(stream, probe);
+            }
+
+            if (NativeSvgDecoder.IsAvailable && NativeSvgDecoder.IsSvgData(probe))
+            {
+                return TryReadSvgDimensions(stream);
             }
 
             return null;
@@ -129,6 +150,11 @@ internal sealed class SimdImageDecoder
             if (BmpImageDecoder.CanDecode(data))
             {
                 return DecodeIntoPooled(data, BmpImageDecoder.TryReadInfo, static (src, dst, _) => BmpImageDecoder.TryDecodeIntoRgba8(src, dst), maxDecodedBytes);
+            }
+
+            if (NativeSvgDecoder.IsAvailable && NativeSvgDecoder.IsSvgData(data))
+            {
+                return NativeSvgDecoder.TryDecodeRgba(data, maxDecodedBytes);
             }
 
             return null;
@@ -313,6 +339,27 @@ internal sealed class SimdImageDecoder
 
         dimensions = new ImageDimensions(width, height);
         return true;
+    }
+
+    private static ImageDimensions? TryReadSvgDimensions(FileStream stream)
+    {
+        if (stream.Length <= 0 || stream.Length > MaxJpegHeaderScanBytes)
+        {
+            return null;
+        }
+
+        int len = (int)stream.Length;
+        byte[] rented = ArrayPool<byte>.Shared.Rent(len);
+        try
+        {
+            stream.Position = 0;
+            int read = ReadUpTo(stream, rented.AsSpan(0, len));
+            return read == len ? NativeSvgDecoder.TryReadDimensions(rented.AsSpan(0, len)) : null;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 
     private ImageDimensions? TryReadJpegDimensions(FileStream stream, ReadOnlySpan<byte> initialHeader)

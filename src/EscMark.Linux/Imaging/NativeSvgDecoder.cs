@@ -1,0 +1,417 @@
+using System.Buffers;
+using System.Runtime.InteropServices;
+using EscMark.Workbench.Abstractions.Platform;
+
+namespace EscMark.Linux.Imaging;
+
+/// <summary>
+/// Optional runtime-bound native <c>librsvg-2.so.2</c> + <c>libcairo.so.2</c> SVG rasterizer with zero direct ELF links.
+/// </summary>
+internal static unsafe class NativeSvgDecoder
+{
+    private const int CairoFormatArgb32 = 0;
+    private const int MaxRasterDimensionPx = 2048;
+
+    private static readonly NativeApi? Api = TryLoadApi();
+
+    public static bool IsAvailable => Api is not null;
+
+    public static bool IsSvgData(ReadOnlySpan<byte> data)
+    {
+        int i = 0;
+        if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
+        {
+            i = 3;
+        }
+
+        int scanLimit = Math.Min(data.Length, 1024);
+        while (i < scanLimit)
+        {
+            while (i < scanLimit && data[i] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
+            {
+                i++;
+            }
+
+            if (i + 4 >= scanLimit || data[i] != (byte)'<')
+            {
+                return false;
+            }
+
+            if (MatchesAsciiIgnoreCase(data[i..], "<svg"u8)
+                && (i + 4 == data.Length || data[i + 4] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n' or (byte)'>' or (byte)'/'))
+            {
+                return true;
+            }
+
+            // Skip XML declaration, DOCTYPE, or comment prolog before <svg>.
+            if (i + 1 < scanLimit && (data[i + 1] == (byte)'?' || data[i + 1] == (byte)'!'))
+            {
+                if (i + 3 < scanLimit && data[i + 1] == (byte)'!' && data[i + 2] == (byte)'-' && data[i + 3] == (byte)'-')
+                {
+                    int endComment = data[(i + 4)..scanLimit].IndexOf("-->"u8);
+                    if (endComment < 0)
+                    {
+                        return false;
+                    }
+
+                    i += 4 + endComment + 3;
+                    continue;
+                }
+
+                int endTag = data[(i + 2)..scanLimit].IndexOf((byte)'>');
+                if (endTag < 0)
+                {
+                    return false;
+                }
+
+                i += 2 + endTag + 1;
+                continue;
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    public static ImageDimensions? TryReadDimensions(ReadOnlySpan<byte> svgBytes)
+    {
+        if (Api is not { } api || !IsSvgData(svgBytes))
+        {
+            return null;
+        }
+
+        nint handle = CreateHandle(api, svgBytes);
+        if (handle == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return TryGetDimensions(api, handle, out int width, out int height)
+                ? new ImageDimensions(width, height)
+                : null;
+        }
+        finally
+        {
+            api.GObjectUnref(handle);
+        }
+    }
+
+    public static DecodedImageBuffer? TryDecodeRgba(ReadOnlySpan<byte> svgBytes, long maxDecodedBytes)
+    {
+        if (Api is not { } api || !IsSvgData(svgBytes))
+        {
+            return null;
+        }
+
+        nint handle = CreateHandle(api, svgBytes);
+        if (handle == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (!TryGetDimensions(api, handle, out int width, out int height))
+            {
+                return null;
+            }
+
+            long byteCountLong = (long)width * height * 4;
+            if (byteCountLong <= 0 || byteCountLong > maxDecodedBytes || byteCountLong > int.MaxValue)
+            {
+                return null;
+            }
+
+            int byteCount = (int)byteCountLong;
+            byte[] rented = ArrayPool<byte>.Shared.Rent(byteCount);
+            bool succeeded = false;
+            try
+            {
+                rented.AsSpan(0, byteCount).Clear();
+                fixed (byte* dstPtr = rented)
+                {
+                    nint surface = api.CairoImageSurfaceCreateForData(dstPtr, CairoFormatArgb32, width, height, width * 4);
+                    if (surface == 0)
+                    {
+                        return null;
+                    }
+
+                    nint cr = 0;
+                    try
+                    {
+                        cr = api.CairoCreate(surface);
+                        if (cr == 0)
+                        {
+                            return null;
+                        }
+
+                        if (api.RsvgRenderDocument is not null)
+                        {
+                            RsvgRectangle viewport = new() { X = 0, Y = 0, Width = width, Height = height };
+                            nint err = 0;
+                            int ok = api.RsvgRenderDocument(handle, cr, &viewport, &err);
+                            if (err != 0 && api.GErrorFree != null)
+                            {
+                                api.GErrorFree(err);
+                            }
+
+                            if (ok == 0)
+                            {
+                                return null;
+                            }
+                        }
+                        else if (api.RsvgRenderCairo is not null)
+                        {
+                            if (api.RsvgRenderCairo(handle, cr) == 0)
+                            {
+                                return null;
+                            }
+                        }
+                        else
+                        {
+                            return null;
+                        }
+
+                        api.CairoSurfaceFlush(surface);
+                    }
+                    finally
+                    {
+                        if (cr != 0)
+                        {
+                            api.CairoDestroy(cr);
+                        }
+
+                        api.CairoSurfaceDestroy(surface);
+                    }
+
+                    ConvertCairoArgb32ToStraightRgba8(dstPtr, byteCount);
+                }
+
+                succeeded = true;
+                return new DecodedImageBuffer(rented, byteCount, new ImageDimensions(width, height));
+            }
+            finally
+            {
+                if (!succeeded)
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
+        }
+        finally
+        {
+            api.GObjectUnref(handle);
+        }
+    }
+
+    private static nint CreateHandle(NativeApi api, ReadOnlySpan<byte> svgBytes)
+    {
+        fixed (byte* dataPtr = svgBytes)
+        {
+            nint err = 0;
+            nint handle = api.RsvgNewFromData(dataPtr, (nuint)svgBytes.Length, &err);
+            if (err != 0 && api.GErrorFree != null)
+            {
+                api.GErrorFree(err);
+            }
+
+            return handle;
+        }
+    }
+
+    private static bool TryGetDimensions(NativeApi api, nint handle, out int width, out int height)
+    {
+        double w = 0;
+        double h = 0;
+
+        if (api.RsvgGetIntrinsicSize is not null && api.RsvgGetIntrinsicSize(handle, &w, &h) != 0 && w > 0.5 && h > 0.5)
+        {
+            ClampDimensions(w, h, out width, out height);
+            return true;
+        }
+
+        if (api.RsvgGetDimensions is not null)
+        {
+            RsvgDimensionData dims = default;
+            api.RsvgGetDimensions(handle, &dims);
+            if (dims.Width > 0 && dims.Height > 0)
+            {
+                ClampDimensions(dims.Width, dims.Height, out width, out height);
+                return true;
+            }
+        }
+
+        width = 0;
+        height = 0;
+        return false;
+    }
+
+    private static void ClampDimensions(double rawW, double rawH, out int width, out int height)
+    {
+        double maxSide = Math.Max(rawW, rawH);
+        double scale = maxSide > MaxRasterDimensionPx ? MaxRasterDimensionPx / maxSide : 1.0;
+        width = Math.Clamp((int)Math.Round(rawW * scale), 1, MaxRasterDimensionPx);
+        height = Math.Clamp((int)Math.Round(rawH * scale), 1, MaxRasterDimensionPx);
+    }
+
+    private static void ConvertCairoArgb32ToStraightRgba8(byte* ptr, int byteCount)
+    {
+        for (int i = 0; i < byteCount; i += 4)
+        {
+            byte b = ptr[i];
+            byte g = ptr[i + 1];
+            byte r = ptr[i + 2];
+            byte a = ptr[i + 3];
+
+            if (a == 0)
+            {
+                ptr[i] = 0;
+                ptr[i + 1] = 0;
+                ptr[i + 2] = 0;
+                ptr[i + 3] = 0;
+            }
+            else if (a == 255)
+            {
+                ptr[i] = r;
+                ptr[i + 1] = g;
+                ptr[i + 2] = b;
+            }
+            else
+            {
+                int half = a >> 1;
+                ptr[i] = (byte)Math.Min(255, ((r * 255) + half) / a);
+                ptr[i + 1] = (byte)Math.Min(255, ((g * 255) + half) / a);
+                ptr[i + 2] = (byte)Math.Min(255, ((b * 255) + half) / a);
+            }
+        }
+    }
+
+    private static bool MatchesAsciiIgnoreCase(ReadOnlySpan<byte> span, ReadOnlySpan<byte> asciiLower)
+    {
+        if (span.Length < asciiLower.Length)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < asciiLower.Length; i++)
+        {
+            byte c = span[i];
+            if (c is >= (byte)'A' and <= (byte)'Z')
+            {
+                c = (byte)(c + 32);
+            }
+
+            if (c != asciiLower[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static NativeApi? TryLoadApi()
+    {
+        if (!TryLoadLibrary(["librsvg-2.so.2", "librsvg-2.so"], out nint rsvg)
+            || !TryLoadLibrary(["libcairo.so.2", "libcairo.so"], out nint cairo)
+            || !TryLoadLibrary(["libgobject-2.0.so.0", "libgobject-2.0.so"], out nint gobject))
+        {
+            return null;
+        }
+
+        _ = TryLoadLibrary(["libglib-2.0.so.0", "libglib-2.0.so"], out nint glib);
+
+        if (!NativeLibrary.TryGetExport(rsvg, "rsvg_handle_new_from_data", out nint newFromData)
+            || !NativeLibrary.TryGetExport(cairo, "cairo_image_surface_create_for_data", out nint createSurface)
+            || !NativeLibrary.TryGetExport(cairo, "cairo_create", out nint cairoCreate)
+            || !NativeLibrary.TryGetExport(cairo, "cairo_surface_flush", out nint surfaceFlush)
+            || !NativeLibrary.TryGetExport(cairo, "cairo_destroy", out nint cairoDestroy)
+            || !NativeLibrary.TryGetExport(cairo, "cairo_surface_destroy", out nint surfaceDestroy)
+            || !NativeLibrary.TryGetExport(gobject, "g_object_unref", out nint unref))
+        {
+            return null;
+        }
+
+        NativeLibrary.TryGetExport(rsvg, "rsvg_handle_get_intrinsic_size_in_pixels", out nint getIntrinsic);
+        NativeLibrary.TryGetExport(rsvg, "rsvg_handle_get_dimensions", out nint getDims);
+        NativeLibrary.TryGetExport(rsvg, "rsvg_handle_render_document", out nint renderDoc);
+        NativeLibrary.TryGetExport(rsvg, "rsvg_handle_render_cairo", out nint renderCairo);
+        if ((getIntrinsic == 0 && getDims == 0) || (renderDoc == 0 && renderCairo == 0))
+        {
+            return null;
+        }
+
+        nint errorFree = 0;
+        if (glib != 0)
+        {
+            NativeLibrary.TryGetExport(glib, "g_error_free", out errorFree);
+        }
+
+        return new NativeApi
+        {
+            RsvgNewFromData = (delegate* unmanaged[Cdecl]<byte*, nuint, nint*, nint>)newFromData,
+            RsvgGetIntrinsicSize = (delegate* unmanaged[Cdecl]<nint, double*, double*, int>)getIntrinsic,
+            RsvgGetDimensions = (delegate* unmanaged[Cdecl]<nint, RsvgDimensionData*, void>)getDims,
+            RsvgRenderDocument = (delegate* unmanaged[Cdecl]<nint, nint, RsvgRectangle*, nint*, int>)renderDoc,
+            RsvgRenderCairo = (delegate* unmanaged[Cdecl]<nint, nint, int>)renderCairo,
+            CairoImageSurfaceCreateForData = (delegate* unmanaged[Cdecl]<byte*, int, int, int, int, nint>)createSurface,
+            CairoCreate = (delegate* unmanaged[Cdecl]<nint, nint>)cairoCreate,
+            CairoSurfaceFlush = (delegate* unmanaged[Cdecl]<nint, void>)surfaceFlush,
+            CairoDestroy = (delegate* unmanaged[Cdecl]<nint, void>)cairoDestroy,
+            CairoSurfaceDestroy = (delegate* unmanaged[Cdecl]<nint, void>)surfaceDestroy,
+            GObjectUnref = (delegate* unmanaged[Cdecl]<nint, void>)unref,
+            GErrorFree = errorFree != 0 ? (delegate* unmanaged[Cdecl]<nint, void>)errorFree : null,
+        };
+    }
+
+    private static bool TryLoadLibrary(ReadOnlySpan<string> candidates, out nint handle)
+    {
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            if (NativeLibrary.TryLoad(candidates[i], out handle))
+            {
+                return true;
+            }
+        }
+
+        handle = 0;
+        return false;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RsvgDimensionData
+    {
+        public int Width;
+        public int Height;
+        public double Em;
+        public double Ex;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RsvgRectangle
+    {
+        public double X;
+        public double Y;
+        public double Width;
+        public double Height;
+    }
+
+    private sealed class NativeApi
+    {
+        public required delegate* unmanaged[Cdecl]<byte*, nuint, nint*, nint> RsvgNewFromData;
+        public delegate* unmanaged[Cdecl]<nint, double*, double*, int> RsvgGetIntrinsicSize;
+        public delegate* unmanaged[Cdecl]<nint, RsvgDimensionData*, void> RsvgGetDimensions;
+        public delegate* unmanaged[Cdecl]<nint, nint, RsvgRectangle*, nint*, int> RsvgRenderDocument;
+        public delegate* unmanaged[Cdecl]<nint, nint, int> RsvgRenderCairo;
+        public required delegate* unmanaged[Cdecl]<byte*, int, int, int, int, nint> CairoImageSurfaceCreateForData;
+        public required delegate* unmanaged[Cdecl]<nint, nint> CairoCreate;
+        public required delegate* unmanaged[Cdecl]<nint, void> CairoSurfaceFlush;
+        public required delegate* unmanaged[Cdecl]<nint, void> CairoDestroy;
+        public required delegate* unmanaged[Cdecl]<nint, void> CairoSurfaceDestroy;
+        public required delegate* unmanaged[Cdecl]<nint, void> GObjectUnref;
+        public delegate* unmanaged[Cdecl]<nint, void> GErrorFree;
+    }
+}

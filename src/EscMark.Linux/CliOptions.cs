@@ -73,4 +73,7 @@ internal sealed class CliOptions
 
     /// <summary>Gets the optional display backend override (<c>auto</c>, <c>wayland</c>, <c>sdl2</c>, or <c>offscreen</c>).</summary>
     public string? Backend { get; init; }
+
+    /// <summary>Gets the optional override enabling or disabling remote HTTP/HTTPS image loading.</summary>
+    public bool? LoadRemoteImages { get; init; }
 }

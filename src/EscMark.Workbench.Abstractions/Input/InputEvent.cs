@@ -129,4 +129,7 @@ public abstract class InputEvent
         /// <summary>Clipboard text string.</summary>
         public required string Text { get; init; }
     }
+
+    /// <summary>Signals that one or more background remote image fetches completed and preview image bounds should refresh.</summary>
+    public sealed class RemoteImagesUpdated : InputEvent;
 }

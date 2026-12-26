@@ -17,19 +17,25 @@ internal sealed class PreviewImageResolver
 
     private readonly IFileSystem _fileSystem;
     private readonly IImageSizeReader _imageSizeReader;
+    private readonly IRemoteImageStore _remoteImageStore;
     private readonly Dictionary<string, ResolvedImageSource> _sourceCache = new(StringComparer.Ordinal);
 
     /// <summary>Initializes a new preview image resolver.</summary>
-    public PreviewImageResolver(IFileSystem fileSystem, IImageSizeReader imageSizeReader)
+    public PreviewImageResolver(IFileSystem fileSystem, IImageSizeReader imageSizeReader, IRemoteImageStore remoteImageStore)
     {
         ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentNullException.ThrowIfNull(imageSizeReader);
+        ArgumentNullException.ThrowIfNull(remoteImageStore);
         _fileSystem = fileSystem;
         _imageSizeReader = imageSizeReader;
+        _remoteImageStore = remoteImageStore;
     }
 
     /// <summary>Clears cached source resolutions and image header dimensions.</summary>
     public void ClearCache() => _sourceCache.Clear();
+
+    /// <summary>Clears remote failure backoffs so previously failed remote images can be retried.</summary>
+    public void ResetRemoteFailures() => _remoteImageStore.ResetFailures();
 
     /// <summary>Computes the total vertical pixel height reserved for <paramref name="image"/>.</summary>
     public int ComputeReservedHeightPx(
@@ -41,13 +47,14 @@ internal sealed class PreviewImageResolver
         ViewMode viewMode,
         int sourceLineCount,
         bool showLineNumbers,
-        bool isDarkTheme = true)
+        bool isDarkTheme = true,
+        bool allowRemoteImages = false)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(geometry);
 
         string effectiveSource = SelectSource(image, isDarkTheme);
-        ResolvedImageSource resolved = Resolve(effectiveSource, activeFilePath, workspaceRoot);
+        ResolvedImageSource resolved = Resolve(effectiveSource, activeFilePath, workspaceRoot, allowRemoteImages);
         ImageLayoutMetrics metrics = ComputeMetrics(
             image,
             resolved,
@@ -71,14 +78,15 @@ internal sealed class PreviewImageResolver
         ViewMode viewMode,
         int sourceLineCount,
         bool showLineNumbers,
-        bool isDarkTheme = true)
+        bool isDarkTheme = true,
+        bool allowRemoteImages = false)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(geometry);
         ArgumentNullException.ThrowIfNull(lineMetrics);
 
         string effectiveSource = SelectSource(image, isDarkTheme);
-        ResolvedImageSource resolved = Resolve(effectiveSource, activeFilePath, workspaceRoot);
+        ResolvedImageSource resolved = Resolve(effectiveSource, activeFilePath, workspaceRoot, allowRemoteImages);
         ImageLayoutMetrics metrics = ComputeMetrics(
             image,
             resolved,
@@ -118,31 +126,36 @@ internal sealed class PreviewImageResolver
             ImageRect = imageRect,
             ResolvedLocalPath = resolved.ResolvedLocalPath,
             IsRemote = resolved.IsRemote,
+            IsRemoteLoading = resolved.IsRemoteLoading,
             IntrinsicSize = resolved.IntrinsicSize,
         };
     }
 
-    private ResolvedImageSource Resolve(string source, string? activeFilePath, string workspaceRoot)
+    private ResolvedImageSource Resolve(string source, string? activeFilePath, string workspaceRoot, bool allowRemoteImages)
     {
         string baseDir = !string.IsNullOrWhiteSpace(activeFilePath)
             ? Path.GetDirectoryName(activeFilePath) ?? workspaceRoot
             : workspaceRoot;
-        string cacheKey = $"{baseDir}\0{source}";
+        string cacheKey = $"{baseDir}\0{(allowRemoteImages ? '1' : '0')}\0{source}";
         if (_sourceCache.TryGetValue(cacheKey, out ResolvedImageSource cached))
         {
             return cached;
         }
 
-        ResolvedImageSource resolved = ResolveUncached(source, baseDir);
-        _sourceCache[cacheKey] = resolved;
+        ResolvedImageSource resolved = ResolveUncached(source, baseDir, allowRemoteImages);
+        if (!resolved.IsRemoteLoading)
+        {
+            _sourceCache[cacheKey] = resolved;
+        }
+
         return resolved;
     }
 
-    private ResolvedImageSource ResolveUncached(string source, string baseDir)
+    private ResolvedImageSource ResolveUncached(string source, string baseDir, bool allowRemoteImages)
     {
         if (string.IsNullOrWhiteSpace(source))
         {
-            return new ResolvedImageSource(null, false, null);
+            return new ResolvedImageSource(null, false, false, null);
         }
 
         string trimmed = source.Trim();
@@ -151,7 +164,25 @@ internal sealed class PreviewImageResolver
             if (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
                 || uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
             {
-                return new ResolvedImageSource(null, true, null);
+                RemoteImageResolution remote = _remoteImageStore.Resolve(trimmed, allowRemoteImages);
+                if (remote.Status == RemoteImageFetchStatus.Ready
+                    && !string.IsNullOrWhiteSpace(remote.CachedLocalPath)
+                    && _fileSystem.FileExists(remote.CachedLocalPath))
+                {
+                    ImageDimensions? dims = _imageSizeReader.TryReadSize(remote.CachedLocalPath);
+                    if (dims is not { IsValid: true })
+                    {
+                        dims = null;
+                    }
+
+                    return new ResolvedImageSource(remote.CachedLocalPath, IsRemote: true, IsRemoteLoading: false, dims);
+                }
+
+                return new ResolvedImageSource(
+                    null,
+                    IsRemote: true,
+                    IsRemoteLoading: remote.Status == RemoteImageFetchStatus.Loading,
+                    null);
             }
 
             if (uri.Scheme.Equals("file", StringComparison.OrdinalIgnoreCase))
@@ -162,7 +193,7 @@ internal sealed class PreviewImageResolver
                     return ProbeLocalPath(localPath, baseDir);
                 }
 
-                return new ResolvedImageSource(null, false, null);
+                return new ResolvedImageSource(null, false, false, null);
             }
         }
 
@@ -181,7 +212,7 @@ internal sealed class PreviewImageResolver
         string? fullPath = TryResolveFullPath(candidate, baseDir);
         if (fullPath is null || !_fileSystem.FileExists(fullPath))
         {
-            return new ResolvedImageSource(null, false, null);
+            return new ResolvedImageSource(null, false, false, null);
         }
 
         ImageDimensions? dimensions = _imageSizeReader.TryReadSize(fullPath);
@@ -190,7 +221,7 @@ internal sealed class PreviewImageResolver
             dimensions = null;
         }
 
-        return new ResolvedImageSource(fullPath, false, dimensions);
+        return new ResolvedImageSource(fullPath, false, false, dimensions);
     }
 
     private static ImageLayoutMetrics ComputeMetrics(
@@ -288,6 +319,7 @@ internal sealed class PreviewImageResolver
     private readonly record struct ResolvedImageSource(
         string? ResolvedLocalPath,
         bool IsRemote,
+        bool IsRemoteLoading,
         ImageDimensions? IntrinsicSize);
 
     private readonly record struct ImageLayoutMetrics(

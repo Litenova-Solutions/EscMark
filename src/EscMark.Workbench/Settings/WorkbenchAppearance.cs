@@ -68,6 +68,9 @@ internal sealed class WorkbenchAppearance : IAppearanceView
     public bool UseScaledHeadings => _display.ScaledHeadings && _display.Style != UiStyle.ClassicTui;
 
     /// <inheritdoc />
+    public bool LoadRemoteImages => _display.LoadRemoteImages;
+
+    /// <inheritdoc />
     public int PreviewWidthPercent => _display.PreviewWidthPercent;
 
     /// <inheritdoc />
@@ -134,6 +137,13 @@ internal sealed class WorkbenchAppearance : IAppearanceView
     {
         _display.ScaledHeadings = !_display.ScaledHeadings;
         return _display.ScaledHeadings;
+    }
+
+    /// <summary>Toggles asynchronous remote HTTP/HTTPS image loading in the preview pane.</summary>
+    public bool ToggleLoadRemoteImages()
+    {
+        _display.LoadRemoteImages = !_display.LoadRemoteImages;
+        return _display.LoadRemoteImages;
     }
 
     /// <summary>Sets the centered Preview reading column width percentage.</summary>

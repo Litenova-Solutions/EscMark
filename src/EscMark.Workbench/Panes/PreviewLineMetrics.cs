@@ -32,7 +32,8 @@ internal sealed class PreviewLineMetrics : IPreviewLineMetrics
         ViewMode viewMode,
         int sourceLineCount,
         bool showLineNumbers,
-        bool isDarkTheme = true)
+        bool isDarkTheme = true,
+        bool allowRemoteImages = false)
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(geometry);
@@ -93,7 +94,8 @@ internal sealed class PreviewLineMetrics : IPreviewLineMetrics
                     viewMode,
                     sourceLineCount,
                     showLineNumbers,
-                    isDarkTheme);
+                    isDarkTheme,
+                    allowRemoteImages);
                 imgIdx++;
                 nextImgLine = imgIdx < imageCount ? images[imgIdx].VisualLineIndex : -1;
             }

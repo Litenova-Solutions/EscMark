@@ -105,6 +105,10 @@ internal sealed class ImageBlockPainter
                             break;
                     }
                 }
+                else if (bounds.IsRemoteLoading)
+                {
+                    PaintStatusCard(ctx, image, bounds, borderColor, stroke, "Loading remote image...", isInteractive: false);
+                }
                 else
                 {
                     PaintPlaceholderCard(ctx, image, bounds, borderColor, stroke);

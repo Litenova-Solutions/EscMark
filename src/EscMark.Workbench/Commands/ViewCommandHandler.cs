@@ -114,6 +114,12 @@ internal sealed class ViewCommandHandler : ICommandHandler
                 _workbench.RewrapAndRebuildLayout();
                 _workbench.EmitPersistSettings();
                 break;
+
+            case ViewCommand.ToggleLoadRemoteImages:
+                bool loadRemote = _workbench.Appearance.ToggleLoadRemoteImages();
+                _workbench.OnRemoteImagesSettingChanged(loadRemote);
+                _workbench.EmitPersistSettings();
+                break;
         }
     }
 }

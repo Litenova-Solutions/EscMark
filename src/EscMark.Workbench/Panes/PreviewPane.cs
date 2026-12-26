@@ -110,7 +110,38 @@ internal sealed class PreviewPane : IPreviewPaneView
             _appearance.ViewMode,
             GetSourceLineCount(),
             _appearance.ShowLineNumbers,
-            IsDarkTheme());
+            IsDarkTheme(),
+            _appearance.LoadRemoteImages);
+
+    /// <summary>
+    /// Refreshes cached image resolutions and rebuilds preview line metrics after remote image updates while keeping the top visible reading anchor stable.
+    /// </summary>
+    public void RefreshRemoteImages(bool resetFailures = false)
+    {
+        if (resetFailures)
+        {
+            _imageResolver.ResetRemoteFailures();
+        }
+
+        int lineCount = _document.Layout.Lines.Count;
+        bool preserveAnchor = _scrollPx > 0.5f && lineCount > 0;
+        int anchorLine = 0;
+        float anchorOffsetInLine = 0f;
+        if (preserveAnchor)
+        {
+            anchorLine = _lineMetrics.FindLineAtY((int)MathF.Floor(_scrollPx));
+            anchorOffsetInLine = _scrollPx - _lineMetrics.GetLineTopY(anchorLine);
+        }
+
+        RebuildMetrics();
+
+        if (preserveAnchor && anchorLine >= 0 && anchorLine < lineCount)
+        {
+            _scrollPx = _lineMetrics.GetLineTopY(anchorLine) + anchorOffsetInLine;
+        }
+
+        ClampScroll();
+    }
 
     /// <summary>Computes the maximum vertical scroll offset in physical pixels.</summary>
     public float GetMaxScrollPx()
@@ -363,7 +394,8 @@ internal sealed class PreviewPane : IPreviewPaneView
             _appearance.ViewMode,
             GetSourceLineCount(),
             _appearance.ShowLineNumbers,
-            IsDarkTheme());
+            IsDarkTheme(),
+            _appearance.LoadRemoteImages);
     }
 
     /// <summary>Hit-tests standalone images for a wrapping hyperlink or remote image URL.</summary>
@@ -449,7 +481,8 @@ internal sealed class PreviewPane : IPreviewPaneView
                 _appearance.ViewMode,
                 GetSourceLineCount(),
                 _appearance.ShowLineNumbers,
-                IsDarkTheme());
+                IsDarkTheme(),
+                _appearance.LoadRemoteImages);
 
             if (bounds.ResolvedLocalPath is { } localPath && bounds.IntrinsicSize is { IsValid: true } intrinsicSize)
             {

@@ -102,8 +102,13 @@ internal sealed unsafe class SdlEventLoop
         _workbench.IsRepaintRequired = true;
         RenderIfDirty();
 
-        if (_surface.WaitForPendingImages(TimeSpan.FromSeconds(5)))
+        for (int pass = 0; pass < 2; pass++)
         {
+            if (!_surface.WaitForPendingImages(TimeSpan.FromSeconds(5)))
+            {
+                break;
+            }
+
             _workbench.IsRepaintRequired = true;
             RenderIfDirty();
         }

@@ -4,8 +4,6 @@ This document tracks planned features, enhancements, and additional platform tar
 
 ## Rendering and Markdown Extensions
 
-- **Opt-in Remote HTTPS Image Loading:** Async background fetching with a bounded local disk and memory cache, timeout/size limits, and a `View`, `Load Remote Images` setting (disabled or opt-in by default so local viewing stays offline-safe and instantaneous).
-- **SVG Image Support:** Render local `.svg` diagrams and badges cleanly in Preview (rasterized at exact HiDPI target dimensions without pulling in a browser engine).
 - **Inline Images and Badge Rows:** Render inline images (`![badge](...)` and `[![badge](...)](url)`) side by side inside paragraphs and table cells instead of falling back to `[image: alt]`.
 - **Mermaid and Diagram Blocks:** Render fenced `mermaid` blocks (or pluggable diagram renderers) cleanly inside Preview with source-synced fallback.
 - **Math (LaTeX / KaTeX-Style) Rendering:** Support inline `$...$` and display `$$...$$` mathematical formulas.

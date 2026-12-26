@@ -126,10 +126,7 @@ internal sealed class HtmlMediaProjector
         }
 
         string trimmedSrc = src.Trim();
-        bool isRemote = trimmedSrc.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            || trimmedSrc.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
-
-        if (isRemote || hasInlineContent)
+        if (hasInlineContent)
         {
             return null;
         }
