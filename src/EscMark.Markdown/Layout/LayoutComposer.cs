@@ -44,6 +44,7 @@ internal sealed class LayoutComposer
                 HeadingLineIndices = [],
                 CodeBlocks = [],
                 Images = [],
+                ImageStrips = [],
             };
         }
 
@@ -63,8 +64,9 @@ internal sealed class LayoutComposer
         List<int> headingIndices = [];
         List<CodeBlockRegion> codeBlocks = [];
         List<ImageRegion> images = [];
+        List<ImageStripRegion> imageStrips = [];
         SpanSlabArena arena = new(Math.Min(4096, Math.Max(256, blockCount * 2)));
-        LayoutContext context = new(width, useScaledHeadings, _wrapper, _spaces, arena, headingIndices, codeBlocks, images);
+        LayoutContext context = new(width, useScaledHeadings, _wrapper, _spaces, arena, headingIndices, codeBlocks, images, imageStrips);
 
         for (int i = 0; i < blockCount; i++)
         {
@@ -82,6 +84,7 @@ internal sealed class LayoutComposer
             HeadingLineIndices = headingIndices,
             CodeBlocks = codeBlocks,
             Images = images,
+            ImageStrips = imageStrips,
         };
     }
 
@@ -104,8 +107,9 @@ internal sealed class LayoutComposer
             List<int> localHeadings = [];
             List<CodeBlockRegion> localCodeBlocks = [];
             List<ImageRegion> localImages = [];
+            List<ImageStripRegion> localImageStrips = [];
             SpanSlabArena arena = new(Math.Min(8192, Math.Max(512, count * 2)));
-            LayoutContext ctx = new(width, useScaledHeadings, _wrapper, _spaces, arena, localHeadings, localCodeBlocks, localImages);
+            LayoutContext ctx = new(width, useScaledHeadings, _wrapper, _spaces, arena, localHeadings, localCodeBlocks, localImages, localImageStrips);
 
             for (int i = 0; i < count; i++)
             {
@@ -113,19 +117,21 @@ internal sealed class LayoutComposer
                 DispatchBlock(blocks[start + i], ctx, localLines);
             }
 
-            chunks[chunkIdx] = new ChunkResult(localLines, localStarts, localHeadings, localCodeBlocks, localImages);
+            chunks[chunkIdx] = new ChunkResult(localLines, localStarts, localHeadings, localCodeBlocks, localImages, localImageStrips);
         });
 
         int totalLines = 0;
         int totalHeadings = 0;
         int totalCodeBlocks = 0;
         int totalImages = 0;
+        int totalImageStrips = 0;
         for (int c = 0; c < chunkCount; c++)
         {
             totalLines += chunks[c].Lines.Count;
             totalHeadings += chunks[c].Headings.Count;
             totalCodeBlocks += chunks[c].CodeBlocks.Count;
             totalImages += chunks[c].Images.Count;
+            totalImageStrips += chunks[c].ImageStrips.Count;
         }
 
         StyledLine[] finalLines = new StyledLine[totalLines];
@@ -133,18 +139,20 @@ internal sealed class LayoutComposer
         int[] headingIndices = new int[totalHeadings];
         CodeBlockRegion[] codeBlocks = new CodeBlockRegion[totalCodeBlocks];
         ImageRegion[] images = new ImageRegion[totalImages];
+        ImageStripRegion[] imageStrips = new ImageStripRegion[totalImageStrips];
 
         int lineOffset = 0;
         int blockOffset = 0;
         int headingOffset = 0;
         int codeOffset = 0;
         int imageOffset = 0;
+        int stripOffset = 0;
 
         for (int c = 0; c < chunkCount; c++)
         {
             ChunkResult chunk = chunks[c];
             ReadOnlySpan<StyledLine> srcLines = CollectionsMarshal.AsSpan(chunk.Lines);
-            if (codeOffset == 0 && imageOffset == 0)
+            if (codeOffset == 0 && imageOffset == 0 && stripOffset == 0)
             {
                 srcLines.CopyTo(finalLines.AsSpan(lineOffset, srcLines.Length));
             }
@@ -176,6 +184,19 @@ internal sealed class LayoutComposer
                             codeBlockId: null,
                             new ImageId(imgId.Value + imageOffset),
                             ln.IsCodeFrameLine);
+                    }
+                    else if (ln.ImageStripId is { } stripId)
+                    {
+                        ln = new StyledLine(
+                            ln.Spans,
+                            ln.SourceOffset,
+                            ln.HeadingLevel,
+                            ln.SourceLineNumber,
+                            ln.HasBottomRule,
+                            codeBlockId: null,
+                            imageId: null,
+                            ln.IsCodeFrameLine,
+                            new ImageStripId(stripId.Value + stripOffset));
                     }
 
                     finalLines[lineOffset + i] = ln;
@@ -237,11 +258,28 @@ internal sealed class LayoutComposer
                 };
             }
 
+            List<ImageStripRegion> srcStrips = chunk.ImageStrips;
+            for (int i = 0; i < srcStrips.Count; i++)
+            {
+                ImageStripRegion st = srcStrips[i];
+                imageStrips[stripOffset + i] = new ImageStripRegion
+                {
+                    Id = new ImageStripId(st.Id.Value + stripOffset),
+                    Items = st.Items,
+                    VisualLineIndex = st.VisualLineIndex + lineOffset,
+                    SourceLineNumber = st.SourceLineNumber,
+                    BlockquoteColumns = st.BlockquoteColumns,
+                    SourceOffset = st.SourceOffset,
+                    Centered = st.Centered,
+                };
+            }
+
             lineOffset += srcLines.Length;
             blockOffset += srcStarts.Length;
             headingOffset += srcHeadings.Count;
             codeOffset += srcCode.Count;
             imageOffset += srcImg.Count;
+            stripOffset += srcStrips.Count;
         }
 
         return new DocumentLayout
@@ -253,6 +291,7 @@ internal sealed class LayoutComposer
             HeadingLineIndices = headingIndices,
             CodeBlocks = codeBlocks,
             Images = images,
+            ImageStrips = imageStrips,
         };
     }
 
@@ -276,7 +315,7 @@ internal sealed class LayoutComposer
             case MarkdownBlock.HorizontalRule:
                 _thematicBreakLayout.LayoutBlock(block, context, lines);
                 break;
-            case MarkdownBlock.Image:
+            case MarkdownBlock.Image or MarkdownBlock.ImageStrip:
                 _imageLayout.LayoutBlock(block, context, lines);
                 break;
         }
@@ -289,13 +328,15 @@ internal sealed class LayoutComposer
             int[] blockStarts,
             List<int> headings,
             List<CodeBlockRegion> codeBlocks,
-            List<ImageRegion> images)
+            List<ImageRegion> images,
+            List<ImageStripRegion> imageStrips)
         {
             Lines = lines;
             BlockStarts = blockStarts;
             Headings = headings;
             CodeBlocks = codeBlocks;
             Images = images;
+            ImageStrips = imageStrips;
         }
 
         public List<StyledLine> Lines { get; }
@@ -303,5 +344,6 @@ internal sealed class LayoutComposer
         public List<int> Headings { get; }
         public List<CodeBlockRegion> CodeBlocks { get; }
         public List<ImageRegion> Images { get; }
+        public List<ImageStripRegion> ImageStrips { get; }
     }
 }

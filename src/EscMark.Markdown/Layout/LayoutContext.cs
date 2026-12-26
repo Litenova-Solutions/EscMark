@@ -21,7 +21,8 @@ internal sealed class LayoutContext
         SpanSlabArena arena,
         List<int> headingIndices,
         List<CodeBlockRegion> codeBlocks,
-        List<ImageRegion> images)
+        List<ImageRegion> images,
+        List<ImageStripRegion> imageStrips)
     {
         MaxColumns = maxColumns;
         UseScaledHeadings = useScaledHeadings;
@@ -31,6 +32,7 @@ internal sealed class LayoutContext
         HeadingIndices = headingIndices;
         CodeBlocks = codeBlocks;
         Images = images;
+        ImageStrips = imageStrips;
     }
 
     public int MaxColumns { get; }
@@ -48,6 +50,8 @@ internal sealed class LayoutContext
     public List<CodeBlockRegion> CodeBlocks { get; }
 
     public List<ImageRegion> Images { get; }
+
+    public List<ImageStripRegion> ImageStrips { get; }
 
     public void AppendBlockquoteBars(ref int mark, int depth)
     {

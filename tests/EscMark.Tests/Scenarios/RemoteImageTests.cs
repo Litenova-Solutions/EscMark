@@ -116,6 +116,87 @@ public sealed class RemoteImageTests
     }
 
     [Fact]
+    public void HtmlAndMarkdownBadgeStripsResolveRemoteBadgesFallBackOfflineAndActivateLinks()
+    {
+        using var workspace = new TempWorkspaceFixture();
+        string cachedBadgePath = workspace.WriteFile("badge.png", string.Empty);
+        File.WriteAllBytes(cachedBadgePath, CreateSolidPng(96, 20, 40, 140, 220));
+        string targetDoc = workspace.WriteFile("docs.md", "# Docs\n");
+
+        string md = """
+            <div align="center">
+              <p>
+                <a href="https://example.test/release"><img src="https://example.test/release.svg" alt="Release"></a>
+                <a href="docs.md"><img src="https://example.test/docs.svg" alt="Docs"></a>
+              </p>
+            </div>
+
+            [![Build](https://example.test/build.svg)](https://example.test/ci) [![Guide](https://example.test/guide.svg)](docs.md)
+            """;
+        string docPath = workspace.WriteFile("badges.md", md);
+
+        var remoteStore = new FakeRemoteImageStore();
+        IMarkdownDocumentFactory mdFactory = MarkdownDocumentFactory.CreateDefault(HtmlParserFactory.CreateDefault());
+        WorkbenchFactory wbFactory = WorkbenchFactory.CreateDefault(
+            mdFactory,
+            imageSizeReader: new FixedPngSizeReader(new ImageDimensions(96, 20)),
+            remoteImageStore: remoteStore);
+
+        WorkbenchSettings settings = WorkbenchSettings.Default.With(
+            viewMode: ViewMode.Preview,
+            showFileTree: false,
+            loadRemoteImages: false);
+
+        using IWorkbench wb = wbFactory.Open(docPath, settings, "rider-dark");
+        wb.Dispatch(new InputEvent.ViewportResized
+        {
+            WidthPx = 1280,
+            HeightPx = 800,
+            CellWidthPx = 10,
+            CellHeightPx = 20,
+            GutterCellWidthPx = 9,
+        });
+
+        Assert.Equal(2, wb.Document.Layout.ImageStrips.Count);
+        ImageStripRegion htmlStrip = wb.Document.Layout.ImageStrips[0];
+        ImageStripRegion mdStrip = wb.Document.Layout.ImageStrips[1];
+        Assert.True(htmlStrip.Centered);
+        Assert.False(mdStrip.Centered);
+        Assert.Equal(2, htmlStrip.Items.Count);
+        Assert.Equal(2, mdStrip.Items.Count);
+
+        // Offline mode uses text fallback pills without resolving remote paths.
+        ImageStripVisualBounds? offlineBounds = wb.Preview.ComputeImageStripBounds(htmlStrip);
+        Assert.NotNull(offlineBounds);
+        Assert.All(offlineBounds.Items, static item => Assert.Null(item.ResolvedLocalPath));
+
+        // Enable remote images and mark badges ready.
+        wb.Execute(new ViewCommand.ToggleLoadRemoteImages());
+        remoteStore.SetReady("https://example.test/release.svg", cachedBadgePath);
+        remoteStore.SetReady("https://example.test/docs.svg", cachedBadgePath);
+        wb.Dispatch(new InputEvent.RemoteImagesUpdated());
+
+        ImageStripVisualBounds? onlineBounds = wb.Preview.ComputeImageStripBounds(htmlStrip);
+        Assert.NotNull(onlineBounds);
+        Assert.All(onlineBounds.Items, item => Assert.Equal(cachedBadgePath, item.ResolvedLocalPath));
+        Assert.True(onlineBounds.Items[1].Rect.X > onlineBounds.Items[0].Rect.Right);
+
+        // Plain click on external badge opens URL; Ctrl+Click on local badge opens new EscMark window.
+        wb.DrainEffects();
+        PaneRect releaseRect = onlineBounds.Items[0].Rect;
+        wb.Dispatch(new InputEvent.PointerDown { X = releaseRect.X + 8, Y = releaseRect.Y + 8, ClickCount = 1, Modifiers = KeyModifiers.None });
+        wb.Dispatch(new InputEvent.PointerUp { X = releaseRect.X + 8, Y = releaseRect.Y + 8 });
+        Assert.Contains(wb.DrainEffects(), static e => e is HostEffect.OpenUrl { Url: "https://example.test/release" });
+
+        PaneRect docsRect = onlineBounds.Items[1].Rect;
+        wb.Dispatch(new InputEvent.PointerDown { X = docsRect.X + 8, Y = docsRect.Y + 8, ClickCount = 1, Modifiers = KeyModifiers.Control });
+        wb.Dispatch(new InputEvent.PointerUp { X = docsRect.X + 8, Y = docsRect.Y + 8 });
+        Assert.Contains(
+            wb.DrainEffects(),
+            e => e is HostEffect.OpenInNewWindow win && string.Equals(win.FilePath, Path.GetFullPath(targetDoc), StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ReflowAfterRemoteImageLoadsPreservesViewportScrollAnchor()
     {
         using var workspace = new TempWorkspaceFixture();

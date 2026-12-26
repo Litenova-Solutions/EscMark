@@ -150,6 +150,173 @@ internal sealed class HtmlMediaProjector
         };
     }
 
+    public MarkdownBlock.ImageStrip? TryCreateImageStrip(
+        IReadOnlyList<HtmlNode> nodes,
+        int fragmentBaseOffset,
+        int bqDepth,
+        int? sourceLine,
+        bool centered,
+        string? inheritedLinkTarget,
+        MarkdownInlineParser inlines)
+    {
+        if (nodes.Count == 0)
+        {
+            return null;
+        }
+
+        List<ImageStripItem>? items = null;
+        bool hasLinkedWrapper = false;
+        int firstOffset = fragmentBaseOffset;
+
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            HtmlNode node = nodes[i];
+            if (node is HtmlNode.Comment)
+            {
+                continue;
+            }
+
+            if (node is HtmlNode.Text textNode)
+            {
+                if (!textNode.RawText.Span.IsWhiteSpace())
+                {
+                    return null;
+                }
+
+                continue;
+            }
+
+            if (node is not HtmlNode.Element elem)
+            {
+                return null;
+            }
+
+            if (elem.TagKind == HtmlTagKind.Img)
+            {
+                if (!TryBuildStripItem(elem, fragmentBaseOffset + elem.SourceOffset, inheritedLinkTarget, out ImageStripItem? item) || item is null)
+                {
+                    return null;
+                }
+
+                items ??= [];
+                if (items.Count == 0)
+                {
+                    firstOffset = item.SourceOffset;
+                }
+
+                items.Add(item);
+                continue;
+            }
+
+            if (elem.TagKind == HtmlTagKind.A)
+            {
+                string? href = _attributes.TryGet(elem.Attributes, "href", out string h) && !string.IsNullOrWhiteSpace(h)
+                    ? h.Trim()
+                    : inheritedLinkTarget;
+                int beforeCount = items?.Count ?? 0;
+
+                for (int c = 0; c < elem.Children.Count; c++)
+                {
+                    HtmlNode child = elem.Children[c];
+                    if (child is HtmlNode.Comment)
+                    {
+                        continue;
+                    }
+
+                    if (child is HtmlNode.Text childText)
+                    {
+                        if (!childText.RawText.Span.IsWhiteSpace())
+                        {
+                            return null;
+                        }
+
+                        continue;
+                    }
+
+                    if (child is not HtmlNode.Element childElem || childElem.TagKind != HtmlTagKind.Img)
+                    {
+                        return null;
+                    }
+
+                    if (!TryBuildStripItem(childElem, fragmentBaseOffset + childElem.SourceOffset, href, out ImageStripItem? item) || item is null)
+                    {
+                        return null;
+                    }
+
+                    items ??= [];
+                    if (items.Count == 0)
+                    {
+                        firstOffset = fragmentBaseOffset + elem.SourceOffset;
+                    }
+
+                    items.Add(item);
+                }
+
+                if ((items?.Count ?? 0) == beforeCount)
+                {
+                    return null;
+                }
+
+                hasLinkedWrapper = true;
+                continue;
+            }
+
+            return null;
+        }
+
+        if (items is null || items.Count == 0 || (items.Count == 1 && !hasLinkedWrapper))
+        {
+            return null;
+        }
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            ImageStripItem item = items[i];
+            string label = !string.IsNullOrWhiteSpace(item.AltText)
+                ? item.AltText
+                : !string.IsNullOrWhiteSpace(item.LinkTarget)
+                    ? UrlHumanizer.Humanize(item.LinkTarget)
+                    : UrlHumanizer.Humanize(item.Source);
+            string? target = !string.IsNullOrWhiteSpace(item.LinkTarget) ? item.LinkTarget : item.Source;
+            if (!string.IsNullOrWhiteSpace(target))
+            {
+                inlines.RegisterLink(label, target);
+            }
+        }
+
+        return new MarkdownBlock.ImageStrip
+        {
+            Items = items,
+            Centered = centered,
+            BlockquoteDepth = bqDepth,
+            SourceOffset = firstOffset,
+            SourceLine = sourceLine,
+        };
+    }
+
+    private bool TryBuildStripItem(HtmlNode.Element image, int sourceOffset, string? linkTarget, out ImageStripItem? item)
+    {
+        item = null;
+        if (!_attributes.TryGet(image.Attributes, "src", out string src) || string.IsNullOrWhiteSpace(src))
+        {
+            return false;
+        }
+
+        _attributes.TryGet(image.Attributes, "alt", out string alt);
+        int? prefW = _attributes.TryGetPixelDimension(image.Attributes, "width", out int w) ? w : null;
+        int? prefH = _attributes.TryGetPixelDimension(image.Attributes, "height", out int h) ? h : null;
+        item = new ImageStripItem
+        {
+            Source = src.Trim(),
+            AltText = alt.Trim(),
+            LinkTarget = linkTarget,
+            PreferredWidthPx = prefW,
+            PreferredHeightPx = prefH,
+            SourceOffset = sourceOffset,
+        };
+        return true;
+    }
+
     public void AppendInlineImageBadge(
         HtmlNode.Element image,
         int sourceOffset,

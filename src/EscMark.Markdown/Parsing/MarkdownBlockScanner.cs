@@ -631,6 +631,15 @@ internal sealed class MarkdownBlockScanner
             return i;
         }
 
+        // Horizontal Markdown badge/image strip: [![a](img1)](url1) [![b](img2)](url2) ...
+        if (setextLevel == 0 && prefix is null
+            && TryParseMarkdownImageStrip(src, _scratchSlices, bqDepth, firstOffset, startLine + 1, out MarkdownBlock.ImageStrip? stripBlock)
+            && stripBlock is not null)
+        {
+            _blocks.Add(stripBlock);
+            return i;
+        }
+
         if (setextLevel > 0)
         {
             int hMark = _arena.Begin();
@@ -803,6 +812,151 @@ internal sealed class MarkdownBlockScanner
                 SourceLine = sourceLine,
                 BlockquoteDepth = bqDepth,
             };
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool TryParseMarkdownImageStrip(
+        ReadOnlySpan<char> src,
+        List<(int Start, int Length)> slices,
+        int bqDepth,
+        int sourceOffset,
+        int sourceLine,
+        out MarkdownBlock.ImageStrip? stripBlock)
+    {
+        stripBlock = null;
+        List<ImageStripItem>? items = null;
+
+        for (int s = 0; s < slices.Count; s++)
+        {
+            (int sliceStart, int sliceLen) = slices[s];
+            ReadOnlySpan<char> line = src.Slice(sliceStart, sliceLen);
+            int pos = 0;
+            while (pos < line.Length)
+            {
+                while (pos < line.Length && char.IsWhiteSpace(line[pos]))
+                {
+                    pos++;
+                }
+
+                if (pos >= line.Length)
+                {
+                    break;
+                }
+
+                int tokenOffset = sliceStart + pos;
+                if (TryParseInlineImageToken(line, pos, tokenOffset, out ImageStripItem? item, out int nextPos) && item is not null)
+                {
+                    items ??= [];
+                    items.Add(item);
+                    pos = nextPos;
+                    continue;
+                }
+
+                return false;
+            }
+        }
+
+        if (items is null || items.Count < 2)
+        {
+            return false;
+        }
+
+        for (int idx = 0; idx < items.Count; idx++)
+        {
+            ImageStripItem item = items[idx];
+            if (!string.IsNullOrWhiteSpace(item.LinkTarget))
+            {
+                _inlines.RegisterLink(item.AltText, item.LinkTarget);
+            }
+        }
+
+        stripBlock = new MarkdownBlock.ImageStrip
+        {
+            Items = items,
+            Centered = false,
+            BlockquoteDepth = bqDepth,
+            SourceOffset = sourceOffset,
+            SourceLine = sourceLine,
+        };
+        return true;
+    }
+
+    private bool TryParseInlineImageToken(
+        ReadOnlySpan<char> line,
+        int pos,
+        int sourceOffset,
+        out ImageStripItem? item,
+        out int nextPos)
+    {
+        item = null;
+        nextPos = pos;
+
+        // ![alt](imgUrl)
+        if (pos + 4 < line.Length && line[pos] == '!' && line[pos + 1] == '[')
+        {
+            int closeB = MarkdownInlineParser.FindMatchingBracket(line, pos + 2, line.Length);
+            if (closeB >= pos + 2 && closeB + 1 < line.Length && line[closeB + 1] == '('
+                && _inlines.TryParseInlineDestination(line, closeB + 1, line.Length, out string imgUrl, out int after)
+                && imgUrl.Length > 0)
+            {
+                item = new ImageStripItem
+                {
+                    Source = imgUrl,
+                    AltText = _inlines.ExtractPlainLabel(line.Slice(pos + 2, closeB - (pos + 2))),
+                    LinkTarget = null,
+                    SourceOffset = sourceOffset,
+                };
+                nextPos = after;
+                return true;
+            }
+
+            return false;
+        }
+
+        // [![alt](imgUrl)](linkUrl)
+        if (pos + 7 < line.Length && line[pos] == '[' && line[pos + 1] == '!' && line[pos + 2] == '[')
+        {
+            int outerClose = MarkdownInlineParser.FindMatchingBracket(line, pos + 1, line.Length);
+            if (outerClose < pos + 5 || outerClose + 1 >= line.Length || line[outerClose + 1] != '(')
+            {
+                return false;
+            }
+
+            if (!_inlines.TryParseInlineDestination(line, outerClose + 1, line.Length, out string outerUrl, out int outerAfter))
+            {
+                return false;
+            }
+
+            ReadOnlySpan<char> inner = line.Slice(pos + 1, outerClose - (pos + 1)).Trim();
+            if (inner.Length < 5 || inner[0] != '!' || inner[1] != '[')
+            {
+                return false;
+            }
+
+            int innerClose = MarkdownInlineParser.FindMatchingBracket(inner, 2, inner.Length);
+            if (innerClose < 2 || innerClose + 1 >= inner.Length || inner[innerClose + 1] != '(')
+            {
+                return false;
+            }
+
+            if (!_inlines.TryParseInlineDestination(inner, innerClose + 1, inner.Length, out string imgUrl, out int innerAfter)
+                || innerAfter != inner.Length
+                || imgUrl.Length == 0)
+            {
+                return false;
+            }
+
+            item = new ImageStripItem
+            {
+                Source = imgUrl,
+                AltText = _inlines.ExtractPlainLabel(inner.Slice(2, innerClose - 2)),
+                LinkTarget = outerUrl.Length > 0 ? outerUrl : null,
+                SourceOffset = sourceOffset,
+            };
+            nextPos = outerAfter;
             return true;
         }
 

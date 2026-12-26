@@ -70,6 +70,11 @@ internal sealed class PreviewLineMetrics : IPreviewLineMetrics
         int imgIdx = 0;
         int nextImgLine = imageCount > 0 ? images[0].VisualLineIndex : -1;
 
+        IReadOnlyList<ImageStripRegion> strips = layout.ImageStrips;
+        int stripCount = strips.Count;
+        int stripIdx = 0;
+        int nextStripLine = stripCount > 0 ? strips[0].VisualLineIndex : -1;
+
         int y = 0;
         for (int i = 0; i < count; i++)
         {
@@ -98,6 +103,21 @@ internal sealed class PreviewLineMetrics : IPreviewLineMetrics
                     allowRemoteImages);
                 imgIdx++;
                 nextImgLine = imgIdx < imageCount ? images[imgIdx].VisualLineIndex : -1;
+            }
+            else if (i == nextStripLine)
+            {
+                lineH = imageResolver.ComputeStripReservedHeightPx(
+                    strips[stripIdx],
+                    geometry,
+                    activeFilePath,
+                    workspaceRoot,
+                    previewWidthPercent,
+                    viewMode,
+                    sourceLineCount,
+                    showLineNumbers,
+                    allowRemoteImages);
+                stripIdx++;
+                nextStripLine = stripIdx < stripCount ? strips[stripIdx].VisualLineIndex : -1;
             }
 
             y += lineH;

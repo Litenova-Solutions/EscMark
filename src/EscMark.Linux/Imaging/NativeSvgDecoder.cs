@@ -119,7 +119,17 @@ internal static unsafe class NativeSvgDecoder
                 return null;
             }
 
-            long byteCountLong = (long)width * height * 4;
+            // Supersample small SVGs (such as 20px shields.io badges and icons) at 2x when rsvg_handle_render_document
+            // is available so vector text stays crisp on HiDPI displays and under zoom.
+            int rasterW = width;
+            int rasterH = height;
+            if (api.RsvgRenderDocument is not null && Math.Max(width, height) <= 512)
+            {
+                rasterW = Math.Min(MaxRasterDimensionPx, width * 2);
+                rasterH = Math.Min(MaxRasterDimensionPx, height * 2);
+            }
+
+            long byteCountLong = (long)rasterW * rasterH * 4;
             if (byteCountLong <= 0 || byteCountLong > maxDecodedBytes || byteCountLong > int.MaxValue)
             {
                 return null;
@@ -133,7 +143,7 @@ internal static unsafe class NativeSvgDecoder
                 rented.AsSpan(0, byteCount).Clear();
                 fixed (byte* dstPtr = rented)
                 {
-                    nint surface = api.CairoImageSurfaceCreateForData(dstPtr, CairoFormatArgb32, width, height, width * 4);
+                    nint surface = api.CairoImageSurfaceCreateForData(dstPtr, CairoFormatArgb32, rasterW, rasterH, rasterW * 4);
                     if (surface == 0)
                     {
                         return null;
@@ -150,7 +160,7 @@ internal static unsafe class NativeSvgDecoder
 
                         if (api.RsvgRenderDocument is not null)
                         {
-                            RsvgRectangle viewport = new() { X = 0, Y = 0, Width = width, Height = height };
+                            RsvgRectangle viewport = new() { X = 0, Y = 0, Width = rasterW, Height = rasterH };
                             nint err = 0;
                             int ok = api.RsvgRenderDocument(handle, cr, &viewport, &err);
                             if (err != 0 && api.GErrorFree != null)
@@ -191,7 +201,7 @@ internal static unsafe class NativeSvgDecoder
                 }
 
                 succeeded = true;
-                return new DecodedImageBuffer(rented, byteCount, new ImageDimensions(width, height));
+                return new DecodedImageBuffer(rented, byteCount, new ImageDimensions(rasterW, rasterH));
             }
             finally
             {

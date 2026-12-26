@@ -47,10 +47,15 @@ public sealed class HtmlAndPreviewRenderingTests
 
         string allPlain = string.Join('\n', layout.Lines.Select(static l => l.ExtractPlainText()));
 
-        // Centered tagline, badge pills, and <details>/<summary> title must render as readable text and clickable links.
+        // Centered tagline, badge strip, and <details>/<summary> title must render cleanly with all links preserved.
         Assert.Contains("Fast, native Markdown viewer and editor built with C# Native AOT.", allPlain, StringComparison.Ordinal);
         Assert.Contains("Manual APT setup (Deb822)", allPlain, StringComparison.Ordinal);
         Assert.Contains(doc.Links, static l => l.Url.Contains("github.com/Litenova-Solutions/EscMark", StringComparison.Ordinal));
+        ImageStripRegion badgeStrip = Assert.Single(layout.ImageStrips);
+        Assert.True(badgeStrip.Centered);
+        Assert.Equal(5, badgeStrip.Items.Count);
+        Assert.Equal("Latest Release", badgeStrip.Items[0].AltText);
+        Assert.Contains("img.shields.io", badgeStrip.Items[0].Source, StringComparison.Ordinal);
 
         // Verify HTML paragraphs retain their exact source line numbers for the preview gutter.
         StyledLine taglineLine = Assert.Single(layout.Lines, static l => l.ExtractPlainText().Contains("Fast, native Markdown viewer", StringComparison.Ordinal));

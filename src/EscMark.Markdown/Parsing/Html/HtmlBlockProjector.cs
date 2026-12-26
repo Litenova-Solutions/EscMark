@@ -131,6 +131,13 @@ internal sealed class HtmlBlockProjector
         int inlineFirstOffset = fragmentBaseOffset;
         int? inlineFirstLine = containerLine;
 
+        if (_media.TryCreateImageStrip(nodes, fragmentBaseOffset, bqDepth, containerLine ?? fragmentBaseLine, centered, linkTarget, _inlines) is { } strip)
+        {
+            EnsureBlankSpacing(bqDepth, strip.SourceOffset);
+            _blocks.Add(strip);
+            return;
+        }
+
         for (int i = 0; i < nodes.Count; i++)
         {
             HtmlNode node = nodes[i];

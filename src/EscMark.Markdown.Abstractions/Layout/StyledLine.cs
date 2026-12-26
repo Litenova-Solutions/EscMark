@@ -14,6 +14,7 @@ public readonly struct StyledLine
     private const byte FlagHasCodeBlockId = 1 << 3;
     private const byte FlagHasImageId = 1 << 4;
     private const byte FlagIsCodeFrameLine = 1 << 5;
+    private const byte FlagHasImageStripId = 1 << 6;
 
     private readonly ReadOnlyMemory<StyledSpan> _spans;
     private readonly int _sourceOffset;
@@ -38,6 +39,7 @@ public readonly struct StyledLine
     /// <param name="codeBlockId">Optional typed code block identifier.</param>
     /// <param name="imageId">Optional typed image identifier.</param>
     /// <param name="isCodeFrameLine">Whether this line is a non-selectable code block frame row.</param>
+    /// <param name="imageStripId">Optional typed horizontal image strip identifier.</param>
     public StyledLine(
         ReadOnlyMemory<StyledSpan> spans,
         int? sourceOffset = null,
@@ -46,7 +48,8 @@ public readonly struct StyledLine
         bool hasBottomRule = false,
         CodeBlockId? codeBlockId = null,
         ImageId? imageId = null,
-        bool isCodeFrameLine = false)
+        bool isCodeFrameLine = false,
+        ImageStripId? imageStripId = null)
     {
         _spans = spans;
         _sourceOffset = sourceOffset ?? 0;
@@ -78,6 +81,11 @@ public readonly struct StyledLine
         {
             flags |= FlagHasImageId;
             _regionId = imageId.Value.Value;
+        }
+        else if (imageStripId.HasValue)
+        {
+            flags |= FlagHasImageStripId;
+            _regionId = imageStripId.Value.Value;
         }
         else
         {
@@ -153,6 +161,15 @@ public readonly struct StyledLine
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => (_flags & FlagHasImageId) != 0 ? new ImageId(_regionId) : null;
+    }
+
+    /// <summary>
+    /// Typed image strip identifier on the anchor line emitted for a horizontal badge or image strip, or <see langword="null"/> otherwise.
+    /// </summary>
+    public ImageStripId? ImageStripId
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_flags & FlagHasImageStripId) != 0 ? new ImageStripId(_regionId) : null;
     }
 
     /// <summary>

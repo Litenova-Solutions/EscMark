@@ -24,13 +24,14 @@ internal sealed class ImageBlockPainter
         _textureCache = textureCache;
     }
 
-    /// <summary>Paints all visible standalone images within <paramref name="bodyRect"/>.</summary>
+    /// <summary>Paints all visible standalone images and horizontal badge strips within <paramref name="bodyRect"/>.</summary>
     /// <param name="ctx">Current frame paint context.</param>
     /// <param name="bodyRect">Scrollable preview body rectangle.</param>
     public void Paint(PaintContext ctx, PaneRect bodyRect)
     {
         IReadOnlyList<ImageRegion> images = ctx.Document.Layout.Images;
-        if (images.Count == 0)
+        IReadOnlyList<ImageStripRegion> strips = ctx.Document.Layout.ImageStrips;
+        if (images.Count == 0 && strips.Count == 0)
         {
             return;
         }
@@ -46,6 +47,16 @@ internal sealed class ImageBlockPainter
         int padY = ctx.Layout.PanePaddingY;
         int firstVisibleLine = Math.Max(0, preview.LineMetrics.FindLineAtY(preview.ScrollOffsetPx - padY - cellH) - 1);
         int lastVisibleLine = preview.LineMetrics.FindLineAtY(preview.ScrollOffsetPx - padY + bodyRect.Height + cellH) + 1;
+
+        if (strips.Count > 0)
+        {
+            PaintImageStrips(ctx, preview, strips, bodyRect, bodyClip, firstVisibleLine, lastVisibleLine, cellH);
+        }
+
+        if (images.Count == 0)
+        {
+            return;
+        }
 
         int lo = 0;
         int hi = images.Count;
@@ -114,6 +125,79 @@ internal sealed class ImageBlockPainter
                 else
                 {
                     PaintPlaceholderCard(ctx, image, bounds, borderColor, stroke);
+                }
+            }
+        }
+    }
+
+    private void PaintImageStrips(
+        PaintContext ctx,
+        IPreviewPaneView preview,
+        IReadOnlyList<ImageStripRegion> strips,
+        PaneRect bodyRect,
+        PaneRect bodyClip,
+        int firstVisibleLine,
+        int lastVisibleLine,
+        int cellH)
+    {
+        int lo = 0;
+        int hi = strips.Count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (strips[mid].VisualLineIndex < firstVisibleLine)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        TextStyle fallbackPillStyle = new(ColorSlot.AccentCyan, ColorSlot.Surface, TextStyleFlags.Bold);
+        for (int i = lo; i < strips.Count; i++)
+        {
+            ImageStripRegion strip = strips[i];
+            if (strip.VisualLineIndex > lastVisibleLine)
+            {
+                break;
+            }
+
+            if (preview.ComputeImageStripBounds(strip) is not { } bounds)
+            {
+                continue;
+            }
+
+            if (bounds.StripRect.Bottom < bodyRect.Y - cellH)
+            {
+                continue;
+            }
+
+            if (bounds.StripRect.Y > bodyRect.Bottom + cellH)
+            {
+                break;
+            }
+
+            using (ClipScope.Enter(ctx, bodyClip))
+            {
+                IReadOnlyList<ImageStripItemBounds> items = bounds.Items;
+                for (int j = 0; j < items.Count; j++)
+                {
+                    ImageStripItemBounds item = items[j];
+                    if (item.ResolvedLocalPath is { } localPath)
+                    {
+                        ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(ctx.RenderTarget, localPath);
+                        if (lookup.Status == ImageTextureStatus.Ready && lookup.Texture != nint.Zero)
+                        {
+                            ctx.RenderTarget.DrawImage(lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, item.Rect);
+                            continue;
+                        }
+                    }
+
+                    ctx.Batch.Reset();
+                    ctx.Batch.DrawTextRun($" {item.DisplayLabel} ", item.Rect.X, item.Rect.Y, fallbackPillStyle, ctx.Palette);
+                    ctx.Flush();
                 }
             }
         }

@@ -460,12 +460,65 @@ internal sealed class PreviewPane : IPreviewPaneView
         return null;
     }
 
-    /// <summary>Hit-tests standalone images for a wrapping hyperlink or remote image URL.</summary>
+    /// <inheritdoc />
+    public ImageStripVisualBounds? ComputeImageStripBounds(ImageStripRegion strip)
+    {
+        ArgumentNullException.ThrowIfNull(strip);
+        if (!_layout.PreviewRect.IsVisible)
+        {
+            return null;
+        }
+
+        return _imageResolver.ComputeStripVisualBounds(
+            strip,
+            _layout,
+            _lineMetrics,
+            _scrollPx,
+            _document.ActiveFile?.FullPath,
+            _workspaceRoot,
+            _appearance.PreviewWidthPercent,
+            _appearance.ViewMode,
+            GetSourceLineCount(),
+            _appearance.ShowLineNumbers,
+            _appearance.LoadRemoteImages);
+    }
+
+    /// <summary>Hit-tests standalone images and horizontal badge strips for a wrapping hyperlink or remote image URL.</summary>
     public string? HitTestImageLink(int x, int y)
     {
         if (!_layout.PreviewRect.IsVisible)
         {
             return null;
+        }
+
+        IReadOnlyList<ImageStripRegion> strips = _document.Layout.ImageStrips;
+        for (int i = 0; i < strips.Count; i++)
+        {
+            ImageStripVisualBounds? stripBounds = ComputeImageStripBounds(strips[i]);
+            if (stripBounds is null || !stripBounds.StripRect.Contains(x, y))
+            {
+                continue;
+            }
+
+            IReadOnlyList<ImageStripItemBounds> items = stripBounds.Items;
+            for (int j = 0; j < items.Count; j++)
+            {
+                ImageStripItemBounds item = items[j];
+                if (!item.Rect.Contains(x, y))
+                {
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(item.LinkTarget))
+                {
+                    return item.LinkTarget;
+                }
+
+                if (item.IsRemote)
+                {
+                    return item.Source;
+                }
+            }
         }
 
         IReadOnlyList<ImageRegion> images = _document.Layout.Images;
