@@ -26,7 +26,7 @@
 
 <br>
 
-EscMark ships as a 5.6 MiB standalone binary that opens in ~20 ms on Wayland (and under 50 ms even on 1 MB Markdown files) using ~27 MiB RAM, pairing a live side-by-side editor and preview with syntax highlighting, local image viewing, formatted tables, and keyboard-first navigation.
+EscMark ships as a 5.9 MiB standalone binary that opens in ~20 ms on Wayland (and under 50 ms even on 1 MB Markdown files) using ~27 MiB RAM, pairing a live side-by-side editor and preview with syntax highlighting, local and remote image viewing, SVG and badge rendering, formatted tables, and keyboard-first navigation.
 
 ![EscMark in Split Horizontal mode with Rider Dark Islands style, scaled headings, inline formatting, and live Markdown syntax highlighting](docs/screenshots/escmark-islands-dark.png)
 
@@ -52,10 +52,11 @@ EscMark ships as a 5.6 MiB standalone binary that opens in ~20 ms on Wayland (an
 
 - **Flexible Layouts:** Switch between Preview, Split Horizontal, Split Vertical, and Editor views from the bottom status bar, `View` menu, or keyboard shortcuts, with draggable pane dividers and double-click 50/50 reset.
 - **Direct Wayland SHM + SIMD Compositor (with X11 SDL2 Fallback):** Renders directly through `EscMark.Wayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `wl_surface.frame` VSync pacing, and a hardware SIMD 2D compositor) for ~20 ms cold startup and ~27 MiB RAM on Wayland without flicker, falling back automatically to SDL2 on X11.
-- **Native Ahead-of-Time HTML Preview:** Renders common GitHub and Markdown HTML natively with zero browser engine and zero reflection, including `<div align="center">`, `<picture>` with dark/light `<source media="(prefers-color-scheme: ...)">` logo switching, `<img>` with `width`/`height`, clickable remote badge pills (`<a href><img alt></a>`), `<details>`/`<summary>`, `<table>`, headings, lists, blockquotes, `<hr>`, `<br>`, hidden `<!-- -->` comments, and inline `<strong>`, `<em>`, `<code>`, `<kbd>`, `<del>`, `<u>`, `<mark>`, `<sup>`, and `<sub>`.
+- **Native Ahead-of-Time HTML Preview:** Renders common GitHub and Markdown HTML natively with zero browser engine and zero reflection via `EscMark.Html`, including `<div align="center">`, `<picture>` with dark/light `<source media="(prefers-color-scheme: ...)">` logo switching, `<img>` with `width`/`height`, horizontal badge strips (`<a href><img ...></a>` and multi-badge Markdown lines) rendered as real SVG/PNG badges with offline text-pill fallback, `<details>`/`<summary>`, `<table>`, headings, lists, blockquotes, `<hr>`, `<br>`, hidden `<!-- -->` comments, and inline `<strong>`, `<em>`, `<code>`, `<kbd>`, `<del>`, `<u>`, `<mark>`, `<sup>`, and `<sub>`.
 - **Bidirectional Scroll and Selection Sync:** Scrolling in either pane keeps the opposite pane aligned with proportional viewport anchoring (toggleable), and clicking, moving the caret, or selecting text in Editor or Preview highlights and reveals the matching text live in the opposite pane.
 - **Clean Content-Only Selection and Copy:** Dragging inside wrapped table cells stays scoped to the active cell; dragging across multiple cells or rows highlights only cell text and copies clean tab-separated values without box-drawing borders. Preview decorative chrome (code block frames, blockquote bars, horizontal rules, list bullets, task checkboxes, and alignment padding) is never highlighted or copied.
-- **Local Image Preview and Image Viewer:** Renders local PNG, JPEG, WebP, GIF, and BMP images asynchronously so text appears immediately without layout shift. Click any local image in Preview (or right-click linked images) to open the Image Viewer with cursor-anchored wheel zoom (`10%` to `1600%`), click-and-drag panning, Fit and `1:1` toggles, and Prev/Next navigation.
+- **Local, Remote, and SVG Image Preview with Image Viewer:** Renders local PNG, JPEG, WebP, GIF, BMP, and SVG images plus asynchronous remote HTTP/HTTPS images (via runtime-bound `libcurl.so.4` with a 128 MiB disk LRU cache under `$XDG_CACHE_HOME/escmark/images`, toggleable via `View` -> `Remote Images` or `--remote-images` / `--no-remote-images`) and optional native SVG rasterization (via runtime-bound `librsvg-2.so.2` and `libcairo.so.2` with 2x supersampling for small badges and icons). Left-clicking any block image card opens the Image Viewer with parallel SIMD/fixed-point cursor-anchored wheel zoom (`10%` to `1600%`), smooth click-and-drag panning, Fit and `1:1` toggles, Prev/Next navigation, and an `Open Link` header button on linked images (alongside a top-right `Open Link` pill on linked cards).
+- **Document Navigation History and Multi-Window Links:** Navigate back and forward across local Markdown links and anchor jumps with `Alt+Left` / `Alt+Right`, mouse Back/Forward side buttons, or `Go` -> `Back` / `Forward` while restoring scroll and caret positions (and guarding unsaved edits). `Ctrl+Click` or middle-click any local Markdown link or linked image to open it in a new EscMark window without replacing the current document.
 - **Automatic Cursor Scrolling:** Moving the caret with arrows, `Home`, `End`, `PageUp`, `PageDown`, `Ctrl+Home`, `Ctrl+End`, Vim motions, or search jumps keeps the cursor visible in the active pane, including inside wide tables and code blocks.
 - **Syntax Highlighting:** Live zero-allocation highlighting in both Preview code blocks and the raw Markdown editor for 16 built-in languages: C#, TypeScript, JavaScript, Rust, Go, Python, SQL, Bash, CSS, Diff, JSON, YAML, TOML, HTML, XML, and Markdown.
 - **Scrollable Editor Blocks and Smart Table Formatting:** Preview sizes table columns proportionally so narrow columns stay readable beside wide prose. Editor renders both Markdown pipe tables and fenced code blocks as non-wrapping, horizontally scrollable framed boxes (toggleable via `View`, `Scrollable Blocks`) with O(1) incremental editing. The hover `Format` pill appears only on unaligned pipe tables and formats in place without losing scroll position (`Ctrl+Alt+L` aligns all tables).
@@ -64,11 +65,11 @@ EscMark ships as a 5.6 MiB standalone binary that opens in ~20 ms on Wayland (an
 - **Workspace File Explorer and Search:** Sidebar with file count, open-file indicator, inline filter (`/`), fuzzy Quick File Finder (`Ctrl+P`), Link Picker (`o`), Find Bar (`Ctrl+F`) with Match Case (`Aa`), and workspace-scoped file creation, rename, move, and delete.
 - **Safe Editing:** Full undo/redo history, Vim Normal and Insert modes, `Alt+Drag` box selection, automatic reload on external disk changes, persisted preferences in `~/.config/escmark/settings.json`, and an Unsaved Changes prompt when closing or switching files.
 
-To try every feature and edge case interactively in one file (all 16 syntax highlighters, aligned vs. unaligned vs. wide tables, scrollable code fences, native HTML and dark/light `<picture>` switching, local images, non-selectable chrome, selection sync, and scroll anchoring), open `samples/kitchen-sink.md` in EscMark.
+To try every feature and edge case interactively in one file (all 16 syntax highlighters, aligned vs. unaligned vs. wide tables, scrollable code fences, native HTML and dark/light `<picture>` switching, local, remote, and SVG images, badge strips, navigation history, non-selectable chrome, selection sync, and scroll anchoring), open `samples/kitchen-sink.md` in EscMark.
 
 ## Performance
 
-Measured on Linux x64 (Ubuntu 26.04, AMD Ryzen Threadripper PRO 5955WX, `.NET 11` Native AOT Release, stripped standalone binary `5.6 MiB`).
+Measured on Linux x64 (Ubuntu 26.04, AMD Ryzen Threadripper PRO 5955WX, `.NET 11` Native AOT Release, stripped standalone binary `5.9 MiB`).
 
 ### Application Footprint and Startup
 
@@ -159,7 +160,7 @@ dotnet build -c Release
 
 ## Tech Stack and Architecture
 
-EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown and embedded HTML parsing use custom zero-allocation, SIMD-accelerated parsers with zero NuGet dependencies, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`) with an optional `libwebp.so.7` fast path, and the Linux desktop host renders directly via `EscMark.Wayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `libxkbcommon`, and a hardware SIMD 2D compositor) with automatic SDL2 fallback on X11, plus FreeType and Fontconfig without a browser engine or managed UI toolkit.
+EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown and embedded HTML parsing use custom zero-allocation, SIMD-accelerated parsers with zero NuGet dependencies, image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`) alongside optional runtime-bound `libwebp.so.7`, `libcurl.so.4`, and `librsvg-2.so.2` / `libcairo.so.2` paths (zero extra ELF library dependencies), and the Linux desktop host renders directly via `EscMark.Wayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `libxkbcommon`, and a hardware SIMD 2D compositor) with automatic SDL2 fallback on X11, plus FreeType and Fontconfig without a browser engine or managed UI toolkit.
 
 The solution separates HTML subset parsing, pure Markdown processing, UI-agnostic workbench state, Wayland windowing/rendering, and the Linux desktop host across nine projects with strict inward dependencies:
 
@@ -216,10 +217,12 @@ escmark samples/kitchen-sink.md --style classic --theme terminal-dark
 | `Space p` / `Space s` | Toggle Split Horizontal or switch between Split H and Split V |
 | `i` / `Escape` | Enter Insert mode / return to Vim Normal mode |
 | `o` | Open document Link Picker (when browsing Preview) |
+| `Alt+Left` / `Alt+Right` | Navigate back / forward in document history (also mouse Back/Forward buttons) |
+| `Ctrl+Click` / `Middle-click` | Open local Markdown link or linked image in a new EscMark window |
 | `[[` / `]]` | Jump to previous / next heading in Preview |
 | `Alt+Drag` | Rectangular box selection in Editor |
 | `Shift+Wheel` | Horizontal scroll over wide Preview code blocks or Editor table and code blocks |
-| `Click image` | Open local image in Image Viewer (`Wheel` zoom, drag pan, `0` Fit, `1` 100%, `[`/`]` prev/next) |
+| `Click image` | Open image in Image Viewer (`Wheel` zoom, drag pan, `0` Fit, `1` 100%, `[`/`]` prev/next, `Open Link` on linked images) |
 | `?` | Open Keyboard Shortcuts help dialog |
 
 ## Development and Roadmap
