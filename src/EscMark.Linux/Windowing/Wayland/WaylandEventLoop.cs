@@ -1,15 +1,16 @@
 using EscMark.Linux.Abstractions;
 using EscMark.Linux.Rendering;
 using EscMark.Workbench.Abstractions;
+using EscMark.Workbench.Abstractions.Commands;
 using EscMark.Workbench.Abstractions.Input;
 using EscMark.Workbench.Abstractions.Views.Dialogs;
 using EscMark.Workbench.Abstractions.Views.Layout;
-using LiteWayland.Abstractions.Windowing;
+using EscMark.Wayland.Abstractions.Windowing;
 
 namespace EscMark.Linux.Windowing.Wayland;
 
 /// <summary>
-/// Pumps <see cref="LiteWayland"/> events into <see cref="IWorkbench"/>, executes drained host effects, drives SIMD frame rendering, and supports screenshot dumps.
+/// Pumps <see cref="EscMark.Wayland"/> events into <see cref="IWorkbench"/>, executes drained host effects, drives SIMD frame rendering, and supports screenshot dumps.
 /// </summary>
 internal sealed class WaylandEventLoop
 {
@@ -97,8 +98,13 @@ internal sealed class WaylandEventLoop
         _workbench.IsRepaintRequired = true;
         RenderIfDirty(ignoreFramePacing: true);
 
-        if (_surface.WaitForPendingImages(TimeSpan.FromSeconds(5)))
+        for (int pass = 0; pass < 2; pass++)
         {
+            if (!_surface.WaitForPendingImages(TimeSpan.FromSeconds(5)))
+            {
+                break;
+            }
+
             _workbench.IsRepaintRequired = true;
             RenderIfDirty(ignoreFramePacing: true);
         }
@@ -148,7 +154,7 @@ internal sealed class WaylandEventLoop
                 });
                 break;
 
-            case WindowEvent.PointerButtonDown down when down.Button == 1:
+            case WindowEvent.PointerButtonDown down when down.Button == PointerButton.Primary:
                 _workbench.Dispatch(new InputEvent.PointerDown
                 {
                     X = down.X,
@@ -158,7 +164,7 @@ internal sealed class WaylandEventLoop
                 });
                 break;
 
-            case WindowEvent.PointerButtonDown down when down.Button == 3:
+            case WindowEvent.PointerButtonDown down when down.Button == PointerButton.Secondary:
                 _workbench.Dispatch(new InputEvent.SecondaryPointerDown
                 {
                     X = down.X,
@@ -166,7 +172,23 @@ internal sealed class WaylandEventLoop
                 });
                 break;
 
-            case WindowEvent.PointerButtonUp up when up.Button == 1:
+            case WindowEvent.PointerButtonDown down when down.Button == PointerButton.Middle:
+                _workbench.Dispatch(new InputEvent.MiddlePointerDown
+                {
+                    X = down.X,
+                    Y = down.Y,
+                });
+                break;
+
+            case WindowEvent.PointerButtonDown down when down.Button == PointerButton.Back:
+                _workbench.Execute(new NavigationCommand.GoBack());
+                break;
+
+            case WindowEvent.PointerButtonDown down when down.Button == PointerButton.Forward:
+                _workbench.Execute(new NavigationCommand.GoForward());
+                break;
+
+            case WindowEvent.PointerButtonUp up when up.Button == PointerButton.Primary:
                 _workbench.Dispatch(new InputEvent.PointerUp
                 {
                     X = up.X,

@@ -21,6 +21,7 @@ internal sealed class ChromeState
     public required bool ScrollEditorTables { get; init; }
     public required bool SyncScrolling { get; init; }
     public required bool ScaledHeadings { get; init; }
+    public required bool LoadRemoteImages { get; init; }
     public required int PreviewWidthPercent { get; init; }
     public required bool UseNativeWindowFrame { get; init; }
     public required bool HasUnsavedChanges { get; init; }

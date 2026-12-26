@@ -29,6 +29,8 @@ internal sealed class HelpDialogPainter : IModalPainter
         ("Ctrl+B / Space+e", "Toggle workspace file tree"),
         ("Space+p / Space+s", "Toggle split view / swap H-V orientation"),
         ("[ / ] / o", "Prev / next heading, link picker"),
+        ("Alt+Left / Alt+Right", "Navigate back / forward in document history"),
+        ("Ctrl+Click / Middle-click", "Open local Markdown link in a new window"),
         ("Ctrl++ / Ctrl+- / Ctrl+0", "Zoom font in, out, reset"),
         ("Esc / i", "Switch between Vim Normal and Insert mode"),
         (":w / :wq / :q / :q!", "Save, save+quit, quit, force quit"),

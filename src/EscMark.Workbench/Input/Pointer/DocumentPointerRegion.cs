@@ -123,10 +123,31 @@ internal sealed class DocumentPointerRegion : IPointerRegion
         return false;
     }
 
+    public bool TryMiddlePointerDown(InputEvent.MiddlePointerDown down)
+    {
+        if (!_workbench.Layout.PreviewRect.Contains(down.X, down.Y)
+            || down.Y < _workbench.Layout.PreviewRect.Y + _workbench.Layout.DocumentHeaderHeightPx)
+        {
+            return false;
+        }
+
+        string? link = HitTestPreviewLink(down.X, down.Y);
+        if (string.IsNullOrWhiteSpace(link))
+        {
+            return false;
+        }
+
+        _workbench.SetFocus(PaneFocus.Preview);
+        _workbench.ActivateLink(link, openInNewWindow: true);
+        return true;
+    }
+
     public bool TryResolveHover(int x, int y, out HoverState hover, out PointerCursor cursor)
     {
         cursor = PointerCursor.Arrow;
         string? link = null;
+        ImageId? hoveredImageId = null;
+        ImageId? imageLinkButtonId = null;
         CodeBlockId? copyId = null;
         CodeBlockId? sbBlockId = null;
         EditorTableId? tableId = null;
@@ -179,8 +200,16 @@ internal sealed class DocumentPointerRegion : IPointerRegion
                 sbBlockId = bId;
                 cursor = PointerCursor.Arrow;
             }
+            else if (_workbench.Preview.HitTestImageLinkButton(x, y) is { } imgLinkHit)
+            {
+                hoveredImageId = imgLinkHit.Id;
+                imageLinkButtonId = imgLinkHit.Id;
+                link = imgLinkHit.LinkTarget;
+                cursor = PointerCursor.Hand;
+            }
             else if (_workbench.Preview.HitTestLocalImage(x, y) is { } localImg)
             {
+                hoveredImageId = localImg.Region.Id;
                 link = !string.IsNullOrWhiteSpace(localImg.Region.LinkTarget) ? localImg.Region.LinkTarget : null;
                 cursor = PointerCursor.Hand;
             }
@@ -223,6 +252,8 @@ internal sealed class DocumentPointerRegion : IPointerRegion
             Scrollbar = scrollbar,
             FileTreeRowIndex = treeRow,
             LinkUrl = link,
+            HoveredImageId = hoveredImageId,
+            ImageLinkButtonId = imageLinkButtonId,
             CodeBlockCopyId = copyId,
             CodeBlockScrollbarId = sbBlockId,
             EditorTableId = tableId,
@@ -411,17 +442,32 @@ internal sealed class DocumentPointerRegion : IPointerRegion
             return ScrollbarDrag.CodeBlock(_workbench, sbBlock.Id);
         }
 
-        if (_workbench.Preview.HitTestLocalImage(down.X, down.Y) is { } localImg
-            && string.IsNullOrWhiteSpace(localImg.Region.LinkTarget))
+        if (_workbench.Preview.HitTestImageLinkButton(down.X, down.Y) is { } imgLinkHit
+            && !string.IsNullOrWhiteSpace(imgLinkHit.LinkTarget))
         {
             _workbench.Preview.Selection.Clear();
             _workbench.SyncPreviewSelectionToEditor();
+            _workbench.ActivateLink(imgLinkHit.LinkTarget, openInNewWindow: down.Modifiers.HasFlag(KeyModifiers.Control));
+            return null;
+        }
+
+        if (_workbench.Preview.HitTestLocalImage(down.X, down.Y) is { } localImg)
+        {
+            _workbench.Preview.Selection.Clear();
+            _workbench.SyncPreviewSelectionToEditor();
+            if (down.Modifiers.HasFlag(KeyModifiers.Control) && !string.IsNullOrWhiteSpace(localImg.Region.LinkTarget))
+            {
+                _workbench.ActivateLink(localImg.Region.LinkTarget, openInNewWindow: true);
+                return null;
+            }
+
             _workbench.OpenImageViewer(localImg);
             return null;
         }
 
         TextPosition pos = _workbench.Preview.HitTest(down.X, down.Y);
         IActiveDrag? drag = null;
+        bool openLinkInNewWindow = down.Modifiers.HasFlag(KeyModifiers.Control);
         if (down.ClickCount >= 3)
         {
             _workbench.Preview.Selection.SelectLineAt(pos, _workbench.Document.Layout);
@@ -436,13 +482,13 @@ internal sealed class DocumentPointerRegion : IPointerRegion
         {
             _workbench.Preview.Selection.Selection = existing with { Active = pos };
             _workbench.SyncPreviewSelectionToEditor(revealInEditor: true);
-            drag = SelectionDrag.Preview(_workbench, down.X, down.Y, HitTestPreview, HitTestPreviewLink);
+            drag = SelectionDrag.Preview(_workbench, down.X, down.Y, HitTestPreview, HitTestPreviewLink, openLinkInNewWindow);
         }
         else
         {
             _workbench.Preview.Selection.Selection = new TextSelection(pos, pos);
             _workbench.SyncPreviewSelectionToEditor();
-            drag = SelectionDrag.Preview(_workbench, down.X, down.Y, HitTestPreview, HitTestPreviewLink);
+            drag = SelectionDrag.Preview(_workbench, down.X, down.Y, HitTestPreview, HitTestPreviewLink, openLinkInNewWindow);
         }
 
         _workbench.Chrome.SetCursorShape(PointerCursor.TextBeam);

@@ -91,6 +91,9 @@ public abstract class ActiveOverlay
         /// <summary>Optional Markdown alt text associated with the image.</summary>
         public required string AltText { get; init; }
 
+        /// <summary>Optional hyperlink destination wrapping this image, or <see langword="null"/> when unlinked.</summary>
+        public string? LinkTarget { get; init; }
+
         /// <summary>Intrinsic pixel dimensions of the image.</summary>
         public required ImageDimensions IntrinsicSize { get; init; }
 

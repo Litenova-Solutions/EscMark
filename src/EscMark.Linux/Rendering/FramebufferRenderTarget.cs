@@ -3,12 +3,12 @@ using EscMark.Linux.Abstractions.Rendering;
 using EscMark.Linux.Interop;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Workbench.Abstractions.Views.Layout;
-using LiteWayland.Abstractions.Surface;
+using EscMark.Wayland.Abstractions.Surface;
 
 namespace EscMark.Linux.Rendering;
 
 /// <summary>
-/// <see cref="IRenderTarget"/> backed by a <see cref="LiteWayland"/> <see cref="IWindowSurface"/> SIMD BGRA8888 framebuffer.
+/// <see cref="IRenderTarget"/> backed by an <see cref="EscMark.Wayland"/> <see cref="IWindowSurface"/> SIMD BGRA8888 framebuffer.
 /// </summary>
 internal sealed class FramebufferRenderTarget : IRenderTarget
 {
@@ -23,7 +23,7 @@ internal sealed class FramebufferRenderTarget : IRenderTarget
     }
 
     /// <inheritdoc />
-    public string DisplayName => "LiteWayland SIMD + FreeType";
+    public string DisplayName => "EscMark.Wayland SIMD + FreeType";
 
     /// <inheritdoc />
     public int OutputWidthPx => _surface.Canvas.Width;

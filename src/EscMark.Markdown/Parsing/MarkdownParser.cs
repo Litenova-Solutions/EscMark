@@ -1,4 +1,6 @@
+using EscMark.Html.Abstractions;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Parsing.Html;
 using EscMark.Markdown.Styling;
 using EscMark.Markdown.Syntax;
 using EscMark.Markdown.Tables;
@@ -15,11 +17,15 @@ internal sealed class MarkdownParser
     private const int ParallelSectionLineThreshold = 512;
 
     private readonly CodeBlockParser _codeBlocks;
+    private readonly IHtmlParser _htmlParser;
+    private readonly HtmlInlineStyleMapper _htmlStyles = new();
 
-    public MarkdownParser(SyntaxHighlighter syntaxHighlighter)
+    public MarkdownParser(SyntaxHighlighter syntaxHighlighter, IHtmlParser htmlParser)
     {
         ArgumentNullException.ThrowIfNull(syntaxHighlighter);
+        ArgumentNullException.ThrowIfNull(htmlParser);
         _codeBlocks = new CodeBlockParser(syntaxHighlighter);
+        _htmlParser = htmlParser;
     }
 
     public ParsedMarkdown Parse(string markdown)
@@ -55,9 +61,9 @@ internal sealed class MarkdownParser
         List<MarkdownBlockScanner.CodeBlockJob> codeJobs = [];
         SpanSlabArena arena = new(Math.Min(1536, Math.Max(256, lines.Count * 2)));
         DocumentLinkCollector links = new();
-        MarkdownInlineParser inlines = new(markdown, links, references);
+        MarkdownInlineParser inlines = new(markdown, links, references, _htmlParser, _htmlStyles);
 
-        MarkdownBlockScanner scanner = new(markdown, inlines, arena, refDefLines, blocks, codeJobs);
+        MarkdownBlockScanner scanner = new(markdown, inlines, _htmlParser, _htmlStyles, arena, refDefLines, blocks, codeJobs);
         scanner.ScanRange(lines, 0, lines.Count);
         ResolveCodeBlocks(markdown, blocks, codeJobs, arena);
 
@@ -88,9 +94,9 @@ internal sealed class MarkdownParser
             List<MarkdownBlockScanner.CodeBlockJob> localJobs = [];
             SpanSlabArena localArena = new(Math.Min(1536, Math.Max(256, lineSpan * 2)));
             DocumentLinkCollector localLinks = new();
-            MarkdownInlineParser inlines = new(markdown, localLinks, references);
+            MarkdownInlineParser inlines = new(markdown, localLinks, references, _htmlParser, _htmlStyles);
 
-            MarkdownBlockScanner scanner = new(markdown, inlines, localArena, refDefLines, localBlocks, localJobs);
+            MarkdownBlockScanner scanner = new(markdown, inlines, _htmlParser, _htmlStyles, localArena, refDefLines, localBlocks, localJobs);
             scanner.ScanRange(lines, start, end);
 
             for (int j = 0; j < localJobs.Count; j++)

@@ -54,6 +54,7 @@ internal sealed class CliOptionsParser
         int? windowHeight = null;
         bool benchmarkFirstFrame = false;
         string? backend = null;
+        bool? loadRemoteImages = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -266,6 +267,14 @@ internal sealed class CliOptionsParser
                     backend = normalizedBackend;
                     break;
 
+                case "--remote-images":
+                    loadRemoteImages = true;
+                    break;
+
+                case "--no-remote-images":
+                    loadRemoteImages = false;
+                    break;
+
                 default:
                     if (arg.StartsWith('-'))
                     {
@@ -302,6 +311,7 @@ internal sealed class CliOptionsParser
             WindowHeight = windowHeight,
             BenchmarkFirstFrame = benchmarkFirstFrame,
             Backend = backend,
+            LoadRemoteImages = loadRemoteImages,
         };
         errorMessage = null;
         return true;
@@ -322,6 +332,8 @@ internal sealed class CliOptionsParser
         output.WriteLine("  --font <family>                 Monospace font family resolved via fontconfig");
         output.WriteLine($"  --font-size <pt>                Base font size in points ({WorkbenchMetrics.MinFontSizePoints}..{WorkbenchMetrics.MaxFontSizePoints})");
         output.WriteLine("  --backend <mode>                Display backend: auto, wayland, sdl2, or offscreen");
+        output.WriteLine("  --remote-images                 Enable remote HTTP/HTTPS image loading");
+        output.WriteLine("  --no-remote-images              Disable remote HTTP/HTTPS image loading");
         output.WriteLine("  -v, --version                   Show application version");
         output.WriteLine("  -h, --help                      Show this help text");
     }

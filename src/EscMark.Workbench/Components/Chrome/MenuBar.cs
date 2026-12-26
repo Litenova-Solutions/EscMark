@@ -240,6 +240,7 @@ internal sealed class MenuBar
             Item("Scrollable Blocks", string.Empty, new ViewCommand.ToggleScrollEditorTables(), state.ScrollEditorTables),
             Item("Sync Scrolling", string.Empty, new ViewCommand.ToggleSyncScrolling(), state.SyncScrolling),
             Item("Scaled Headings", string.Empty, new ViewCommand.ToggleScaledHeadings(), state.ScaledHeadings),
+            Item("Remote Images", string.Empty, new ViewCommand.ToggleLoadRemoteImages(), state.LoadRemoteImages),
             Item("Native Window Frame", string.Empty, new WindowCommand.ToggleNativeFrame(), state.UseNativeWindowFrame),
         ],
     };
@@ -249,6 +250,9 @@ internal sealed class MenuBar
         Title = "Go",
         Items =
         [
+            Item("Back", "Alt+Left", new NavigationCommand.GoBack()),
+            Item("Forward", "Alt+Right", new NavigationCommand.GoForward()),
+            MenuItemEntry.Separator,
             Item("Find File...", "Ctrl+P", new DocumentCommand.FindFile()),
             Item("Open Link...", "o", new NavigationCommand.OpenLinks()),
             MenuItemEntry.Separator,

@@ -65,6 +65,11 @@ public sealed class DocumentLayout
     public IReadOnlyList<ImageRegion> Images { get; init; } = [];
 
     /// <summary>
+    /// Horizontal flowing badge and inline image strip regions located within <see cref="Lines"/>.
+    /// </summary>
+    public IReadOnlyList<ImageStripRegion> ImageStrips { get; init; } = [];
+
+    /// <summary>
     /// Finds the code block region with the specified <paramref name="id"/>, or <see langword="null"/> if not present.
     /// </summary>
     /// <param name="id">Typed code block identifier to look up.</param>

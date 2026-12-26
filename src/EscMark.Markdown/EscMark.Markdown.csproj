@@ -6,5 +6,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EscMark.Markdown.Abstractions\EscMark.Markdown.Abstractions.csproj" />
+    <ProjectReference Include="..\EscMark.Html.Abstractions\EscMark.Html.Abstractions.csproj" />
   </ItemGroup>
 </Project>

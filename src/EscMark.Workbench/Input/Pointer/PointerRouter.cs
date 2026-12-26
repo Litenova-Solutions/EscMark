@@ -49,6 +49,18 @@ internal sealed class PointerRouter
         }
     }
 
+    /// <summary>Handles a middle (wheel-click) pointer press event.</summary>
+    public void HandleMiddlePointerDown(InputEvent.MiddlePointerDown down)
+    {
+        for (int i = 0; i < _regions.Length; i++)
+        {
+            if (_regions[i].TryMiddlePointerDown(down))
+            {
+                return;
+            }
+        }
+    }
+
     /// <summary>Handles a pointer move event.</summary>
     public void HandlePointerMoved(InputEvent.PointerMoved moved)
     {

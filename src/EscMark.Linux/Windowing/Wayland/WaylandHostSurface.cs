@@ -10,16 +10,16 @@ using EscMark.Workbench.Abstractions;
 using EscMark.Workbench.Abstractions.Input;
 using EscMark.Workbench.Abstractions.Settings;
 using EscMark.Workbench.Abstractions.Theming;
-using LiteWayland.Abstractions.Surface;
-using LiteWayland.Abstractions.Windowing;
+using EscMark.Wayland.Abstractions.Surface;
+using EscMark.Wayland.Abstractions.Windowing;
 
 namespace EscMark.Linux.Windowing.Wayland;
 
 /// <summary>
-/// Owns a <see cref="LiteWayland"/> <see cref="IWindowSurface"/> (direct Wayland SHM or offscreen SIMD),
+/// Owns an <see cref="EscMark.Wayland"/> <see cref="IWindowSurface"/> (direct Wayland SHM or offscreen SIMD),
 /// <see cref="FramebufferRenderTarget"/>, FreeType font set, glyph atlas, and borderless hit-testing.
 /// </summary>
-internal sealed class WaylandHostSurface : IWindowHost, IDisposable
+internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier, IDisposable
 {
     private readonly IWindowSurface _windowSurface;
     private readonly FramebufferRenderTarget _renderTarget;
@@ -27,6 +27,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IDisposable
     private readonly BorderlessWindowHitTest _hitTest;
     private readonly ISettingsStore _settingsStore;
     private readonly ImageTextureCache _imageTextureCache;
+    private readonly RemoteImageCache _remoteImageCache;
     private readonly WaylandKeyMapper _keyMapper;
     private readonly string _fontFamily;
     private readonly int _defaultFontSizePoints;
@@ -48,6 +49,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IDisposable
         Func<IWorkbench, BorderlessWindowHitTest> createHitTest,
         ISettingsStore settingsStore,
         ImageTextureCache imageTextureCache,
+        RemoteImageCache remoteImageCache,
         WaylandKeyMapper keyMapper,
         string fontFamily,
         int fontSizePoints,
@@ -60,6 +62,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IDisposable
         ArgumentNullException.ThrowIfNull(createHitTest);
         ArgumentNullException.ThrowIfNull(settingsStore);
         ArgumentNullException.ThrowIfNull(imageTextureCache);
+        ArgumentNullException.ThrowIfNull(remoteImageCache);
         ArgumentNullException.ThrowIfNull(keyMapper);
         ArgumentException.ThrowIfNullOrWhiteSpace(fontFamily);
 
@@ -67,6 +70,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IDisposable
         _renderTarget = new FramebufferRenderTarget(windowSurface);
         _settingsStore = settingsStore;
         _imageTextureCache = imageTextureCache;
+        _remoteImageCache = remoteImageCache;
         _keyMapper = keyMapper;
         _fontFamily = fontFamily;
         _defaultFontSizePoints = WorkbenchMetrics.ClampFontSizePoints(fontSizePoints);
@@ -80,13 +84,14 @@ internal sealed class WaylandHostSurface : IWindowHost, IDisposable
 
         ConfigureHitTest(!_workbench.Appearance.UseNativeWindowFrame);
         _imageTextureCache.SetCompletionNotifier(_windowSurface.Wake);
+        _remoteImageCache.SetCompletionNotifier(_windowSurface.Wake);
 
         PrebakedAtlas? prebaked = prebakedAtlasTask is not null ? prebakedAtlasTask.GetAwaiter().GetResult() : null;
         RebuildTypographyAndLayout(prebaked);
         _imageTextureCache.DrainCompleted(_renderTarget);
     }
 
-    /// <summary>Underlying <see cref="LiteWayland"/> window surface.</summary>
+    /// <summary>Underlying <see cref="EscMark.Wayland"/> window surface.</summary>
     public IWindowSurface WindowSurface => _windowSurface;
 
     /// <summary>Active SIMD framebuffer render target.</summary>
@@ -98,13 +103,51 @@ internal sealed class WaylandHostSurface : IWindowHost, IDisposable
     /// <summary>Whether <see cref="RequestClose"/> has been triggered.</summary>
     public bool CloseRequested => _closeRequested;
 
-    /// <summary>Uploads any completed background image decodes on the main thread.</summary>
+    /// <summary>Uploads any completed background image decodes and applies completed remote fetches on the main thread.</summary>
     public bool DrainDecodedImages()
-        => !_disposed && _imageTextureCache.DrainCompleted(_renderTarget);
+    {
+        if (_disposed)
+        {
+            return false;
+        }
 
-    /// <summary>Waits for all in-flight image decodes to finish uploading on the main thread.</summary>
+        bool changed = false;
+        if (_remoteImageCache.ConsumeCompletedUpdates())
+        {
+            _workbench.Dispatch(new InputEvent.RemoteImagesUpdated());
+            changed = true;
+        }
+
+        if (_imageTextureCache.DrainCompleted(_renderTarget))
+        {
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    /// <summary>Waits for all in-flight remote downloads and image decodes to finish uploading on the main thread.</summary>
     public bool WaitForPendingImages(TimeSpan timeout)
-        => !_disposed && _imageTextureCache.WaitForPendingUploads(_renderTarget, timeout);
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        bool changed = false;
+        if (_remoteImageCache.WaitForPendingDownloads(timeout))
+        {
+            _workbench.Dispatch(new InputEvent.RemoteImagesUpdated());
+            changed = true;
+        }
+
+        if (_imageTextureCache.WaitForPendingUploads(_renderTarget, timeout))
+        {
+            changed = true;
+        }
+
+        return changed;
+    }
 
     /// <summary>Updates the edge resize cursor override for the current physical pointer position.</summary>
     public void UpdateEdgeCursor(int physicalX, int physicalY, bool buttonHeld)
@@ -202,6 +245,9 @@ internal sealed class WaylandHostSurface : IWindowHost, IDisposable
     public void OpenExternalUrl(string url) => LaunchExternal("xdg-open", url, "open link");
 
     /// <inheritdoc />
+    public void OpenFileInNewWindow(string filePath) => LaunchSelfWindow(filePath);
+
+    /// <inheritdoc />
     public void ShowInFileManager(string path) => LaunchExternal("xdg-open", Path.GetDirectoryName(path) ?? path, "show file");
 
     /// <inheritdoc />
@@ -266,6 +312,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IDisposable
 
         _disposed = true;
         _imageTextureCache.SetCompletionNotifier(null);
+        _remoteImageCache.SetCompletionNotifier(null);
         _windowSurface.SetHitTestClassifier(null);
         _imageTextureCache.Dispose();
         _atlas?.Dispose();
@@ -273,19 +320,55 @@ internal sealed class WaylandHostSurface : IWindowHost, IDisposable
         _windowSurface.Dispose();
     }
 
-    private void ConfigureHitTest(bool enabled)
+    /// <inheritdoc />
+    WindowHitRegion IWindowHitTestClassifier.Classify(SurfacePoint logicalPoint, SurfaceSize logicalSize)
     {
-        if (!enabled)
+        _hitTest.IsMaximized = _windowSurface.IsMaximized;
+        return _keyMapper.MapHitZone(_hitTest.HitTest(logicalPoint.X, logicalPoint.Y, logicalSize.Width, logicalSize.Height));
+    }
+
+    private void ConfigureHitTest(bool enabled)
+        => _windowSurface.SetHitTestClassifier(enabled ? this : null);
+
+    private static void LaunchSelfWindow(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
         {
-            _windowSurface.SetHitTestClassifier(null);
             return;
         }
 
-        _windowSurface.SetHitTestClassifier((x, y, width, height) =>
+        string? exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath))
         {
-            _hitTest.IsMaximized = _windowSurface.IsMaximized;
-            return _keyMapper.MapHitZone(_hitTest.HitTest(x, y, width, height));
-        });
+            return;
+        }
+
+        try
+        {
+            ProcessStartInfo startInfo = new(exePath)
+            {
+                UseShellExecute = false,
+            };
+            if (string.Equals(Path.GetFileNameWithoutExtension(exePath), "dotnet", StringComparison.OrdinalIgnoreCase))
+            {
+                string[] cmdArgs = Environment.GetCommandLineArgs();
+                if (cmdArgs.Length > 0 && !string.IsNullOrWhiteSpace(cmdArgs[0]))
+                {
+                    startInfo.ArgumentList.Add(cmdArgs[0]);
+                }
+            }
+
+            startInfo.ArgumentList.Add(filePath);
+            Process.Start(startInfo);
+        }
+        catch (Win32Exception ex)
+        {
+            Console.Error.WriteLine($"Could not open new window: {ex.Message}");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine($"Could not open new window: {ex.Message}");
+        }
     }
 
     private static void LaunchExternal(string command, string argument, string actionLabel)

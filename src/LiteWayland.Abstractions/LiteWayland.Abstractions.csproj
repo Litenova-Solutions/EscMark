@@ -1,5 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <Description>OS-agnostic and Wayland-first 2D pixel surface and windowing contracts for Native AOT .NET applications.</Description>
-  </PropertyGroup>
-</Project>

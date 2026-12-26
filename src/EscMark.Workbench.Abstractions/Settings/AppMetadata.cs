@@ -38,7 +38,7 @@ public sealed class AppMetadata
         Tagline = "Fast Native AOT Markdown Viewer & Editor",
         Vendor = "Developed by LiteNova Solutions",
         Runtime = ".NET 11 Native AOT",
-        Renderer = "LiteWayland SIMD / SDL2 + FreeType",
+        Renderer = "EscMark.Wayland SIMD / SDL2 + FreeType",
         License = "MIT",
     };
 

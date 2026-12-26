@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-26
+
+### Added
+
+- Asynchronous native remote HTTP/HTTPS image fetching via runtime-bound `libcurl.so.4` (`NativeLibrary.TryLoad`, keeping direct ELF links restricted to `libc.so.6` and `libm.so.6`) backed by a 128 MiB LRU disk cache under `$XDG_CACHE_HOME/escmark/images`, 16 MiB per-image download cap, 3-redirect HTTP/HTTPS allowlist, magic-byte validation, and 60-second failure backoff. Toggle remote fetching from `View` -> `Remote Images` or pass `--remote-images` / `--no-remote-images` on the command line (disabled by default during `--dump-frame` and `--benchmark-first-frame`).
+- Optional native SVG probing and rasterization via runtime-bound `librsvg-2.so.2` and `libcairo.so.2` for both local and remote SVGs, with 2x supersampling for small SVGs (`<= 512 px`) while preserving logical intrinsic dimensions so shields.io badges and icons stay sharp on 1x and HiDPI displays.
+- Native horizontal image and badge strip rendering (`MarkdownBlock.ImageStrip`, `ImageStripRegion`) for HTML `<p><a href><img ...></a> ...</p>` blocks and multi-badge Markdown lines, laying out fetched SVG/PNG badges in centered or left-aligned wrapping rows and falling back to styled text pills when offline, loading, or disabled.
+- Bounded Back/Forward document navigation history (`Alt+Left` / `Alt+Right`, mouse Back/Forward side buttons on Wayland and SDL2, and `Go` -> `Back` / `Forward`) restoring previous files, preview and editor scroll offsets, and caret positions while routing dirty document switches through the Unsaved Changes guard.
+- `Ctrl+Click` and middle-click on local Markdown links, linked images, floating `Open Link` pills, and the Image Viewer `Open Link` button launch a new EscMark window (`HostEffect.OpenInNewWindow`) without replacing the active document.
+- Standalone `EscMark.Html.Abstractions` and `EscMark.Html` projects extracting embedded HTML5 subset lexing, entity decoding, CommonMark HTML block/inline scanning, and fragment tree construction behind `HtmlParserFactory.CreateDefault()`.
+
+### Changed
+
+- Left-clicking any local or loaded remote block image card now opens the Image Viewer consistently, including linked images. Linked image cards display a top-right `Open Link` pill with hover tooltip and status bar hints, and the Image Viewer header displays an `Open Link` button when the displayed image has a link target.
+- Renamed and decomposed `LiteWayland.Abstractions` and `LiteWayland` into `EscMark.Wayland.Abstractions` and `EscMark.Wayland` with zero EscMark references, replacing the four-integer hit-test delegate with `IWindowHitTestClassifier` and raw button integers with `PointerButton` (including `Back` and `Forward`). Callers instantiating `MarkdownDocumentFactory` now pass `IHtmlParser` (`HtmlParserFactory.CreateDefault()`).
+- Preview reflow after asynchronous remote images finish downloading now preserves the top visible reading anchor line and pixel offset (`PreviewPane.RefreshRemoteImages`) instead of jumping the viewport.
+- Expanded `samples/kitchen-sink.md` with local SVG, remote PNG, remote HTML `<img>`, remote dark/light `<picture>`, remote SVG, unavailable-URL fallback, and navigation history cases.
+
+### Fixed
+
+- When panning a zoomed image or SVG inside the Image Viewer on Wayland, frames previously lagged because `BilinearImageBlitter` ran single-threaded per destination pixel with scalar floating-point math and 16 bounds-checked byte reads across the full clipped canvas. `BilinearImageBlitter` now precomputes horizontal fixed-point 8.8 maps, uses pinned source pointers with transparent, uniform-quad, opaque, and untinted 1:1 fast paths across parallel row stripes, pairs with AVX2 256-bit parallel translucent/opaque fills in `SimdBlender` and `SimdFramebufferCanvas`, coalesces consecutive `PointerMove` events in `WaylandEventQueue`, and elides unchanged cursor flushes, cutting zoomed `2880x1800` HiDPI blits to `1.25-3.21 ms` median (`1.11 ms` at `1440x900`).
+- When rendering HTML `<p>` paragraphs inside container blocks, Preview gutter line numbers previously showed line `1` instead of the paragraph's source line number. `HtmlBlockProjector` now propagates container and child source line numbers accurately.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

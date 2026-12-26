@@ -58,4 +58,12 @@ public interface IPreviewPaneView
     /// <summary>Computes physical-pixel card and image bounds for <paramref name="image"/>.</summary>
     /// <param name="image">Standalone image layout region.</param>
     ImageVisualBounds? ComputeImageBounds(ImageRegion image);
+
+    /// <summary>Computes the physical-pixel bounding rectangle of the floating link pill for a linked <paramref name="image"/>, or <see langword="null"/> when unlinked.</summary>
+    /// <param name="image">Standalone image layout region.</param>
+    PaneRect? ComputeImageLinkButtonRect(ImageRegion image);
+
+    /// <summary>Computes physical-pixel wrapped row and item bounds for a horizontal <paramref name="strip"/>.</summary>
+    /// <param name="strip">Horizontal image or badge strip layout region.</param>
+    ImageStripVisualBounds? ComputeImageStripBounds(ImageStripRegion strip);
 }

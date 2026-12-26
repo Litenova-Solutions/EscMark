@@ -2,7 +2,7 @@
 
 EscMark verifies correctness through realistic functional scenarios and rendered visual checks against the real application rather than isolated unit tests on internal classes. This document explains why isolated unit tests and mock-heavy suites are rejected in this repository, defines the three-tier end-to-end testing architecture, and sets the rules that human contributors and coding agents must follow when adding features, fixing defects, or replacing platform backends such as the upcoming direct Wayland renderer.
 
-Read [AGENTS.md](../AGENTS.md) for EscMark's five-project boundaries and compiler gates. Read [CONTRIBUTING.md](../CONTRIBUTING.md) for local build and verification commands.
+Read [AGENTS.md](../AGENTS.md) for EscMark's nine-project boundaries and compiler gates. Read [CONTRIBUTING.md](../CONTRIBUTING.md) for local build and verification commands.
 
 ## Why Isolated Unit Tests Fail This Codebase
 
@@ -33,11 +33,13 @@ EscMark is developed with heavy AI coding agent workflows. When an agent encount
 
 ## Testing Boundaries and Entry Points
 
-Every automated test in EscMark enters exclusively through one of three stable public boundaries:
+Every automated test in EscMark enters exclusively through one of five stable public boundaries:
 
-1. `IMarkdownDocumentFactory` (`EscMark.Markdown`): pure Markdown parsing, block layout, incremental `WithLineEdit` highlighting, link extraction, and GFM table formatting against real Markdown text.
-2. `IWorkbenchFactory` and `IWorkbench` (`EscMark.Workbench`): full headless desktop state driven strictly by `Dispatch(InputEvent)`, `Execute(WorkbenchCommand)`, `Tick()`, `RequestQuit(bool)`, and `DrainEffects()` over real files and temporary workspace directories.
-3. The compiled Native AOT `escmark` binary (`EscMark.Linux`): full process startup, CLI parsing, font loading, image decoding, windowing, rendering, and frame export.
+1. `IHtmlParser` (`EscMark.Html`): pure HTML subset fragment parsing, entity decoding, and block/inline boundary scanning.
+2. `IMarkdownDocumentFactory` (`EscMark.Markdown`): pure Markdown parsing, block layout, incremental `WithLineEdit` highlighting, link extraction, and GFM table formatting against real Markdown text.
+3. `IWorkbenchFactory` and `IWorkbench` (`EscMark.Workbench`): full headless desktop state driven strictly by `Dispatch(InputEvent)`, `Execute(WorkbenchCommand)`, `Tick()`, `RequestQuit(bool)`, and `DrainEffects()` over real files and temporary workspace directories.
+4. `IWindowSurfaceFactory` (`EscMark.Wayland`): offscreen SIMD framebuffer blending, clipping, image scaling, clipboard/wakeup semantics, and Wayland frame pacing.
+5. The compiled Native AOT `escmark` binary (`EscMark.Linux`): full process startup, CLI parsing, font loading, image decoding, windowing, rendering, and frame export.
 
 Tests must never use `InternalsVisibleTo` to reach internal parsers, tokenizers, routers, or painters. Tests must never introduce mocking libraries (`Moq`, `NSubstitute`, `FakeItEasy`) to fake EscMark's own components. Where a test needs filesystem isolation (for example testing save, external disk reload, or workspace file creation), it creates a unique temporary directory with real files on disk and deletes it on teardown.
 

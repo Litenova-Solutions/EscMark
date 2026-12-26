@@ -24,6 +24,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
     private readonly BorderlessWindowHitTest _hitTest;
     private readonly ISettingsStore _settingsStore;
     private readonly ImageTextureCache _imageTextureCache;
+    private readonly RemoteImageCache _remoteImageCache;
     private readonly string _fontFamily;
     private readonly int _defaultFontSizePoints;
     private readonly bool _persistOnChanges;
@@ -47,6 +48,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         BorderlessWindowHitTest hitTest,
         ISettingsStore settingsStore,
         ImageTextureCache imageTextureCache,
+        RemoteImageCache remoteImageCache,
         string fontFamily,
         int fontSizePoints,
         int initialWidth,
@@ -57,6 +59,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
             wb => hitTest,
             settingsStore,
             imageTextureCache,
+            remoteImageCache,
             fontFamily,
             fontSizePoints,
             initialWidth,
@@ -75,6 +78,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         Func<IWorkbench, BorderlessWindowHitTest> createHitTest,
         ISettingsStore settingsStore,
         ImageTextureCache imageTextureCache,
+        RemoteImageCache remoteImageCache,
         string fontFamily,
         int fontSizePoints,
         int initialWidth,
@@ -88,10 +92,12 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         ArgumentNullException.ThrowIfNull(createHitTest);
         ArgumentNullException.ThrowIfNull(settingsStore);
         ArgumentNullException.ThrowIfNull(imageTextureCache);
+        ArgumentNullException.ThrowIfNull(remoteImageCache);
         ArgumentException.ThrowIfNullOrWhiteSpace(fontFamily);
 
         _settingsStore = settingsStore;
         _imageTextureCache = imageTextureCache;
+        _remoteImageCache = remoteImageCache;
         _fontFamily = fontFamily;
         _defaultFontSizePoints = WorkbenchMetrics.ClampFontSizePoints(fontSizePoints);
         _fontSizePoints = _defaultFontSizePoints;
@@ -109,6 +115,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
 
         _imageReadyEventType = SdlBindings.RegisterEvents(1);
         _imageTextureCache.SetCompletionNotifier(NotifyImageDecoded);
+        _remoteImageCache.SetCompletionNotifier(NotifyImageDecoded);
         _cursorManager = new SdlCursorHost();
 
         PrebakedAtlas? prebaked = prebakedAtlasTask is not null ? prebakedAtlasTask.GetAwaiter().GetResult() : null;
@@ -131,14 +138,52 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
     /// <summary>Registered SDL2 user event type pushed when a background image decode finishes.</summary>
     public uint ImageReadyEventType => _imageReadyEventType;
 
-    /// <summary>Uploads any completed background image decodes on the main thread and returns whether a repaint is required.</summary>
+    /// <summary>Uploads any completed background image decodes and applies completed remote fetches on the main thread.</summary>
     public bool DrainDecodedImages()
-        => !_disposed && _renderTarget is not null && _imageTextureCache.DrainCompleted(_renderTarget);
+    {
+        if (_disposed || _renderTarget is null)
+        {
+            return false;
+        }
 
-    /// <summary>Waits for all in-flight image decodes to finish uploading on the main thread for headless frame dumps.</summary>
+        bool changed = false;
+        if (_remoteImageCache.ConsumeCompletedUpdates())
+        {
+            _workbench.Dispatch(new InputEvent.RemoteImagesUpdated());
+            changed = true;
+        }
+
+        if (_imageTextureCache.DrainCompleted(_renderTarget))
+        {
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    /// <summary>Waits for all in-flight remote downloads and image decodes to finish uploading on the main thread for headless frame dumps.</summary>
     /// <param name="timeout">Maximum duration to wait for background image decoding.</param>
     public bool WaitForPendingImages(TimeSpan timeout)
-        => !_disposed && _renderTarget is not null && _imageTextureCache.WaitForPendingUploads(_renderTarget, timeout);
+    {
+        if (_disposed || _renderTarget is null)
+        {
+            return false;
+        }
+
+        bool changed = false;
+        if (_remoteImageCache.WaitForPendingDownloads(timeout))
+        {
+            _workbench.Dispatch(new InputEvent.RemoteImagesUpdated());
+            changed = true;
+        }
+
+        if (_imageTextureCache.WaitForPendingUploads(_renderTarget, timeout))
+        {
+            changed = true;
+        }
+
+        return changed;
+    }
 
     /// <summary>Scales a logical SDL coordinate to physical pixels.</summary>
     /// <param name="logicalCoord">Logical pointer coordinate.</param>
@@ -261,6 +306,9 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
     public void OpenExternalUrl(string url) => LaunchExternal("xdg-open", url, "open link");
 
     /// <inheritdoc />
+    public void OpenFileInNewWindow(string filePath) => LaunchSelfWindow(filePath);
+
+    /// <inheritdoc />
     public void ShowInFileManager(string path) => LaunchExternal("xdg-open", Path.GetDirectoryName(path) ?? path, "show file");
 
     /// <inheritdoc />
@@ -326,6 +374,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
 
         _disposed = true;
         _imageTextureCache.SetCompletionNotifier(null);
+        _remoteImageCache.SetCompletionNotifier(null);
         if (_window != 0)
         {
             SdlBindings.SetWindowHitTest(_window, null, 0);
@@ -461,6 +510,47 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         WindowHitZone.ResizeLeft => SdlBindings.HitTestResizeLeft,
         _ => SdlBindings.HitTestNormal,
     };
+
+    private static void LaunchSelfWindow(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        string? exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            return;
+        }
+
+        try
+        {
+            ProcessStartInfo startInfo = new(exePath)
+            {
+                UseShellExecute = false,
+            };
+            if (string.Equals(Path.GetFileNameWithoutExtension(exePath), "dotnet", StringComparison.OrdinalIgnoreCase))
+            {
+                string[] cmdArgs = Environment.GetCommandLineArgs();
+                if (cmdArgs.Length > 0 && !string.IsNullOrWhiteSpace(cmdArgs[0]))
+                {
+                    startInfo.ArgumentList.Add(cmdArgs[0]);
+                }
+            }
+
+            startInfo.ArgumentList.Add(filePath);
+            Process.Start(startInfo);
+        }
+        catch (Win32Exception ex)
+        {
+            Console.Error.WriteLine($"Could not open new window: {ex.Message}");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine($"Could not open new window: {ex.Message}");
+        }
+    }
 
     private static void LaunchExternal(string command, string argument, string actionLabel)
     {

@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using EscMark.Html;
+using EscMark.Html.Abstractions;
 using EscMark.Linux.Abstractions;
 using EscMark.Linux.Chrome;
 using EscMark.Linux.Dialogs;
@@ -21,9 +23,9 @@ using EscMark.Workbench.Abstractions.Platform;
 using EscMark.Workbench.Abstractions.Settings;
 using EscMark.Workbench.Abstractions.Theming;
 using EscMark.Workbench.Abstractions.Views.Layout;
-using LiteWayland;
-using LiteWayland.Abstractions.Surface;
-using LiteWayland.Abstractions.Windowing;
+using EscMark.Wayland;
+using EscMark.Wayland.Abstractions.Surface;
+using EscMark.Wayland.Abstractions.Windowing;
 
 namespace EscMark.Linux;
 
@@ -40,14 +42,17 @@ internal static class Program
         IFileSystem fileSystem = WorkbenchFactory.CreateDefaultFileSystem();
         IEnvironment environment = WorkbenchFactory.CreateDefaultEnvironment();
         var konsoleReader = new KonsoleThemeReader(fileSystem);
-        IMarkdownDocumentFactory markdownDocuments = MarkdownDocumentFactory.CreateDefault();
+        IHtmlParser htmlParser = HtmlParserFactory.CreateDefault();
+        IMarkdownDocumentFactory markdownDocuments = MarkdownDocumentFactory.CreateDefault(htmlParser);
         var imageDecoder = new SimdImageDecoder();
         var imageSizeReader = new ImageSizeReader(imageDecoder);
+        using var remoteImageCache = new RemoteImageCache(imageDecoder);
 
         IWorkbenchFactory bootstrapFactory = WorkbenchFactory.CreateDefault(
             markdownDocuments,
             extraThemeReaders: [konsoleReader],
-            imageSizeReader: imageSizeReader);
+            imageSizeReader: imageSizeReader,
+            remoteImageStore: remoteImageCache);
 
         var cliParser = new CliOptionsParser(bootstrapFactory.StyleParser, bootstrapFactory.ViewModeParser);
         if (!cliParser.TryParse(args, out CliOptions? options, out string? errorMessage))
@@ -81,7 +86,8 @@ internal static class Program
                 markdownDocuments,
                 extraThemeReaders: [konsoleReader],
                 defaultHostTheme: defaultHostTheme,
-                imageSizeReader: imageSizeReader);
+                imageSizeReader: imageSizeReader,
+                remoteImageStore: remoteImageCache);
 
         WorkbenchSettings saved = options.IgnoreSavedSettings
             ? WorkbenchSettings.Default
@@ -101,6 +107,15 @@ internal static class Program
             saved = saved.With(
                 windowWidth: options.WindowWidth ?? saved.WindowWidth,
                 windowHeight: options.WindowHeight ?? saved.WindowHeight);
+        }
+
+        if (options.LoadRemoteImages is { } remoteOverride)
+        {
+            saved = saved.With(loadRemoteImages: remoteOverride);
+        }
+        else if (options.DumpFramePath is not null || options.BenchmarkFirstFrame)
+        {
+            saved = saved.With(loadRemoteImages: false);
         }
 
         string? initialTheme = options.Theme ?? saved.Theme;
@@ -195,6 +210,7 @@ internal static class Program
                         wb => new BorderlessWindowHitTest(wb, TimeProvider.System),
                         workbenchFactory.SettingsStore,
                         imageTextureCache,
+                        remoteImageCache,
                         waylandKeyMapper,
                         fontFamily,
                         fontSize,
@@ -231,6 +247,7 @@ internal static class Program
                 wb => new BorderlessWindowHitTest(wb, TimeProvider.System),
                 workbenchFactory.SettingsStore,
                 imageTextureCache,
+                remoteImageCache,
                 fontFamily,
                 fontSize,
                 saved.WindowWidth,

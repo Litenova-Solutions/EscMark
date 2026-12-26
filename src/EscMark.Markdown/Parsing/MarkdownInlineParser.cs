@@ -1,6 +1,9 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
+using EscMark.Html.Abstractions;
+using EscMark.Html.Abstractions.Nodes;
+using EscMark.Html.Abstractions.Scanning;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Markdown.Parsing.Html;
@@ -26,13 +29,22 @@ internal sealed class MarkdownInlineParser
     private readonly ReadOnlyMemory<char> _sourceMem;
     private readonly DocumentLinkCollector _links;
     private readonly LinkReferenceMap _references;
+    private readonly IHtmlParser _htmlParser;
+    private readonly HtmlInlineStyleMapper _htmlStyles;
 
-    public MarkdownInlineParser(string source, DocumentLinkCollector links, LinkReferenceMap references)
+    public MarkdownInlineParser(
+        string source,
+        DocumentLinkCollector links,
+        LinkReferenceMap references,
+        IHtmlParser htmlParser,
+        HtmlInlineStyleMapper htmlStyles)
     {
         _source = source;
         _sourceMem = source.AsMemory();
         _links = links;
         _references = references;
+        _htmlParser = htmlParser;
+        _htmlStyles = htmlStyles;
     }
 
     internal void RegisterLink(string displayText, string url)
@@ -150,7 +162,7 @@ internal sealed class MarkdownInlineParser
                 continue;
             }
 
-            if (ch == '&' && HtmlEntityDecoder.TryDecode(buffer[i..end], out int entityLen, out string decoded))
+            if (ch == '&' && _htmlParser.Entities.TryDecode(buffer[i..end], out int entityLen, out string decoded))
             {
                 FlushPlain(bufferMem, plainStart, i, sourceBaseOffset, style, linkTarget, arena, ref mark);
                 SourceRange? entitySrc = sourceBaseOffset >= 0 ? new SourceRange(sourceBaseOffset + i, entityLen) : null;
@@ -533,7 +545,7 @@ internal sealed class MarkdownInlineParser
         return false;
     }
 
-    internal static bool TryParseInlineDestination(
+    internal bool TryParseInlineDestination(
         ReadOnlySpan<char> buffer,
         int openParen,
         int end,
@@ -688,131 +700,63 @@ internal sealed class MarkdownInlineParser
             return true;
         }
 
-        // Inline HTML comment: <!-- ... --> (hidden in rendered preview)
-        if (inner.StartsWith("!--", StringComparison.Ordinal))
+        // Inline HTML comments, formatting tags, void tags, and fallback raw tags
+        if (_htmlParser.InlineScanner.TryScanInline(buffer[..end], pos, out HtmlInlineMatch htmlMatch))
         {
-            int commentClose = buffer[(pos + 4)..end].IndexOf("-->", StringComparison.Ordinal);
-            int commentEnd = commentClose >= 0 ? pos + 4 + commentClose + 3 : tagEnd;
-            FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
-            nextPos = commentEnd;
-            plainStart = nextPos;
-            return true;
-        }
-
-        // Inline HTML formatting tags (<kbd>, <strong>, <em>, <code>, <a href>, <br>, <del>, <u>, <mark>, <sup>, <sub>)
-        if (HtmlTagScanner.TryReadTag(buffer[..end], pos, out HtmlTagScanner.HtmlTagToken tok, out int afterTag))
-        {
-            if (tok.Kind == HtmlTagScanner.TagKind.SelfClosing && tok.Name.Equals("br", StringComparison.OrdinalIgnoreCase))
+            switch (htmlMatch.Kind)
             {
-                FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
-                arena.Add(new StyledSpan(" ", style, linkTarget), ref mark);
-                nextPos = afterTag;
-                plainStart = nextPos;
-                return true;
-            }
+                case HtmlInlineMatchKind.Comment:
+                    FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
+                    nextPos = htmlMatch.NextPosition;
+                    plainStart = nextPos;
+                    return true;
 
-            if (tok.Kind == HtmlTagScanner.TagKind.Open
-                && TryMapInlineHtmlStyle(tok, style, linkTarget, out TextStyle innerStyle, out string? innerLink)
-                && HtmlTagScanner.FindMatchingCloseTag(buffer[..end], afterTag, tok.Name, out int innerEnd, out int afterClose))
-            {
-                FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
-                if (innerLink is not null && innerLink != linkTarget)
+                case HtmlInlineMatchKind.VoidTag when htmlMatch.TagKind == HtmlTagKind.Br:
+                    FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
+                    arena.Add(new StyledSpan(" ", style, linkTarget), ref mark);
+                    nextPos = htmlMatch.NextPosition;
+                    plainStart = nextPos;
+                    return true;
+
+                case HtmlInlineMatchKind.PairedTag:
                 {
-                    string display = HtmlTagScanner.DecodeEntities(buffer[afterTag..innerEnd]).Trim();
-                    if (display.Length > 0)
+                    TextStyle innerStyle;
+                    string? innerLink = linkTarget;
+                    if (htmlMatch.TagKind == HtmlTagKind.A && htmlMatch.Href is not null)
                     {
-                        _links.Add(display, innerLink);
+                        innerStyle = MergeStyle(style, MarkdownStyles.LinkUrl);
+                        innerLink = htmlMatch.Href;
                     }
+                    else if (!_htmlStyles.TryMapInlineStyle(htmlMatch.TagKind, style, out innerStyle))
+                    {
+                        break;
+                    }
+
+                    FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
+                    int innerEnd = htmlMatch.InnerStart + htmlMatch.InnerLength;
+                    if (innerLink is not null && innerLink != linkTarget)
+                    {
+                        string display = _htmlParser.Entities.Decode(buffer[htmlMatch.InnerStart..innerEnd]).Trim();
+                        if (display.Length > 0)
+                        {
+                            _links.Add(display, innerLink);
+                        }
+                    }
+
+                    ParseRange(bufferMem, buffer, htmlMatch.InnerStart, innerEnd, sourceBaseOffset, innerStyle, innerLink, arena, ref mark);
+                    nextPos = htmlMatch.NextPosition;
+                    plainStart = nextPos;
+                    return true;
                 }
 
-                ParseRange(bufferMem, buffer, afterTag, innerEnd, sourceBaseOffset, innerStyle, innerLink, arena, ref mark);
-                nextPos = afterClose;
-                plainStart = nextPos;
-                return true;
+                case HtmlInlineMatchKind.RawTag:
+                    FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
+                    SourceRange? rawSrc = sourceBaseOffset >= 0 ? new SourceRange(sourceBaseOffset + pos, htmlMatch.NextPosition - pos) : null;
+                    arena.Add(new StyledSpan(bufferMem.Slice(pos, htmlMatch.NextPosition - pos), MarkdownStyles.RawHtml, linkTarget, rawSrc), ref mark);
+                    nextPos = htmlMatch.NextPosition;
+                    plainStart = nextPos;
+                    return true;
             }
-        }
-
-        // Fallback for unrecognized inline HTML tags
-        if ((char.IsAsciiLetter(inner[0]) && IsValidInlineHtmlTag(inner))
-            || (inner[0] == '/' && inner.Length > 1 && char.IsAsciiLetter(inner[1]) && IsValidClosingHtmlTag(inner)))
-        {
-            FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
-            SourceRange? src = sourceBaseOffset >= 0 ? new SourceRange(sourceBaseOffset + pos, tagEnd - pos) : null;
-            arena.Add(new StyledSpan(bufferMem.Slice(pos, tagEnd - pos), MarkdownStyles.RawHtml, linkTarget, src), ref mark);
-            nextPos = tagEnd;
-            plainStart = nextPos;
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool TryMapInlineHtmlStyle(
-        HtmlTagScanner.HtmlTagToken tok,
-        TextStyle current,
-        string? currentLink,
-        out TextStyle mappedStyle,
-        out string? mappedLink)
-    {
-        mappedStyle = current;
-        mappedLink = currentLink;
-        ReadOnlySpan<char> name = tok.Name;
-
-        if (name.Equals("strong", StringComparison.OrdinalIgnoreCase) || name.Equals("b", StringComparison.OrdinalIgnoreCase))
-        {
-            mappedStyle = MergeStyle(current, MarkdownStyles.Bold);
-            return true;
-        }
-
-        if (name.Equals("em", StringComparison.OrdinalIgnoreCase) || name.Equals("i", StringComparison.OrdinalIgnoreCase))
-        {
-            mappedStyle = MergeStyle(current, MarkdownStyles.Italic);
-            return true;
-        }
-
-        if (name.Equals("code", StringComparison.OrdinalIgnoreCase))
-        {
-            mappedStyle = MergeStyle(current, MarkdownStyles.InlineCode);
-            return true;
-        }
-
-        if (name.Equals("kbd", StringComparison.OrdinalIgnoreCase))
-        {
-            mappedStyle = MergeStyle(current, new TextStyle(ColorSlot.AccentCyan, ColorSlot.Surface, TextStyleFlags.Bold));
-            return true;
-        }
-
-        if (name.Equals("del", StringComparison.OrdinalIgnoreCase) || name.Equals("s", StringComparison.OrdinalIgnoreCase))
-        {
-            mappedStyle = MergeStyle(current, MarkdownStyles.Strikethrough);
-            return true;
-        }
-
-        if (name.Equals("u", StringComparison.OrdinalIgnoreCase) || name.Equals("ins", StringComparison.OrdinalIgnoreCase))
-        {
-            mappedStyle = current.WithFlags(current.Flags | TextStyleFlags.Underline);
-            return true;
-        }
-
-        if (name.Equals("mark", StringComparison.OrdinalIgnoreCase))
-        {
-            mappedStyle = new TextStyle(ColorSlot.ForegroundBright, ColorSlot.AccentOrange);
-            return true;
-        }
-
-        if (name.Equals("sub", StringComparison.OrdinalIgnoreCase) || name.Equals("sup", StringComparison.OrdinalIgnoreCase))
-        {
-            mappedStyle = current.WithForeground(ColorSlot.ForegroundSecondary);
-            return true;
-        }
-
-        if (name.Equals("a", StringComparison.OrdinalIgnoreCase)
-            && HtmlTagScanner.TryGetAttribute(tok.Attributes, "href", out string href)
-            && !string.IsNullOrWhiteSpace(href))
-        {
-            mappedStyle = MergeStyle(current, MarkdownStyles.LinkUrl);
-            mappedLink = href.Trim();
-            return true;
         }
 
         return false;
@@ -978,7 +922,7 @@ internal sealed class MarkdownInlineParser
         return -1;
     }
 
-    internal static string ExtractPlainLabel(ReadOnlySpan<char> raw)
+    internal string ExtractPlainLabel(ReadOnlySpan<char> raw)
     {
         ReadOnlySpan<char> trimmed = raw.Trim();
         if (trimmed.IsEmpty)
@@ -1031,7 +975,7 @@ internal sealed class MarkdownInlineParser
                 continue;
             }
 
-            if (ch == '&' && HtmlEntityDecoder.TryDecode(trimmed[i..], out int len, out string dec))
+            if (ch == '&' && _htmlParser.Entities.TryDecode(trimmed[i..], out int len, out string dec))
             {
                 sb.Append(dec);
                 i += len;
@@ -1045,7 +989,7 @@ internal sealed class MarkdownInlineParser
         return sb.ToString().Trim();
     }
 
-    private static string UnescapeUrl(ReadOnlySpan<char> raw)
+    private string UnescapeUrl(ReadOnlySpan<char> raw)
     {
         if (!raw.Contains('\\') && !raw.Contains('&'))
         {
@@ -1061,7 +1005,7 @@ internal sealed class MarkdownInlineParser
                 continue;
             }
 
-            if (raw[i] == '&' && HtmlEntityDecoder.TryDecode(raw[i..], out int len, out string dec))
+            if (raw[i] == '&' && _htmlParser.Entities.TryDecode(raw[i..], out int len, out string dec))
             {
                 sb.Append(dec);
                 i += len - 1;
@@ -1072,33 +1016,6 @@ internal sealed class MarkdownInlineParser
         }
 
         return sb.ToString();
-    }
-
-    private static bool IsValidInlineHtmlTag(ReadOnlySpan<char> inner)
-    {
-        int i = 1;
-        while (i < inner.Length && (char.IsAsciiLetterOrDigit(inner[i]) || inner[i] == '-'))
-        {
-            i++;
-        }
-
-        return i == inner.Length || inner[i] is ' ' or '\t' or '/';
-    }
-
-    private static bool IsValidClosingHtmlTag(ReadOnlySpan<char> inner)
-    {
-        int i = 2;
-        while (i < inner.Length && (char.IsAsciiLetterOrDigit(inner[i]) || inner[i] == '-'))
-        {
-            i++;
-        }
-
-        while (i < inner.Length && char.IsWhiteSpace(inner[i]))
-        {
-            i++;
-        }
-
-        return i == inner.Length;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

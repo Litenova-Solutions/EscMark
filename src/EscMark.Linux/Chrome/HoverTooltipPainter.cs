@@ -3,6 +3,7 @@ using EscMark.Markdown.Abstractions.Layout;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Markdown.Abstractions.Tables;
 using EscMark.Workbench.Abstractions.Views.Chrome;
+using EscMark.Workbench.Abstractions.Views.Dialogs;
 using EscMark.Workbench.Abstractions.Views.Finding;
 using EscMark.Workbench.Abstractions.Views.Layout;
 
@@ -54,6 +55,20 @@ internal sealed class HoverTooltipPainter
         out bool placeBelow)
     {
         HoverState hover = ctx.Chrome.Hover;
+        if (ctx.Dialogs.Overlay is ActiveOverlay.ImageViewer viewer
+            && hover.ImageViewerButton == ImageViewerButton.OpenLink
+            && !string.IsNullOrWhiteSpace(viewer.LinkTarget))
+        {
+            ImageViewerLayout ivLayout = ctx.Dialogs.ComputeImageViewerLayout(viewer);
+            if (ivLayout.HasLinkTarget)
+            {
+                text = FormatLinkTooltip(viewer.LinkTarget);
+                anchor = ivLayout.OpenLinkButton;
+                placeBelow = true;
+                return true;
+            }
+        }
+
         if (hover.Button is { } btn && !string.IsNullOrEmpty(btn.Tooltip))
         {
             text = btn.Tooltip;
@@ -104,6 +119,26 @@ internal sealed class HoverTooltipPainter
 
     private static bool TryResolveInlineTooltip(PaintContext ctx, HoverState hover, out string text, out PaneRect anchor)
     {
+        if (hover.ImageLinkButtonId is { } imageId)
+        {
+            IReadOnlyList<ImageRegion> images = ctx.Document.Layout.Images;
+            for (int i = 0; i < images.Count; i++)
+            {
+                ImageRegion image = images[i];
+                if (image.Id == imageId && !string.IsNullOrWhiteSpace(image.LinkTarget))
+                {
+                    if (ctx.Preview.ComputeImageLinkButtonRect(image) is { IsVisible: true } pillRect)
+                    {
+                        text = FormatLinkTooltip(image.LinkTarget);
+                        anchor = pillRect;
+                        return true;
+                    }
+
+                    break;
+                }
+            }
+        }
+
         if (hover.CodeBlockCopyId is { } blockId
             && blockId.Value >= 0
             && blockId.Value < ctx.Document.Layout.CodeBlocks.Count)
@@ -133,5 +168,15 @@ internal sealed class HoverTooltipPainter
         text = string.Empty;
         anchor = PaneRect.Empty;
         return false;
+    }
+
+    private static string FormatLinkTooltip(string target)
+    {
+        bool isExternalOrAnchor = target.StartsWith('#')
+            || target.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+        return isExternalOrAnchor
+            ? $"Open {target}"
+            : $"Open {target} (Ctrl+Click: new window)";
     }
 }

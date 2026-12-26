@@ -41,6 +41,9 @@ public interface IAppearanceView
     /// <summary>Whether Preview renders scaled H1-H3 heading sizes with bottom dividers.</summary>
     bool UseScaledHeadings { get; }
 
+    /// <summary>Whether Preview fetches and renders remote HTTP/HTTPS images.</summary>
+    bool LoadRemoteImages { get; }
+
     /// <summary>Centered Preview reading column width percentage (50, 65, 80, or 100).</summary>
     int PreviewWidthPercent { get; }
 

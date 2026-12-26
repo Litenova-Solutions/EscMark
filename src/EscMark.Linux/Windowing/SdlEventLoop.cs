@@ -3,6 +3,7 @@ using EscMark.Linux.Abstractions;
 using EscMark.Linux.Interop;
 using EscMark.Linux.Rendering;
 using EscMark.Workbench.Abstractions;
+using EscMark.Workbench.Abstractions.Commands;
 using EscMark.Workbench.Abstractions.Input;
 using EscMark.Workbench.Abstractions.Views.Dialogs;
 using EscMark.Workbench.Abstractions.Views.Layout;
@@ -102,8 +103,13 @@ internal sealed unsafe class SdlEventLoop
         _workbench.IsRepaintRequired = true;
         RenderIfDirty();
 
-        if (_surface.WaitForPendingImages(TimeSpan.FromSeconds(5)))
+        for (int pass = 0; pass < 2; pass++)
         {
+            if (!_surface.WaitForPendingImages(TimeSpan.FromSeconds(5)))
+            {
+                break;
+            }
+
             _workbench.IsRepaintRequired = true;
             RenderIfDirty();
         }
@@ -170,6 +176,24 @@ internal sealed unsafe class SdlEventLoop
                     X = _surface.ScaleCoord(ev.ButtonX),
                     Y = _surface.ScaleCoord(ev.ButtonY),
                 });
+                break;
+
+            case SdlBindings.EventMouseButtonDown when ev.Button == 2:
+                _lastMouseX = ev.ButtonX;
+                _lastMouseY = ev.ButtonY;
+                _workbench.Dispatch(new InputEvent.MiddlePointerDown
+                {
+                    X = _surface.ScaleCoord(ev.ButtonX),
+                    Y = _surface.ScaleCoord(ev.ButtonY),
+                });
+                break;
+
+            case SdlBindings.EventMouseButtonDown when ev.Button == 4:
+                _workbench.Execute(new NavigationCommand.GoBack());
+                break;
+
+            case SdlBindings.EventMouseButtonDown when ev.Button == 5:
+                _workbench.Execute(new NavigationCommand.GoForward());
                 break;
 
             case SdlBindings.EventMouseButtonUp when ev.Button == 1:

@@ -20,6 +20,7 @@ internal sealed class DisplayPreferences
         ScrollEditorTables = settings.ScrollEditorTables;
         SyncScrolling = settings.SyncScrolling;
         ScaledHeadings = settings.ScaledHeadings;
+        LoadRemoteImages = settings.LoadRemoteImages;
         PreviewWidthPercent = NormalizePreviewWidthPercent(settings.PreviewWidthPercent);
         UseNativeWindowFrame = settings.UseNativeWindowFrame;
         ShowMenuBar = !settings.UseNativeWindowFrame || settings.ShowMenuBar;
@@ -48,6 +49,9 @@ internal sealed class DisplayPreferences
 
     /// <summary>Whether scaled headings are enabled in the preview pane.</summary>
     public bool ScaledHeadings { get; set; }
+
+    /// <summary>Whether remote HTTP/HTTPS images are loaded asynchronously in the preview pane.</summary>
+    public bool LoadRemoteImages { get; set; }
 
     /// <summary>Centered Preview reading column percentage validated against <see cref="WorkbenchMetrics.PreviewWidthPresets"/>.</summary>
     public int PreviewWidthPercent { get; private set; }
@@ -88,6 +92,7 @@ internal sealed class DisplayPreferences
             scrollEditorTables: ScrollEditorTables,
             syncScrolling: SyncScrolling,
             scaledHeadings: ScaledHeadings,
+            loadRemoteImages: LoadRemoteImages,
             previewWidthPercent: PreviewWidthPercent,
             showMenuBar: ShowMenuBar,
             useNativeWindowFrame: UseNativeWindowFrame);

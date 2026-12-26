@@ -1,11 +1,13 @@
 <Solution>
   <Folder Name="/src/">
-    <Project Path="src/LiteWayland.Abstractions/LiteWayland.Abstractions.csproj" />
-    <Project Path="src/LiteWayland/LiteWayland.csproj" />
+    <Project Path="src/EscMark.Html.Abstractions/EscMark.Html.Abstractions.csproj" />
+    <Project Path="src/EscMark.Html/EscMark.Html.csproj" />
     <Project Path="src/EscMark.Markdown.Abstractions/EscMark.Markdown.Abstractions.csproj" />
     <Project Path="src/EscMark.Markdown/EscMark.Markdown.csproj" />
     <Project Path="src/EscMark.Workbench.Abstractions/EscMark.Workbench.Abstractions.csproj" />
     <Project Path="src/EscMark.Workbench/EscMark.Workbench.csproj" />
+    <Project Path="src/EscMark.Wayland.Abstractions/EscMark.Wayland.Abstractions.csproj" />
+    <Project Path="src/EscMark.Wayland/EscMark.Wayland.csproj" />
     <Project Path="src/EscMark.Linux/EscMark.Linux.csproj" />
   </Folder>
   <Folder Name="/tests/">

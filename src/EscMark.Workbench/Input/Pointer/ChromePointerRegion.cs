@@ -29,7 +29,7 @@ internal sealed class ChromePointerRegion : IPointerRegion
             ImageViewerLayout layout = _workbench.Dialogs.ComputeImageViewerLayout(viewer);
             if (layout.HitTestButton(down.X, down.Y) is { } btn)
             {
-                HandleImageViewerButton(btn);
+                HandleImageViewerButton(btn, down.Modifiers.HasFlag(KeyModifiers.Control));
                 return true;
             }
 
@@ -224,6 +224,22 @@ internal sealed class ChromePointerRegion : IPointerRegion
         return false;
     }
 
+    public bool TryMiddlePointerDown(InputEvent.MiddlePointerDown down)
+    {
+        if (_workbench.Dialogs.Overlay is ActiveOverlay.ImageViewer viewer)
+        {
+            ImageViewerLayout layout = _workbench.Dialogs.ComputeImageViewerLayout(viewer);
+            if (layout.HitTestButton(down.X, down.Y) == ImageViewerButton.OpenLink)
+            {
+                _workbench.OpenActiveImageViewerLink(openInNewWindow: true);
+            }
+
+            return true;
+        }
+
+        return _workbench.Dialogs.Overlay is not ActiveOverlay.None;
+    }
+
     public bool TryResolveHover(int x, int y, out HoverState hover, out PointerCursor cursor)
     {
         if (_workbench.Dialogs.Overlay is ActiveOverlay.ImageViewer viewer)
@@ -370,7 +386,7 @@ internal sealed class ChromePointerRegion : IPointerRegion
         return false;
     }
 
-    private void HandleImageViewerButton(ImageViewerButton button)
+    private void HandleImageViewerButton(ImageViewerButton button, bool openInNewWindow)
     {
         switch (button)
         {
@@ -396,6 +412,10 @@ internal sealed class ChromePointerRegion : IPointerRegion
 
             case ImageViewerButton.ActualSize:
                 _workbench.SetImageViewerActualSize();
+                break;
+
+            case ImageViewerButton.OpenLink:
+                _workbench.OpenActiveImageViewerLink(openInNewWindow);
                 break;
 
             case ImageViewerButton.Close:

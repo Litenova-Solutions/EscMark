@@ -1,7 +1,9 @@
 using EscMark.Linux.Graphics;
 using EscMark.Linux.Imaging;
+using EscMark.Linux.Typography;
 using EscMark.Markdown.Abstractions.Layout;
 using EscMark.Markdown.Abstractions.Styling;
+using EscMark.Workbench.Abstractions.Views.Chrome;
 using EscMark.Workbench.Abstractions.Views.Layout;
 using EscMark.Workbench.Abstractions.Views.Preview;
 
@@ -22,13 +24,14 @@ internal sealed class ImageBlockPainter
         _textureCache = textureCache;
     }
 
-    /// <summary>Paints all visible standalone images within <paramref name="bodyRect"/>.</summary>
+    /// <summary>Paints all visible standalone images and horizontal badge strips within <paramref name="bodyRect"/>.</summary>
     /// <param name="ctx">Current frame paint context.</param>
     /// <param name="bodyRect">Scrollable preview body rectangle.</param>
     public void Paint(PaintContext ctx, PaneRect bodyRect)
     {
         IReadOnlyList<ImageRegion> images = ctx.Document.Layout.Images;
-        if (images.Count == 0)
+        IReadOnlyList<ImageStripRegion> strips = ctx.Document.Layout.ImageStrips;
+        if (images.Count == 0 && strips.Count == 0)
         {
             return;
         }
@@ -44,6 +47,16 @@ internal sealed class ImageBlockPainter
         int padY = ctx.Layout.PanePaddingY;
         int firstVisibleLine = Math.Max(0, preview.LineMetrics.FindLineAtY(preview.ScrollOffsetPx - padY - cellH) - 1);
         int lastVisibleLine = preview.LineMetrics.FindLineAtY(preview.ScrollOffsetPx - padY + bodyRect.Height + cellH) + 1;
+
+        if (strips.Count > 0)
+        {
+            PaintImageStrips(ctx, preview, strips, bodyRect, bodyClip, firstVisibleLine, lastVisibleLine, cellH);
+        }
+
+        if (images.Count == 0)
+        {
+            return;
+        }
 
         int lo = 0;
         int hi = images.Count;
@@ -93,7 +106,7 @@ internal sealed class ImageBlockPainter
                     {
                         case ImageTextureStatus.Ready when lookup.Texture != nint.Zero:
                             bool isFramelessLogo = image.PreferredHeightPx.HasValue || image.PreferredWidthPx.HasValue;
-                            PaintLocalImage(ctx, bounds, lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, borderColor, stroke, isFramelessLogo);
+                            PaintLocalImage(ctx, image, bounds, lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, borderColor, stroke, isFramelessLogo);
                             break;
 
                         case ImageTextureStatus.Loading:
@@ -105,6 +118,10 @@ internal sealed class ImageBlockPainter
                             break;
                     }
                 }
+                else if (bounds.IsRemoteLoading)
+                {
+                    PaintStatusCard(ctx, image, bounds, borderColor, stroke, "Loading remote image...", isInteractive: false);
+                }
                 else
                 {
                     PaintPlaceholderCard(ctx, image, bounds, borderColor, stroke);
@@ -113,8 +130,82 @@ internal sealed class ImageBlockPainter
         }
     }
 
+    private void PaintImageStrips(
+        PaintContext ctx,
+        IPreviewPaneView preview,
+        IReadOnlyList<ImageStripRegion> strips,
+        PaneRect bodyRect,
+        PaneRect bodyClip,
+        int firstVisibleLine,
+        int lastVisibleLine,
+        int cellH)
+    {
+        int lo = 0;
+        int hi = strips.Count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (strips[mid].VisualLineIndex < firstVisibleLine)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        TextStyle fallbackPillStyle = new(ColorSlot.AccentCyan, ColorSlot.Surface, TextStyleFlags.Bold);
+        for (int i = lo; i < strips.Count; i++)
+        {
+            ImageStripRegion strip = strips[i];
+            if (strip.VisualLineIndex > lastVisibleLine)
+            {
+                break;
+            }
+
+            if (preview.ComputeImageStripBounds(strip) is not { } bounds)
+            {
+                continue;
+            }
+
+            if (bounds.StripRect.Bottom < bodyRect.Y - cellH)
+            {
+                continue;
+            }
+
+            if (bounds.StripRect.Y > bodyRect.Bottom + cellH)
+            {
+                break;
+            }
+
+            using (ClipScope.Enter(ctx, bodyClip))
+            {
+                IReadOnlyList<ImageStripItemBounds> items = bounds.Items;
+                for (int j = 0; j < items.Count; j++)
+                {
+                    ImageStripItemBounds item = items[j];
+                    if (item.ResolvedLocalPath is { } localPath)
+                    {
+                        ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(ctx.RenderTarget, localPath);
+                        if (lookup.Status == ImageTextureStatus.Ready && lookup.Texture != nint.Zero)
+                        {
+                            ctx.RenderTarget.DrawImage(lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, item.Rect);
+                            continue;
+                        }
+                    }
+
+                    ctx.Batch.Reset();
+                    ctx.Batch.DrawTextRun($" {item.DisplayLabel} ", item.Rect.X, item.Rect.Y, fallbackPillStyle, ctx.Palette);
+                    ctx.Flush();
+                }
+            }
+        }
+    }
+
     private static void PaintLocalImage(
         PaintContext ctx,
+        ImageRegion image,
         ImageVisualBounds bounds,
         nint texture,
         int srcWidth,
@@ -132,12 +223,52 @@ internal sealed class ImageBlockPainter
 
         ctx.RenderTarget.DrawImage(texture, srcWidth, srcHeight, bounds.ImageRect);
 
-        if (!isFramelessLogo)
+        PaneRect? linkBtn = ctx.Preview.ComputeImageLinkButtonRect(image);
+        if (!isFramelessLogo || linkBtn is { IsVisible: true })
         {
             ctx.Batch.Reset();
-            DrawBorderFrame(ctx, bounds.BoxRect, borderColor, stroke);
+            if (!isFramelessLogo)
+            {
+                DrawBorderFrame(ctx, bounds.BoxRect, borderColor, stroke);
+            }
+
+            if (linkBtn is { IsVisible: true } pillRect)
+            {
+                PaintLinkPill(ctx, pillRect, ctx.Chrome.Hover.ImageLinkButtonId == image.Id);
+            }
+
             ctx.Flush();
         }
+    }
+
+    private static void PaintLinkPill(PaintContext ctx, PaneRect rect, bool isHovered)
+    {
+        RgbaColor backdrop = ctx.Palette[ColorSlot.Background].WithAlpha(220);
+        if (ctx.Style.HasRoundedButtons)
+        {
+            ctx.Batch.AddRoundedRect(rect.X, rect.Y, rect.Width, rect.Height, CornerRadiusKind.Pill, backdrop);
+        }
+        else
+        {
+            ctx.Batch.AddRect(rect, backdrop);
+        }
+
+        ctx.Style.DrawButtonChrome(ctx, rect, isHovered, isActive: false, isPrimary: false);
+
+        RgbaColor fg = isHovered
+            ? ctx.Palette[ColorSlot.ForegroundBright]
+            : ctx.Palette[ColorSlot.AccentBlue];
+        GlyphEntry icon = ctx.Atlas.GetIcon(ChromeIcon.Links);
+        int iconX = rect.X + 7;
+        float iconY = MathF.Round(rect.Y + ((rect.Height - icon.Height) * 0.5f));
+        ctx.Batch.AddGlyph(iconX, iconY, icon, fg);
+
+        int smallCellW = Math.Max(1, ctx.Atlas.Fonts.GutterCellWidthPx);
+        int textX = iconX + icon.Width + 5;
+        int maxTextPx = Math.Max(smallCellW * 2, rect.Right - textX - 6);
+        ReadOnlySpan<char> label = TextTruncator.TruncateToWidth("Open Link", maxTextPx, smallCellW);
+        float textY = rect.Y + ((rect.Height - ctx.CellHeightPx) * 0.5f);
+        ctx.Batch.DrawSmallText(label, textX, textY, fg);
     }
 
     private static void PaintPlaceholderCard(

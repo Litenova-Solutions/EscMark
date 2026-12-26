@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>EscMark.Html</RootNamespace>
+    <AssemblyName>EscMark.Html</AssemblyName>
+    <Description>Ahead-of-time, zero-dependency HTML5 subset fragment parser, scanner, and entity decoder.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EscMark.Html.Abstractions\EscMark.Html.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

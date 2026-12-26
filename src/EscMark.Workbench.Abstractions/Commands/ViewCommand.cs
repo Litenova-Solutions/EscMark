@@ -62,4 +62,7 @@ public abstract class ViewCommand : WorkbenchCommand
 
     /// <summary>Toggle GitHub-style scaled headings (larger H1-H3 with dividers).</summary>
     public sealed class ToggleScaledHeadings : ViewCommand;
+
+    /// <summary>Toggle asynchronous loading of remote HTTP/HTTPS images in Preview.</summary>
+    public sealed class ToggleLoadRemoteImages : ViewCommand;
 }

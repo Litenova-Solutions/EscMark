@@ -1,3 +1,4 @@
+using EscMark.Html;
 using EscMark.Markdown;
 using EscMark.Markdown.Abstractions;
 using EscMark.Workbench;
@@ -19,7 +20,7 @@ internal sealed class WorkbenchTestSession : IDisposable
         int heightPx = 900,
         string theme = "rider-dark")
     {
-        MarkdownFactory = MarkdownDocumentFactory.CreateDefault();
+        MarkdownFactory = MarkdownDocumentFactory.CreateDefault(HtmlParserFactory.CreateDefault());
         WorkbenchFactoryInstance = WorkbenchFactory.CreateDefault(MarkdownFactory);
 
         WorkbenchSettings settings = WorkbenchSettings.Default.With(

@@ -159,4 +159,16 @@ public abstract class MarkdownBlock
         /// </summary>
         public bool Centered { get; init; }
     }
+
+    /// <summary>
+    /// A horizontal flowing row of inline images or linked badges (such as shields.io status badges).
+    /// </summary>
+    public sealed class ImageStrip : MarkdownBlock
+    {
+        /// <summary>Ordered inline image or badge items arranged horizontally.</summary>
+        public required IReadOnlyList<ImageStripItem> Items { get; init; }
+
+        /// <summary>Whether wrapped rows of this strip should be horizontally centered.</summary>
+        public bool Centered { get; init; }
+    }
 }

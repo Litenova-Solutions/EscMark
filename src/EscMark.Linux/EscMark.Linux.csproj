@@ -17,12 +17,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\EscMark.Html.Abstractions\EscMark.Html.Abstractions.csproj" />
+    <ProjectReference Include="..\EscMark.Html\EscMark.Html.csproj" />
     <ProjectReference Include="..\EscMark.Markdown.Abstractions\EscMark.Markdown.Abstractions.csproj" />
     <ProjectReference Include="..\EscMark.Markdown\EscMark.Markdown.csproj" />
     <ProjectReference Include="..\EscMark.Workbench.Abstractions\EscMark.Workbench.Abstractions.csproj" />
     <ProjectReference Include="..\EscMark.Workbench\EscMark.Workbench.csproj" />
-    <ProjectReference Include="..\LiteWayland.Abstractions\LiteWayland.Abstractions.csproj" />
-    <ProjectReference Include="..\LiteWayland\LiteWayland.csproj" />
+    <ProjectReference Include="..\EscMark.Wayland.Abstractions\EscMark.Wayland.Abstractions.csproj" />
+    <ProjectReference Include="..\EscMark.Wayland\EscMark.Wayland.csproj" />
   </ItemGroup>
 
   <ItemGroup>

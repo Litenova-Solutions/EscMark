@@ -110,7 +110,38 @@ internal sealed class PreviewPane : IPreviewPaneView
             _appearance.ViewMode,
             GetSourceLineCount(),
             _appearance.ShowLineNumbers,
-            IsDarkTheme());
+            IsDarkTheme(),
+            _appearance.LoadRemoteImages);
+
+    /// <summary>
+    /// Refreshes cached image resolutions and rebuilds preview line metrics after remote image updates while keeping the top visible reading anchor stable.
+    /// </summary>
+    public void RefreshRemoteImages(bool resetFailures = false)
+    {
+        if (resetFailures)
+        {
+            _imageResolver.ResetRemoteFailures();
+        }
+
+        int lineCount = _document.Layout.Lines.Count;
+        bool preserveAnchor = _scrollPx > 0.5f && lineCount > 0;
+        int anchorLine = 0;
+        float anchorOffsetInLine = 0f;
+        if (preserveAnchor)
+        {
+            anchorLine = _lineMetrics.FindLineAtY((int)MathF.Floor(_scrollPx));
+            anchorOffsetInLine = _scrollPx - _lineMetrics.GetLineTopY(anchorLine);
+        }
+
+        RebuildMetrics();
+
+        if (preserveAnchor && anchorLine >= 0 && anchorLine < lineCount)
+        {
+            _scrollPx = _lineMetrics.GetLineTopY(anchorLine) + anchorOffsetInLine;
+        }
+
+        ClampScroll();
+    }
 
     /// <summary>Computes the maximum vertical scroll offset in physical pixels.</summary>
     public float GetMaxScrollPx()
@@ -363,15 +394,131 @@ internal sealed class PreviewPane : IPreviewPaneView
             _appearance.ViewMode,
             GetSourceLineCount(),
             _appearance.ShowLineNumbers,
-            IsDarkTheme());
+            IsDarkTheme(),
+            _appearance.LoadRemoteImages);
     }
 
-    /// <summary>Hit-tests standalone images for a wrapping hyperlink or remote image URL.</summary>
+    /// <inheritdoc />
+    public PaneRect? ComputeImageLinkButtonRect(ImageRegion image)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        if (string.IsNullOrWhiteSpace(image.LinkTarget) || !_layout.PreviewRect.IsVisible)
+        {
+            return null;
+        }
+
+        ImageVisualBounds? bounds = ComputeImageBounds(image);
+        if (bounds is null || bounds.ResolvedLocalPath is null || bounds.IntrinsicSize is not { IsValid: true })
+        {
+            return null;
+        }
+
+        PaneRect card = bounds.BoxRect;
+        if (card.Width < 96 || card.Height < 36)
+        {
+            return null;
+        }
+
+        int smallCellW = Math.Max(1, _layout.GutterCellWidthPx);
+        int cellH = Math.Max(10, _layout.CellHeightPx);
+        int iconReservePx = Math.Max(18, cellH);
+        int btnH = Math.Max(22, cellH + 6);
+        int btnW = Math.Min(card.Width - 16, Math.Max(108, (9 * smallCellW) + iconReservePx + 24));
+        if (btnW < 52)
+        {
+            return null;
+        }
+
+        int x = Math.Max(card.X + 8, card.Right - btnW - 8);
+        int y = card.Y + 8;
+        return new PaneRect(x, y, btnW, btnH);
+    }
+
+    /// <summary>Hit-tests the floating link action pill on linked preview image cards.</summary>
+    public ImageRegion? HitTestImageLinkButton(int x, int y)
+    {
+        if (!_layout.PreviewRect.IsVisible)
+        {
+            return null;
+        }
+
+        IReadOnlyList<ImageRegion> images = _document.Layout.Images;
+        for (int i = 0; i < images.Count; i++)
+        {
+            ImageRegion image = images[i];
+            if (string.IsNullOrWhiteSpace(image.LinkTarget))
+            {
+                continue;
+            }
+
+            if (ComputeImageLinkButtonRect(image) is { IsVisible: true } pillRect && pillRect.Contains(x, y))
+            {
+                return image;
+            }
+        }
+
+        return null;
+    }
+
+    /// <inheritdoc />
+    public ImageStripVisualBounds? ComputeImageStripBounds(ImageStripRegion strip)
+    {
+        ArgumentNullException.ThrowIfNull(strip);
+        if (!_layout.PreviewRect.IsVisible)
+        {
+            return null;
+        }
+
+        return _imageResolver.ComputeStripVisualBounds(
+            strip,
+            _layout,
+            _lineMetrics,
+            _scrollPx,
+            _document.ActiveFile?.FullPath,
+            _workspaceRoot,
+            _appearance.PreviewWidthPercent,
+            _appearance.ViewMode,
+            GetSourceLineCount(),
+            _appearance.ShowLineNumbers,
+            _appearance.LoadRemoteImages);
+    }
+
+    /// <summary>Hit-tests standalone images and horizontal badge strips for a wrapping hyperlink or remote image URL.</summary>
     public string? HitTestImageLink(int x, int y)
     {
         if (!_layout.PreviewRect.IsVisible)
         {
             return null;
+        }
+
+        IReadOnlyList<ImageStripRegion> strips = _document.Layout.ImageStrips;
+        for (int i = 0; i < strips.Count; i++)
+        {
+            ImageStripVisualBounds? stripBounds = ComputeImageStripBounds(strips[i]);
+            if (stripBounds is null || !stripBounds.StripRect.Contains(x, y))
+            {
+                continue;
+            }
+
+            IReadOnlyList<ImageStripItemBounds> items = stripBounds.Items;
+            for (int j = 0; j < items.Count; j++)
+            {
+                ImageStripItemBounds item = items[j];
+                if (!item.Rect.Contains(x, y))
+                {
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(item.LinkTarget))
+                {
+                    return item.LinkTarget;
+                }
+
+                if (item.IsRemote)
+                {
+                    return item.Source;
+                }
+            }
         }
 
         IReadOnlyList<ImageRegion> images = _document.Layout.Images;
@@ -449,7 +596,8 @@ internal sealed class PreviewPane : IPreviewPaneView
                 _appearance.ViewMode,
                 GetSourceLineCount(),
                 _appearance.ShowLineNumbers,
-                IsDarkTheme());
+                IsDarkTheme(),
+                _appearance.LoadRemoteImages);
 
             if (bounds.ResolvedLocalPath is { } localPath && bounds.IntrinsicSize is { IsValid: true } intrinsicSize)
             {
