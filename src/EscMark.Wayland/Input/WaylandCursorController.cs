@@ -54,22 +54,22 @@ internal sealed unsafe class WaylandCursorController : IDisposable
         }
     }
 
-    public void SetCursor(SurfaceCursor cursor)
+    public bool SetCursor(SurfaceCursor cursor)
     {
         if (_disposed)
         {
-            return;
+            return false;
         }
 
         if (cursor == _currentCursor && _appliedForSerial == _lastEnterSerial)
         {
-            return;
+            return false;
         }
 
         _currentCursor = cursor;
         if (_lastEnterSerial == 0 || _pointer == 0)
         {
-            return;
+            return false;
         }
 
         EnsureShapeDevice();
@@ -80,13 +80,16 @@ internal sealed unsafe class WaylandCursorController : IDisposable
             args[1].U = MapShape(cursor);
             WaylandBindings.MarshalArgs(_shapeDevice, 1, null, WaylandBindings.ProxyGetVersion(_shapeDevice), 0, args);
             _appliedForSerial = _lastEnterSerial;
-            return;
+            return true;
         }
 
         if (ApplyFallbackCursor(cursor))
         {
             _appliedForSerial = _lastEnterSerial;
+            return true;
         }
+
+        return false;
     }
 
     public void Dispose()

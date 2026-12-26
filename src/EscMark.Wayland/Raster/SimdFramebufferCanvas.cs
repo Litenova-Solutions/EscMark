@@ -275,34 +275,92 @@ internal sealed unsafe class SimdFramebufferCanvas : ISurfaceCanvas, IDisposable
 
     private void ClearCore(uint* basePtr, uint bgra)
     {
-        for (int y = 0; y < Height; y++)
-        {
-            _blender.FillSpanOpaque(basePtr + (y * _stridePixels), Width, bgra);
-        }
+        FillOpaqueRectCore(basePtr, new SurfaceRect(0, 0, Width, Height), bgra);
     }
 
     private void FillRectCore(uint* basePtr, SurfaceRect rect, SurfaceColor color)
     {
         if (color.Alpha == 255)
         {
-            uint bgra = color.ToBgra32();
-            for (int y = rect.Y; y < rect.Bottom; y++)
-            {
-                _blender.FillSpanOpaque(basePtr + (y * _stridePixels) + rect.X, rect.Width, bgra);
-            }
+            FillOpaqueRectCore(basePtr, rect, color.ToBgra32());
         }
         else
         {
-            for (int y = rect.Y; y < rect.Bottom; y++)
+            if (rect.Height >= 64
+                && (long)rect.Width * rect.Height >= 131_072
+                && Environment.ProcessorCount > 1)
             {
-                _blender.BlendSpanSolid(
-                    basePtr + (y * _stridePixels) + rect.X,
-                    rect.Width,
-                    color.Red,
-                    color.Green,
-                    color.Blue,
-                    color.Alpha);
+                nint baseAddr = (nint)basePtr;
+                int stride = _stridePixels;
+                int rectX = rect.X;
+                int rectY = rect.Y;
+                int rectW = rect.Width;
+                int rectH = rect.Height;
+                byte r = color.Red;
+                byte g = color.Green;
+                byte b = color.Blue;
+                byte a = color.Alpha;
+                const int stripeRows = 32;
+                int stripeCount = (rectH + stripeRows - 1) / stripeRows;
+
+                Parallel.For(0, stripeCount, stripe =>
+                {
+                    int y0 = rectY + (stripe * stripeRows);
+                    int y1 = Math.Min(rectY + rectH, y0 + stripeRows);
+                    uint* ptr = (uint*)baseAddr;
+                    for (int y = y0; y < y1; y++)
+                    {
+                        _blender.BlendSpanSolid(ptr + (y * stride) + rectX, rectW, r, g, b, a);
+                    }
+                });
             }
+            else
+            {
+                for (int y = rect.Y; y < rect.Bottom; y++)
+                {
+                    _blender.BlendSpanSolid(
+                        basePtr + (y * _stridePixels) + rect.X,
+                        rect.Width,
+                        color.Red,
+                        color.Green,
+                        color.Blue,
+                        color.Alpha);
+                }
+            }
+        }
+    }
+
+    private void FillOpaqueRectCore(uint* basePtr, SurfaceRect rect, uint bgra)
+    {
+        if (rect.Height >= 64
+            && (long)rect.Width * rect.Height >= 262_144
+            && Environment.ProcessorCount > 1)
+        {
+            nint baseAddr = (nint)basePtr;
+            int stride = _stridePixels;
+            int rectX = rect.X;
+            int rectY = rect.Y;
+            int rectW = rect.Width;
+            int rectH = rect.Height;
+            const int stripeRows = 64;
+            int stripeCount = (rectH + stripeRows - 1) / stripeRows;
+
+            Parallel.For(0, stripeCount, stripe =>
+            {
+                int y0 = rectY + (stripe * stripeRows);
+                int y1 = Math.Min(rectY + rectH, y0 + stripeRows);
+                uint* ptr = (uint*)baseAddr;
+                for (int y = y0; y < y1; y++)
+                {
+                    _blender.FillSpanOpaque(ptr + (y * stride) + rectX, rectW, bgra);
+                }
+            });
+            return;
+        }
+
+        for (int y = rect.Y; y < rect.Bottom; y++)
+        {
+            _blender.FillSpanOpaque(basePtr + (y * _stridePixels) + rect.X, rect.Width, bgra);
         }
     }
 }

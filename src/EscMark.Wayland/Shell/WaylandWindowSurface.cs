@@ -130,8 +130,10 @@ internal sealed class WaylandWindowSurface : IWindowSurface, IPointerWindowHost
             return;
         }
 
-        _seat.SetCursor(cursor);
-        _connection.Flush();
+        if (_seat.SetCursor(cursor))
+        {
+            _connection.Flush();
+        }
     }
 
     public void SetNativeFrame(bool useNativeFrame) => _shellWindow.SetNativeFrame(useNativeFrame);

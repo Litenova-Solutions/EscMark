@@ -75,13 +75,10 @@ internal sealed unsafe class WaylandPointer : IDisposable
     public void SetHitTestClassifier(IWindowHitTestClassifier? classifier)
         => _hitTestClassifier = classifier;
 
-    public void SetCursor(SurfaceCursor cursor)
+    public bool SetCursor(SurfaceCursor cursor)
     {
         _requestedCursor = cursor;
-        if (!_disposed)
-        {
-            _cursorController?.SetCursor(cursor);
-        }
+        return !_disposed && (_cursorController?.SetCursor(cursor) ?? false);
     }
 
     public void Dispose()

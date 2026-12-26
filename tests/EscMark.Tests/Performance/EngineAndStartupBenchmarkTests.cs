@@ -5,6 +5,9 @@ using EscMark.Markdown;
 using EscMark.Markdown.Abstractions;
 using EscMark.Markdown.Abstractions.Layout;
 using EscMark.Tests.Fixtures;
+using EscMark.Wayland;
+using EscMark.Wayland.Abstractions.Surface;
+using EscMark.Wayland.Abstractions.Windowing;
 using EscMark.Workbench.Abstractions;
 using EscMark.Workbench.Abstractions.Commands;
 using EscMark.Workbench.Abstractions.Input;
@@ -131,6 +134,122 @@ public sealed class EngineAndStartupBenchmarkTests
         Array.Sort(samples);
         _output.WriteLine($"First-frame latency (--benchmark-first-frame, median of 5): {samples[2]:F2} ms");
         Assert.True(samples[2] > 0 && samples[2] < 2000.0);
+    }
+
+    [Fact]
+    public void MeasureZoomedImageViewerBlitAndBackdropThroughput()
+    {
+        IWindowSurfaceFactory factory = WaylandSurfaceFactory.CreateDefault();
+
+        (double svg1xMed, double svg1xP95, double backdrop1xMed) = MeasureViewportBlit(factory, 1440, 900, 84, 84, alpha: 200);
+        (double svg2xMed, double svg2xP95, double backdrop2xMed) = MeasureViewportBlit(factory, 2880, 1800, 84, 84, alpha: 200);
+        (double photo2xMed, double photo2xP95, _) = MeasureViewportBlit(factory, 2880, 1800, 1250, 480, alpha: 255);
+        (double flatSvg2xMed, double flatSvg2xP95) = MeasureFlatSvgViewportBlit(factory, 2880, 1800, 84, 84);
+
+        _output.WriteLine($"Zoomed SVG (84x84 -> 1440x900 canvas, gradient translucent):  med={svg1xMed:F2} ms, p95={svg1xP95:F2} ms, backdrop={backdrop1xMed:F2} ms");
+        _output.WriteLine($"Zoomed SVG (84x84 -> 2880x1800 canvas, gradient translucent): med={svg2xMed:F2} ms, p95={svg2xP95:F2} ms, backdrop={backdrop2xMed:F2} ms");
+        _output.WriteLine($"Zoomed SVG (84x84 -> 2880x1800 canvas, flat graphic):         med={flatSvg2xMed:F2} ms, p95={flatSvg2xP95:F2} ms");
+        _output.WriteLine($"Zoomed PNG (1250x480 -> 2880x1800 canvas, opaque):            med={photo2xMed:F2} ms, p95={photo2xP95:F2} ms");
+
+        Assert.True(svg1xMed < 15.0, $"Zoomed 1x SVG bilinear blit regressed: {svg1xMed:F2} ms.");
+        Assert.True(svg2xMed < 35.0, $"Zoomed 2x HiDPI SVG bilinear blit regressed: {svg2xMed:F2} ms.");
+        Assert.True(flatSvg2xMed < 25.0, $"Zoomed 2x HiDPI flat SVG blit regressed: {flatSvg2xMed:F2} ms.");
+        Assert.True(photo2xMed < 30.0, $"Zoomed 2x HiDPI opaque PNG bilinear blit regressed: {photo2xMed:F2} ms.");
+    }
+
+    private static (double BlitMedMs, double BlitP95Ms) MeasureFlatSvgViewportBlit(
+        IWindowSurfaceFactory factory,
+        int width,
+        int height,
+        int srcW,
+        int srcH)
+    {
+        using IWindowSurface surface = factory.CreateOffscreenSurface(width, height, dpiScale: 1.0f);
+        ISurfaceCanvas canvas = surface.Canvas;
+        canvas.Clear(new SurfaceColor(24, 24, 28, 255));
+
+        SurfaceImageHandle img = canvas.CreateRgbaImage(srcW, srcH);
+        byte[] pixels = new byte[srcW * srcH * 4];
+        for (int y = 0; y < srcH; y++)
+        {
+            for (int x = 0; x < srcW; x++)
+            {
+                int o = ((y * srcW) + x) * 4;
+                bool insideShape = x >= 12 && x < srcW - 12 && y >= 12 && y < srcH - 12;
+                if (insideShape)
+                {
+                    pixels[o] = 56;
+                    pixels[o + 1] = 140;
+                    pixels[o + 2] = 240;
+                    pixels[o + 3] = 255;
+                }
+            }
+        }
+
+        canvas.UpdateRgbaImage(img, new SurfaceRect(0, 0, srcW, srcH), pixels, srcW * 4);
+        var canvasClip = new SurfaceRect(width / 20, height / 10, (width * 9) / 10, (height * 8) / 10);
+        var zoomedDst = new SurfaceRect(-width, -height, width * 3, height * 3);
+
+        int pan = 0;
+        (double med, double p95) = MeasureMs(warmup: 3, iters: 15, () =>
+        {
+            int dx = (pan++ & 7) * 5;
+            canvas.SetClip(canvasClip);
+            canvas.BlitImage(img, new SurfaceRect(0, 0, srcW, srcH), new SurfaceRect(zoomedDst.X + dx, zoomedDst.Y + dx, zoomedDst.Width, zoomedDst.Height));
+            return dx;
+        });
+
+        canvas.SetClip(null);
+        canvas.DestroyImage(img);
+        return (med, p95);
+    }
+
+    private static (double BlitMedMs, double BlitP95Ms, double BackdropMedMs) MeasureViewportBlit(
+        IWindowSurfaceFactory factory,
+        int width,
+        int height,
+        int srcW,
+        int srcH,
+        byte alpha)
+    {
+        using IWindowSurface surface = factory.CreateOffscreenSurface(width, height, dpiScale: 1.0f);
+        ISurfaceCanvas canvas = surface.Canvas;
+        canvas.Clear(new SurfaceColor(24, 24, 28, 255));
+
+        SurfaceImageHandle img = canvas.CreateRgbaImage(srcW, srcH);
+        byte[] pixels = new byte[srcW * srcH * 4];
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = (byte)(i & 0xFF);
+            pixels[i + 1] = (byte)((i >> 2) & 0xFF);
+            pixels[i + 2] = 180;
+            pixels[i + 3] = alpha;
+        }
+
+        canvas.UpdateRgbaImage(img, new SurfaceRect(0, 0, srcW, srcH), pixels, srcW * 4);
+
+        var canvasClip = new SurfaceRect(width / 20, height / 10, (width * 9) / 10, (height * 8) / 10);
+        var zoomedDst = new SurfaceRect(-width, -height, width * 3, height * 3);
+
+        (double backdropMed, _) = MeasureMs(warmup: 3, iters: 15, () =>
+        {
+            canvas.SetClip(null);
+            canvas.FillRect(0, 0, width, height, new SurfaceColor(0, 0, 0, 175));
+            return width;
+        });
+
+        int pan = 0;
+        (double blitMed, double blitP95) = MeasureMs(warmup: 3, iters: 15, () =>
+        {
+            int dx = (pan++ & 7) * 5;
+            canvas.SetClip(canvasClip);
+            canvas.BlitImage(img, new SurfaceRect(0, 0, srcW, srcH), new SurfaceRect(zoomedDst.X + dx, zoomedDst.Y + dx, zoomedDst.Width, zoomedDst.Height));
+            return dx;
+        });
+
+        canvas.SetClip(null);
+        canvas.DestroyImage(img);
+        return (blitMed, blitP95, backdropMed);
     }
 
     private static (double MedianMs, double P95Ms) MeasureMs(int warmup, int iters, Func<int> action)

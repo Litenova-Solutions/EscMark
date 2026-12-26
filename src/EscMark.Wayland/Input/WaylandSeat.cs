@@ -68,10 +68,10 @@ internal sealed unsafe class WaylandSeat : IDisposable
         _pointer?.SetHitTestClassifier(classifier);
     }
 
-    public void SetCursor(SurfaceCursor cursor)
+    public bool SetCursor(SurfaceCursor cursor)
     {
         _requestedCursor = cursor;
-        _pointer?.SetCursor(cursor);
+        return _pointer?.SetCursor(cursor) ?? false;
     }
 
     public void Dispose()
