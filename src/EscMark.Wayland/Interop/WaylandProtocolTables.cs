@@ -19,6 +19,8 @@ internal sealed unsafe class WaylandProtocolTables
     public const uint BtnLeft = 0x110u;
     public const uint BtnRight = 0x111u;
     public const uint BtnMiddle = 0x112u;
+    public const uint BtnSide = 0x113u;
+    public const uint BtnExtra = 0x114u;
     public const uint ButtonStateReleased = 0u;
     public const uint ButtonStatePressed = 1u;
     public const uint KeyStateReleased = 0u;

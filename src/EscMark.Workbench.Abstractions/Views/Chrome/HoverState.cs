@@ -45,6 +45,12 @@ public sealed class HoverState : IEquatable<HoverState>
     /// <summary>Hovered hyperlink URL in the preview pane.</summary>
     public string? LinkUrl { get; init; }
 
+    /// <summary>Hovered standalone image card in the preview pane.</summary>
+    public ImageId? HoveredImageId { get; init; }
+
+    /// <summary>Hovered floating link action button on a linked preview image card.</summary>
+    public ImageId? ImageLinkButtonId { get; init; }
+
     /// <summary>Hovered copy button on a rendered code block.</summary>
     public CodeBlockId? CodeBlockCopyId { get; init; }
 
@@ -99,6 +105,8 @@ public sealed class HoverState : IEquatable<HoverState>
             && Equals(WindowButton, other.WindowButton)
             && Scrollbar == other.Scrollbar
             && string.Equals(LinkUrl, other.LinkUrl, StringComparison.Ordinal)
+            && HoveredImageId == other.HoveredImageId
+            && ImageLinkButtonId == other.ImageLinkButtonId
             && CodeBlockCopyId == other.CodeBlockCopyId
             && CodeBlockScrollbarId == other.CodeBlockScrollbarId
             && EditorTableId == other.EditorTableId
@@ -127,6 +135,8 @@ public sealed class HoverState : IEquatable<HoverState>
         hash.Add(WindowButton);
         hash.Add(Scrollbar);
         hash.Add(LinkUrl, StringComparer.Ordinal);
+        hash.Add(HoveredImageId);
+        hash.Add(ImageLinkButtonId);
         hash.Add(CodeBlockCopyId);
         hash.Add(CodeBlockScrollbarId);
         hash.Add(EditorTableId);

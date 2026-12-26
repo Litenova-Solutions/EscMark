@@ -245,6 +245,9 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
     public void OpenExternalUrl(string url) => LaunchExternal("xdg-open", url, "open link");
 
     /// <inheritdoc />
+    public void OpenFileInNewWindow(string filePath) => LaunchSelfWindow(filePath);
+
+    /// <inheritdoc />
     public void ShowInFileManager(string path) => LaunchExternal("xdg-open", Path.GetDirectoryName(path) ?? path, "show file");
 
     /// <inheritdoc />
@@ -326,6 +329,47 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
 
     private void ConfigureHitTest(bool enabled)
         => _windowSurface.SetHitTestClassifier(enabled ? this : null);
+
+    private static void LaunchSelfWindow(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        string? exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            return;
+        }
+
+        try
+        {
+            ProcessStartInfo startInfo = new(exePath)
+            {
+                UseShellExecute = false,
+            };
+            if (string.Equals(Path.GetFileNameWithoutExtension(exePath), "dotnet", StringComparison.OrdinalIgnoreCase))
+            {
+                string[] cmdArgs = Environment.GetCommandLineArgs();
+                if (cmdArgs.Length > 0 && !string.IsNullOrWhiteSpace(cmdArgs[0]))
+                {
+                    startInfo.ArgumentList.Add(cmdArgs[0]);
+                }
+            }
+
+            startInfo.ArgumentList.Add(filePath);
+            Process.Start(startInfo);
+        }
+        catch (Win32Exception ex)
+        {
+            Console.Error.WriteLine($"Could not open new window: {ex.Message}");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine($"Could not open new window: {ex.Message}");
+        }
+    }
 
     private static void LaunchExternal(string command, string argument, string actionLabel)
     {

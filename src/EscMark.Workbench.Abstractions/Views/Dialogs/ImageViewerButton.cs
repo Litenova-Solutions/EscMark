@@ -23,6 +23,9 @@ public enum ImageViewerButton : byte
     /// <summary>Display the image at 100% actual pixel size (1:1).</summary>
     ActualSize,
 
+    /// <summary>Open the hyperlink target wrapping this image, when present.</summary>
+    OpenLink,
+
     /// <summary>Close the Image Viewer overlay.</summary>
     Close,
 }

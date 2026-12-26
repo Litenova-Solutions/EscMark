@@ -53,6 +53,16 @@ public abstract class InputEvent
         public required int Y { get; init; }
     }
 
+    /// <summary>Middle (wheel) mouse button pressed at physical pixel coordinates.</summary>
+    public sealed class MiddlePointerDown : InputEvent
+    {
+        /// <summary>Physical X coordinate in pixels.</summary>
+        public required int X { get; init; }
+
+        /// <summary>Physical Y coordinate in pixels.</summary>
+        public required int Y { get; init; }
+    }
+
     /// <summary>Mouse pointer moved to physical pixel coordinates.</summary>
     public sealed class PointerMoved : InputEvent
     {

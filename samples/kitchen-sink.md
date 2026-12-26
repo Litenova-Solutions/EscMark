@@ -397,7 +397,7 @@ Inline HTML inside a normal Markdown paragraph: <!-- hidden inline comment --> <
 
 ## Local, Remote & SVG Images Verification
 
-Click any local or loaded remote image below to open the Image Viewer (`Wheel` zoom, click-drag pan, `0` Fit, `1` 1:1, `[` / `]` Prev/Next, `Esc` Close). On linked images, left-click follows the link and right-click opens the Image Viewer. Toggle `View` -> `Remote Images` (or pass `--no-remote-images`) to compare live remote fetching against offline placeholder cards.
+Click any local or loaded remote image below to open the Image Viewer (`Wheel` zoom, click-drag pan, `0` Fit, `1` 1:1, `[` / `]` Prev/Next, `Esc` Close). On linked images, left-click still opens the Image Viewer while the top-right `Open Link` pill (or the Image Viewer `Open Link` button) follows the link; `Ctrl+Click` or middle-click opens local Markdown links in a new EscMark window, and `Alt+Left` / `Alt+Right` steps back and forward through navigation history. Toggle `View` -> `Remote Images` (or pass `--no-remote-images`) to compare live remote fetching against offline placeholder cards.
 
 ### 1. Standalone Local Image (Auto-Fitted Card)
 
@@ -407,7 +407,7 @@ Click any local or loaded remote image below to open the Image Viewer (`Wheel` z
 
 <img src="../docs/screenshots/escmark-islands-light.png" alt="EscMark Rider Light Preview" width="420">
 
-### 3. Linked Local Image (Left-Click Link, Right-Click Image Viewer)
+### 3. Linked Local Image (Click: Image Viewer; `Open Link` Pill / `Ctrl+Click`: Follow Link)
 
 [![EscMark Classic TUI Screenshot](../docs/screenshots/escmark-classic-dark.png)](../README.md)
 
@@ -527,7 +527,7 @@ Drag across this entire section and copy (`Ctrl+C`) to verify that bullets, task
 4. **Clean Table & Chrome Selection:** Drag across wrapped lines in Table 1 (`Notes` cell), across multiple cells/rows in Table 3, across the 3-level blockquote, and across the task list; paste into a scratchpad to verify zero border/marker glyphs.
 5. **Native HTML & Theme Swap:** Press `Ctrl+Shift+T` while viewing the HTML section to verify dark/light `<picture>` logo switching and centered badges/links.
 6. **Find Bar (`Ctrl+F`):** Search `computeScrollbarThumb`, toggle `Aa` Match Case, press `Enter` / `Shift+Enter`, and confirm both panes scroll and highlight cleanly.
-7. **Image Viewer, Remote Images & SVG:** Click any local, remote, or SVG image to zoom/pan/cycle with `[` and `]`; toggle `View` -> `Remote Images` to switch between cached remote images and offline cards; press `o` in Preview to open the Link Picker.
+7. **Image Viewer, Remote Images, SVG & Navigation History:** Click any local, remote, linked, or SVG image to open the Image Viewer (`Wheel` zoom, click-drag pan, `[` / `]` cycle, `Open Link` on linked images); click the floating `Open Link` pill to navigate in-place (`Alt+Left` / `Alt+Right` for Back/Forward) or `Ctrl+Click` / middle-click any local link to open it in a new EscMark window; toggle `View` -> `Remote Images` to switch between cached remote images and offline cards; press `o` in Preview to open the Link Picker.
 8. **Vim & Box Editing:** Press `i` to edit, `Alt+Drag` to box-select columns, `Ctrl+Z` / `Ctrl+Y` to undo/redo, and `Ctrl+Q` while dirty to verify the Unsaved Changes guard.
 
 ---

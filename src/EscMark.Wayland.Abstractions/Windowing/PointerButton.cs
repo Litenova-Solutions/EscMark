@@ -13,4 +13,10 @@ public enum PointerButton : byte
 
     /// <summary>Secondary (right) pointer button.</summary>
     Secondary = 3,
+
+    /// <summary>Browser/navigation back side button (X1).</summary>
+    Back = 4,
+
+    /// <summary>Browser/navigation forward side button (X2).</summary>
+    Forward = 5,
 }

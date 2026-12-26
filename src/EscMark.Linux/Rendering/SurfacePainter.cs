@@ -204,7 +204,7 @@ internal sealed class SurfacePainter : ISurfacePainter
                 chrome.Hover.AppearancePopupItemIndex,
                 activeSubParent: null);
         }
-        else if (workbench.Dialogs.Overlay is ActiveOverlay.None)
+        else if (workbench.Dialogs.Overlay is ActiveOverlay.None or ActiveOverlay.ImageViewer)
         {
             _tooltipPainter.Paint(ctx);
         }

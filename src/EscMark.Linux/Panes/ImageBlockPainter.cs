@@ -1,7 +1,9 @@
 using EscMark.Linux.Graphics;
 using EscMark.Linux.Imaging;
+using EscMark.Linux.Typography;
 using EscMark.Markdown.Abstractions.Layout;
 using EscMark.Markdown.Abstractions.Styling;
+using EscMark.Workbench.Abstractions.Views.Chrome;
 using EscMark.Workbench.Abstractions.Views.Layout;
 using EscMark.Workbench.Abstractions.Views.Preview;
 
@@ -93,7 +95,7 @@ internal sealed class ImageBlockPainter
                     {
                         case ImageTextureStatus.Ready when lookup.Texture != nint.Zero:
                             bool isFramelessLogo = image.PreferredHeightPx.HasValue || image.PreferredWidthPx.HasValue;
-                            PaintLocalImage(ctx, bounds, lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, borderColor, stroke, isFramelessLogo);
+                            PaintLocalImage(ctx, image, bounds, lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, borderColor, stroke, isFramelessLogo);
                             break;
 
                         case ImageTextureStatus.Loading:
@@ -119,6 +121,7 @@ internal sealed class ImageBlockPainter
 
     private static void PaintLocalImage(
         PaintContext ctx,
+        ImageRegion image,
         ImageVisualBounds bounds,
         nint texture,
         int srcWidth,
@@ -136,12 +139,52 @@ internal sealed class ImageBlockPainter
 
         ctx.RenderTarget.DrawImage(texture, srcWidth, srcHeight, bounds.ImageRect);
 
-        if (!isFramelessLogo)
+        PaneRect? linkBtn = ctx.Preview.ComputeImageLinkButtonRect(image);
+        if (!isFramelessLogo || linkBtn is { IsVisible: true })
         {
             ctx.Batch.Reset();
-            DrawBorderFrame(ctx, bounds.BoxRect, borderColor, stroke);
+            if (!isFramelessLogo)
+            {
+                DrawBorderFrame(ctx, bounds.BoxRect, borderColor, stroke);
+            }
+
+            if (linkBtn is { IsVisible: true } pillRect)
+            {
+                PaintLinkPill(ctx, pillRect, ctx.Chrome.Hover.ImageLinkButtonId == image.Id);
+            }
+
             ctx.Flush();
         }
+    }
+
+    private static void PaintLinkPill(PaintContext ctx, PaneRect rect, bool isHovered)
+    {
+        RgbaColor backdrop = ctx.Palette[ColorSlot.Background].WithAlpha(220);
+        if (ctx.Style.HasRoundedButtons)
+        {
+            ctx.Batch.AddRoundedRect(rect.X, rect.Y, rect.Width, rect.Height, CornerRadiusKind.Pill, backdrop);
+        }
+        else
+        {
+            ctx.Batch.AddRect(rect, backdrop);
+        }
+
+        ctx.Style.DrawButtonChrome(ctx, rect, isHovered, isActive: false, isPrimary: false);
+
+        RgbaColor fg = isHovered
+            ? ctx.Palette[ColorSlot.ForegroundBright]
+            : ctx.Palette[ColorSlot.AccentBlue];
+        GlyphEntry icon = ctx.Atlas.GetIcon(ChromeIcon.Links);
+        int iconX = rect.X + 7;
+        float iconY = MathF.Round(rect.Y + ((rect.Height - icon.Height) * 0.5f));
+        ctx.Batch.AddGlyph(iconX, iconY, icon, fg);
+
+        int smallCellW = Math.Max(1, ctx.Atlas.Fonts.GutterCellWidthPx);
+        int textX = iconX + icon.Width + 5;
+        int maxTextPx = Math.Max(smallCellW * 2, rect.Right - textX - 6);
+        ReadOnlySpan<char> label = TextTruncator.TruncateToWidth("Open Link", maxTextPx, smallCellW);
+        float textY = rect.Y + ((rect.Height - ctx.CellHeightPx) * 0.5f);
+        ctx.Batch.DrawSmallText(label, textX, textY, fg);
     }
 
     private static void PaintPlaceholderCard(

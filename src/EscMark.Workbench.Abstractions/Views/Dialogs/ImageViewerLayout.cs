@@ -32,6 +32,12 @@ public sealed class ImageViewerLayout
     /// <summary>Whether the document contains multiple local images so Prev/Next navigation buttons are shown.</summary>
     public required bool ShowNavigationButtons { get; init; }
 
+    /// <summary>Whether the displayed image has a wrapping hyperlink so the Open Link button is shown.</summary>
+    public bool HasLinkTarget { get; init; }
+
+    /// <summary>Open-link toolbar button rectangle when <see cref="HasLinkTarget"/> is <see langword="true"/>.</summary>
+    public PaneRect OpenLinkButton { get; init; }
+
     /// <summary>Previous-image toolbar button rectangle.</summary>
     public required PaneRect PreviousButton { get; init; }
 
@@ -91,6 +97,11 @@ public sealed class ImageViewerLayout
         if (ShowNavigationButtons && PreviousButton.Contains(x, y))
         {
             return ImageViewerButton.Previous;
+        }
+
+        if (HasLinkTarget && OpenLinkButton.Contains(x, y))
+        {
+            return ImageViewerButton.OpenLink;
         }
 
         return null;

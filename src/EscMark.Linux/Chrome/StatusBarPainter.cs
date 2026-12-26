@@ -277,9 +277,30 @@ internal sealed class StatusBarPainter
 
     private static string BuildCenterStatus(PaintContext ctx)
     {
-        if (!string.IsNullOrEmpty(ctx.Chrome.Hover.LinkUrl))
+        HoverState hover = ctx.Chrome.Hover;
+        if (hover.HoveredImageId is not null)
         {
-            return $"Open {ctx.Chrome.Hover.LinkUrl}";
+            if (!string.IsNullOrEmpty(hover.LinkUrl))
+            {
+                bool isExternalOrAnchor = IsExternalOrAnchorLink(hover.LinkUrl);
+                if (hover.ImageLinkButtonId is not null)
+                {
+                    return isExternalOrAnchor
+                        ? $"Open {hover.LinkUrl}"
+                        : $"Open {hover.LinkUrl}  |  Ctrl+Click: new window";
+                }
+
+                return $"Click: View image  |  Ctrl+Click: Open {hover.LinkUrl}";
+            }
+
+            return "Click: View image";
+        }
+
+        if (!string.IsNullOrEmpty(hover.LinkUrl))
+        {
+            return IsExternalOrAnchorLink(hover.LinkUrl)
+                ? $"Open {hover.LinkUrl}"
+                : $"Open {hover.LinkUrl}  |  Ctrl+Click: new window";
         }
 
         if (!string.IsNullOrEmpty(ctx.Chrome.StatusMessage))
@@ -289,4 +310,9 @@ internal sealed class StatusBarPainter
 
         return string.Empty;
     }
+
+    private static bool IsExternalOrAnchorLink(string url)
+        => url.StartsWith('#')
+            || url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 }

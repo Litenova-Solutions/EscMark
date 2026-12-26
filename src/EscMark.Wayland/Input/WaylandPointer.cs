@@ -313,6 +313,12 @@ internal sealed unsafe class WaylandPointer : IDisposable
             case WaylandProtocolTables.BtnRight:
                 button = PointerButton.Secondary;
                 return true;
+            case WaylandProtocolTables.BtnSide:
+                button = PointerButton.Back;
+                return true;
+            case WaylandProtocolTables.BtnExtra:
+                button = PointerButton.Forward;
+                return true;
             default:
                 button = default;
                 return false;

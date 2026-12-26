@@ -14,6 +14,9 @@ internal interface IPointerRegion
     /// <summary>Attempts to handle a secondary (right-click) pointer press.</summary>
     bool TrySecondaryPointerDown(InputEvent.SecondaryPointerDown down);
 
+    /// <summary>Attempts to handle a middle (wheel-click) pointer press.</summary>
+    bool TryMiddlePointerDown(InputEvent.MiddlePointerDown down);
+
     /// <summary>Attempts to resolve hover state and cursor shape at (<paramref name="x"/>, <paramref name="y"/>).</summary>
     bool TryResolveHover(int x, int y, out HoverState hover, out PointerCursor cursor);
 }

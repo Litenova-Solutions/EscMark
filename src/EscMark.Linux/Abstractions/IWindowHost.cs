@@ -36,6 +36,10 @@ internal interface IWindowHost
     /// <param name="url">Target URL string.</param>
     void OpenExternalUrl(string url);
 
+    /// <summary>Launches a new EscMark window displaying <paramref name="filePath"/>.</summary>
+    /// <param name="filePath">Absolute local path to the Markdown file.</param>
+    void OpenFileInNewWindow(string filePath);
+
     /// <summary>Reveals <paramref name="path"/> in the operating system file manager.</summary>
     /// <param name="path">Target file or directory path.</param>
     void ShowInFileManager(string path);

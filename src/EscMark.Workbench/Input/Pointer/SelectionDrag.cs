@@ -12,6 +12,7 @@ internal sealed class SelectionDrag : IActiveDrag
     private readonly Func<int, int, string?>? _hitTestPreviewLink;
     private readonly int _downX;
     private readonly int _downY;
+    private readonly bool _openLinkInNewWindow;
     private bool _moved;
 
     private SelectionDrag(
@@ -20,7 +21,8 @@ internal sealed class SelectionDrag : IActiveDrag
         int downX,
         int downY,
         Func<int, int, TextPosition> hitTest,
-        Func<int, int, string?>? hitTestPreviewLink = null)
+        Func<int, int, string?>? hitTestPreviewLink = null,
+        bool openLinkInNewWindow = false)
     {
         _workbench = workbench;
         _kind = kind;
@@ -28,6 +30,7 @@ internal sealed class SelectionDrag : IActiveDrag
         _downY = downY;
         _hitTest = hitTest;
         _hitTestPreviewLink = hitTestPreviewLink;
+        _openLinkInNewWindow = openLinkInNewWindow;
     }
 
     public static SelectionDrag EditorLinear(Workbench workbench, int x, int y, Func<int, int, TextPosition> hitTest)
@@ -41,8 +44,9 @@ internal sealed class SelectionDrag : IActiveDrag
         int x,
         int y,
         Func<int, int, TextPosition> hitTest,
-        Func<int, int, string?> hitTestPreviewLink)
-        => new(workbench, SelectionKind.Preview, x, y, hitTest, hitTestPreviewLink);
+        Func<int, int, string?> hitTestPreviewLink,
+        bool openLinkInNewWindow = false)
+        => new(workbench, SelectionKind.Preview, x, y, hitTest, hitTestPreviewLink, openLinkInNewWindow);
 
     public void OnMove(int x, int y)
     {
@@ -87,7 +91,7 @@ internal sealed class SelectionDrag : IActiveDrag
             _workbench.SyncPreviewSelectionToEditor();
             if (_hitTestPreviewLink?.Invoke(x, y) is { } link)
             {
-                _workbench.ActivateLink(link);
+                _workbench.ActivateLink(link, _openLinkInNewWindow);
             }
 
             _workbench.IsRepaintRequired = true;

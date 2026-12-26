@@ -250,6 +250,9 @@ internal sealed class MenuBar
         Title = "Go",
         Items =
         [
+            Item("Back", "Alt+Left", new NavigationCommand.GoBack()),
+            Item("Forward", "Alt+Right", new NavigationCommand.GoForward()),
+            MenuItemEntry.Separator,
             Item("Find File...", "Ctrl+P", new DocumentCommand.FindFile()),
             Item("Open Link...", "o", new NavigationCommand.OpenLinks()),
             MenuItemEntry.Separator,

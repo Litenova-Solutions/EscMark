@@ -74,6 +74,26 @@ internal sealed class KeyboardRouter
             return;
         }
 
+        if (_workbench.Dialogs.Overlay is ActiveOverlay.None
+            && _workbench.Chrome.Mode is not (SessionMode.Command or SessionMode.Search)
+            && !(_workbench.FindBar.IsOpen && _workbench.FindBar.IsInputFocused)
+            && key.Modifiers == KeyModifiers.Alt)
+        {
+            if (key.Key == KeyCode.Left)
+            {
+                _workbench.NavigateHistory(forward: false);
+                _workbench.RefreshChrome();
+                return;
+            }
+
+            if (key.Key == KeyCode.Right)
+            {
+                _workbench.NavigateHistory(forward: true);
+                _workbench.RefreshChrome();
+                return;
+            }
+        }
+
         if (_workbench.Chrome.IsPreviewWidthPopupOpen || _workbench.Chrome.IsAppearancePopupOpen || _workbench.Chrome.OpenMenuId is not null)
         {
             _workbench.CloseMenusAndPopups();

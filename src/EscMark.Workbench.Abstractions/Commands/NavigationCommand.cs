@@ -18,4 +18,10 @@ public abstract class NavigationCommand : WorkbenchCommand
 
     /// <summary>Jump to the next heading.</summary>
     public sealed class NextHeading : NavigationCommand;
+
+    /// <summary>Navigate back to the previous document or anchor location.</summary>
+    public sealed class GoBack : NavigationCommand;
+
+    /// <summary>Navigate forward to the next document or anchor location in history.</summary>
+    public sealed class GoForward : NavigationCommand;
 }

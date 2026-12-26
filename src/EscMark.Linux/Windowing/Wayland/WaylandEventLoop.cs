@@ -1,6 +1,7 @@
 using EscMark.Linux.Abstractions;
 using EscMark.Linux.Rendering;
 using EscMark.Workbench.Abstractions;
+using EscMark.Workbench.Abstractions.Commands;
 using EscMark.Workbench.Abstractions.Input;
 using EscMark.Workbench.Abstractions.Views.Dialogs;
 using EscMark.Workbench.Abstractions.Views.Layout;
@@ -169,6 +170,22 @@ internal sealed class WaylandEventLoop
                     X = down.X,
                     Y = down.Y,
                 });
+                break;
+
+            case WindowEvent.PointerButtonDown down when down.Button == PointerButton.Middle:
+                _workbench.Dispatch(new InputEvent.MiddlePointerDown
+                {
+                    X = down.X,
+                    Y = down.Y,
+                });
+                break;
+
+            case WindowEvent.PointerButtonDown down when down.Button == PointerButton.Back:
+                _workbench.Execute(new NavigationCommand.GoBack());
+                break;
+
+            case WindowEvent.PointerButtonDown down when down.Button == PointerButton.Forward:
+                _workbench.Execute(new NavigationCommand.GoForward());
                 break;
 
             case WindowEvent.PointerButtonUp up when up.Button == PointerButton.Primary:

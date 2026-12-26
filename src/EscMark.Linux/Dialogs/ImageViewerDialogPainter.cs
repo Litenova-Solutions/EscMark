@@ -54,7 +54,11 @@ internal sealed class ImageViewerDialogPainter : IModalPainter
         ctx.Batch.AddRect(canvas, ctx.Palette[ColorSlot.Background].WithAlpha(245));
 
         PaneRect header = layout.HeaderRect;
-        int leftmostBtnX = layout.ShowNavigationButtons ? layout.PreviousButton.X : layout.ZoomOutButton.X;
+        int leftmostBtnX = layout.HasLinkTarget
+            ? layout.OpenLinkButton.X
+            : layout.ShowNavigationButtons
+                ? layout.PreviousButton.X
+                : layout.ZoomOutButton.X;
         int leftX = header.X + 16;
         int maxTitleAreaPx = Math.Max(ctx.CellWidthPx * 8, leftmostBtnX - leftX - 16);
         float textY = header.Y + ((header.Height - ctx.CellHeightPx) * 0.5f);
@@ -83,6 +87,11 @@ internal sealed class ImageViewerDialogPainter : IModalPainter
 
         ImageViewerButton? hovered = ctx.Chrome.Hover.ImageViewerButton;
         bool isActualSize = !viewer.FitToViewport && MathF.Abs(layout.EffectiveScale - 1.0f) < 0.02f;
+
+        if (layout.HasLinkTarget)
+        {
+            _chrome.DrawButton(ctx, layout.OpenLinkButton, "Open Link", DialogButtonKind.Neutral, isFocused: false, isHovered: hovered == ImageViewerButton.OpenLink);
+        }
 
         if (layout.ShowNavigationButtons)
         {

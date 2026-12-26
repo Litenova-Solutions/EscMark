@@ -398,6 +398,68 @@ internal sealed class PreviewPane : IPreviewPaneView
             _appearance.LoadRemoteImages);
     }
 
+    /// <inheritdoc />
+    public PaneRect? ComputeImageLinkButtonRect(ImageRegion image)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        if (string.IsNullOrWhiteSpace(image.LinkTarget) || !_layout.PreviewRect.IsVisible)
+        {
+            return null;
+        }
+
+        ImageVisualBounds? bounds = ComputeImageBounds(image);
+        if (bounds is null || bounds.ResolvedLocalPath is null || bounds.IntrinsicSize is not { IsValid: true })
+        {
+            return null;
+        }
+
+        PaneRect card = bounds.BoxRect;
+        if (card.Width < 96 || card.Height < 36)
+        {
+            return null;
+        }
+
+        int smallCellW = Math.Max(1, _layout.GutterCellWidthPx);
+        int cellH = Math.Max(10, _layout.CellHeightPx);
+        int iconReservePx = Math.Max(18, cellH);
+        int btnH = Math.Max(22, cellH + 6);
+        int btnW = Math.Min(card.Width - 16, Math.Max(108, (9 * smallCellW) + iconReservePx + 24));
+        if (btnW < 52)
+        {
+            return null;
+        }
+
+        int x = Math.Max(card.X + 8, card.Right - btnW - 8);
+        int y = card.Y + 8;
+        return new PaneRect(x, y, btnW, btnH);
+    }
+
+    /// <summary>Hit-tests the floating link action pill on linked preview image cards.</summary>
+    public ImageRegion? HitTestImageLinkButton(int x, int y)
+    {
+        if (!_layout.PreviewRect.IsVisible)
+        {
+            return null;
+        }
+
+        IReadOnlyList<ImageRegion> images = _document.Layout.Images;
+        for (int i = 0; i < images.Count; i++)
+        {
+            ImageRegion image = images[i];
+            if (string.IsNullOrWhiteSpace(image.LinkTarget))
+            {
+                continue;
+            }
+
+            if (ComputeImageLinkButtonRect(image) is { IsVisible: true } pillRect && pillRect.Contains(x, y))
+            {
+                return image;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Hit-tests standalone images for a wrapping hyperlink or remote image URL.</summary>
     public string? HitTestImageLink(int x, int y)
     {

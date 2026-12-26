@@ -44,6 +44,10 @@ internal sealed class HostEffectExecutor : IHostEffectExecutor
                     host.OpenExternalUrl(openUrl.Url);
                     break;
 
+                case HostEffect.OpenInNewWindow openNewWindow:
+                    host.OpenFileInNewWindow(openNewWindow.FilePath);
+                    break;
+
                 case HostEffect.ChangeTheme themeChange:
                     host.SetPalette(themeChange.Palette);
                     break;

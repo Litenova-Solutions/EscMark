@@ -30,6 +30,14 @@ internal sealed class NavigationCommandHandler : ICommandHandler
             case NavigationCommand.NextHeading:
                 _workbench.JumpHeading(forward: true);
                 break;
+
+            case NavigationCommand.GoBack:
+                _workbench.NavigateHistory(forward: false);
+                break;
+
+            case NavigationCommand.GoForward:
+                _workbench.NavigateHistory(forward: true);
+                break;
         }
     }
 }

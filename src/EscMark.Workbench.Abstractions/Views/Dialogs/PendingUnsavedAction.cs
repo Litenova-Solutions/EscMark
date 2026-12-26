@@ -21,4 +21,11 @@ public abstract class PendingUnsavedAction
         /// <summary>Whether to reveal the opened file in the workspace tree.</summary>
         public required bool RevealInTree { get; init; }
     }
+
+    /// <summary>Step backward or forward in document navigation history after resolving unsaved edits.</summary>
+    public sealed class NavigateHistory : PendingUnsavedAction
+    {
+        /// <summary>True to navigate forward; false to navigate back.</summary>
+        public required bool Forward { get; init; }
+    }
 }

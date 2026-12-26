@@ -75,6 +75,15 @@ internal sealed class ImageViewerViewport
         {
             nextBtn = new PaneRect(rightX - stepBtnW, btnY, stepBtnW, btnH);
             prevBtn = new PaneRect(nextBtn.X - gap - stepBtnW, btnY, stepBtnW, btnH);
+            rightX = prevBtn.X - (gap * 2);
+        }
+
+        bool hasLink = !string.IsNullOrWhiteSpace(viewer.LinkTarget);
+        PaneRect openLinkBtn = default;
+        if (hasLink)
+        {
+            int linkBtnW = Math.Max(84, (9 * cellW) + 22);
+            openLinkBtn = new PaneRect(rightX - linkBtnW, btnY, linkBtnW, btnH);
         }
 
         int imgW = Math.Max(1, viewer.IntrinsicSize.WidthPx);
@@ -106,6 +115,8 @@ internal sealed class ImageViewerViewport
             EffectiveScale = effectiveScale,
             FitScale = fitScale,
             ShowNavigationButtons = showNav,
+            HasLinkTarget = hasLink,
+            OpenLinkButton = openLinkBtn,
             PreviousButton = prevBtn,
             NextButton = nextBtn,
             ZoomOutButton = zoomOutBtn,
@@ -208,6 +219,7 @@ internal sealed class ImageViewerViewport
             LocalPath = source.LocalPath,
             Title = source.Title,
             AltText = source.AltText,
+            LinkTarget = source.LinkTarget,
             IntrinsicSize = source.IntrinsicSize,
             ImageIndex = source.ImageIndex,
             ImageCount = source.ImageCount,

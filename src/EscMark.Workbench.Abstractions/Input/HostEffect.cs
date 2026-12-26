@@ -32,6 +32,13 @@ public abstract class HostEffect
         public required string Url { get; init; }
     }
 
+    /// <summary>Launch a new EscMark window displaying a local Markdown file.</summary>
+    public sealed class OpenInNewWindow : HostEffect
+    {
+        /// <summary>Absolute local path of the file to open in the new window.</summary>
+        public required string FilePath { get; init; }
+    }
+
     /// <summary>Update the OS window title bar text.</summary>
     public sealed class SetWindowTitle : HostEffect
     {
