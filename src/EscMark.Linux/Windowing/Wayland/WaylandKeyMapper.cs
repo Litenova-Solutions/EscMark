@@ -1,11 +1,11 @@
 using EscMark.Workbench.Abstractions.Input;
-using LiteWayland.Abstractions.Surface;
-using LiteWayland.Abstractions.Windowing;
+using EscMark.Wayland.Abstractions.Surface;
+using EscMark.Wayland.Abstractions.Windowing;
 
 namespace EscMark.Linux.Windowing.Wayland;
 
 /// <summary>
-/// Translates <see cref="LiteWayland"/> key, modifier, cursor, and hit-test enums into EscMark workbench types.
+/// Translates <see cref="EscMark.Wayland"/> key, modifier, cursor, and hit-test enums into EscMark workbench types.
 /// </summary>
 internal sealed class WaylandKeyMapper
 {

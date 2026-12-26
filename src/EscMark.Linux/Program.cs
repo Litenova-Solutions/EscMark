@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using EscMark.Html;
+using EscMark.Html.Abstractions;
 using EscMark.Linux.Abstractions;
 using EscMark.Linux.Chrome;
 using EscMark.Linux.Dialogs;
@@ -21,9 +23,9 @@ using EscMark.Workbench.Abstractions.Platform;
 using EscMark.Workbench.Abstractions.Settings;
 using EscMark.Workbench.Abstractions.Theming;
 using EscMark.Workbench.Abstractions.Views.Layout;
-using LiteWayland;
-using LiteWayland.Abstractions.Surface;
-using LiteWayland.Abstractions.Windowing;
+using EscMark.Wayland;
+using EscMark.Wayland.Abstractions.Surface;
+using EscMark.Wayland.Abstractions.Windowing;
 
 namespace EscMark.Linux;
 
@@ -40,7 +42,8 @@ internal static class Program
         IFileSystem fileSystem = WorkbenchFactory.CreateDefaultFileSystem();
         IEnvironment environment = WorkbenchFactory.CreateDefaultEnvironment();
         var konsoleReader = new KonsoleThemeReader(fileSystem);
-        IMarkdownDocumentFactory markdownDocuments = MarkdownDocumentFactory.CreateDefault();
+        IHtmlParser htmlParser = HtmlParserFactory.CreateDefault();
+        IMarkdownDocumentFactory markdownDocuments = MarkdownDocumentFactory.CreateDefault(htmlParser);
         var imageDecoder = new SimdImageDecoder();
         var imageSizeReader = new ImageSizeReader(imageDecoder);
 

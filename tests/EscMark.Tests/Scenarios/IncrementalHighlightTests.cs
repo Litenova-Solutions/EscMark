@@ -1,3 +1,4 @@
+using EscMark.Html;
 using EscMark.Markdown;
 using EscMark.Markdown.Abstractions;
 using EscMark.Markdown.Abstractions.Parsing;
@@ -10,7 +11,7 @@ namespace EscMark.Tests.Scenarios;
 [Trait("Category", "Functional")]
 public sealed class IncrementalHighlightTests
 {
-    private readonly IMarkdownDocumentFactory _factory = MarkdownDocumentFactory.CreateDefault();
+    private readonly IMarkdownDocumentFactory _factory = MarkdownDocumentFactory.CreateDefault(HtmlParserFactory.CreateDefault());
 
     [Fact]
     public void WithLineEditMatchesFullHighlightSpanForSpanAndPreservesSnapshotImmutability()

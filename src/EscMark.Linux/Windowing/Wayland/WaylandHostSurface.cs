@@ -10,16 +10,16 @@ using EscMark.Workbench.Abstractions;
 using EscMark.Workbench.Abstractions.Input;
 using EscMark.Workbench.Abstractions.Settings;
 using EscMark.Workbench.Abstractions.Theming;
-using LiteWayland.Abstractions.Surface;
-using LiteWayland.Abstractions.Windowing;
+using EscMark.Wayland.Abstractions.Surface;
+using EscMark.Wayland.Abstractions.Windowing;
 
 namespace EscMark.Linux.Windowing.Wayland;
 
 /// <summary>
-/// Owns a <see cref="LiteWayland"/> <see cref="IWindowSurface"/> (direct Wayland SHM or offscreen SIMD),
+/// Owns an <see cref="EscMark.Wayland"/> <see cref="IWindowSurface"/> (direct Wayland SHM or offscreen SIMD),
 /// <see cref="FramebufferRenderTarget"/>, FreeType font set, glyph atlas, and borderless hit-testing.
 /// </summary>
-internal sealed class WaylandHostSurface : IWindowHost, IDisposable
+internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier, IDisposable
 {
     private readonly IWindowSurface _windowSurface;
     private readonly FramebufferRenderTarget _renderTarget;
@@ -86,7 +86,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IDisposable
         _imageTextureCache.DrainCompleted(_renderTarget);
     }
 
-    /// <summary>Underlying <see cref="LiteWayland"/> window surface.</summary>
+    /// <summary>Underlying <see cref="EscMark.Wayland"/> window surface.</summary>
     public IWindowSurface WindowSurface => _windowSurface;
 
     /// <summary>Active SIMD framebuffer render target.</summary>
@@ -273,20 +273,15 @@ internal sealed class WaylandHostSurface : IWindowHost, IDisposable
         _windowSurface.Dispose();
     }
 
-    private void ConfigureHitTest(bool enabled)
+    /// <inheritdoc />
+    WindowHitRegion IWindowHitTestClassifier.Classify(SurfacePoint logicalPoint, SurfaceSize logicalSize)
     {
-        if (!enabled)
-        {
-            _windowSurface.SetHitTestClassifier(null);
-            return;
-        }
-
-        _windowSurface.SetHitTestClassifier((x, y, width, height) =>
-        {
-            _hitTest.IsMaximized = _windowSurface.IsMaximized;
-            return _keyMapper.MapHitZone(_hitTest.HitTest(x, y, width, height));
-        });
+        _hitTest.IsMaximized = _windowSurface.IsMaximized;
+        return _keyMapper.MapHitZone(_hitTest.HitTest(logicalPoint.X, logicalPoint.Y, logicalSize.Width, logicalSize.Height));
     }
+
+    private void ConfigureHitTest(bool enabled)
+        => _windowSurface.SetHitTestClassifier(enabled ? this : null);
 
     private static void LaunchExternal(string command, string argument, string actionLabel)
     {

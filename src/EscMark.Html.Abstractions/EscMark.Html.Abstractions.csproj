@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>EscMark.Html.Abstractions</RootNamespace>
+    <AssemblyName>EscMark.Html.Abstractions</AssemblyName>
+    <Description>Zero-dependency HTML subset parsing, scanning, and entity decoding contracts for Native AOT .NET applications.</Description>
+  </PropertyGroup>
+</Project>

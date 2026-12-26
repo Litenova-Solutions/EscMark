@@ -51,7 +51,7 @@ EscMark ships as a 5.6 MiB standalone binary that opens in ~20 ms on Wayland (an
 ## Features
 
 - **Flexible Layouts:** Switch between Preview, Split Horizontal, Split Vertical, and Editor views from the bottom status bar, `View` menu, or keyboard shortcuts, with draggable pane dividers and double-click 50/50 reset.
-- **Direct Wayland SHM + SIMD Compositor (with X11 SDL2 Fallback):** Renders directly through `LiteWayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `wl_surface.frame` VSync pacing, and a hardware SIMD 2D compositor) for ~20 ms cold startup and ~27 MiB RAM on Wayland without flicker, falling back automatically to SDL2 on X11.
+- **Direct Wayland SHM + SIMD Compositor (with X11 SDL2 Fallback):** Renders directly through `EscMark.Wayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `wl_surface.frame` VSync pacing, and a hardware SIMD 2D compositor) for ~20 ms cold startup and ~27 MiB RAM on Wayland without flicker, falling back automatically to SDL2 on X11.
 - **Native Ahead-of-Time HTML Preview:** Renders common GitHub and Markdown HTML natively with zero browser engine and zero reflection, including `<div align="center">`, `<picture>` with dark/light `<source media="(prefers-color-scheme: ...)">` logo switching, `<img>` with `width`/`height`, clickable remote badge pills (`<a href><img alt></a>`), `<details>`/`<summary>`, `<table>`, headings, lists, blockquotes, `<hr>`, `<br>`, hidden `<!-- -->` comments, and inline `<strong>`, `<em>`, `<code>`, `<kbd>`, `<del>`, `<u>`, `<mark>`, `<sup>`, and `<sub>`.
 - **Bidirectional Scroll and Selection Sync:** Scrolling in either pane keeps the opposite pane aligned with proportional viewport anchoring (toggleable), and clicking, moving the caret, or selecting text in Editor or Preview highlights and reveals the matching text live in the opposite pane.
 - **Clean Content-Only Selection and Copy:** Dragging inside wrapped table cells stays scoped to the active cell; dragging across multiple cells or rows highlights only cell text and copies clean tab-separated values without box-drawing borders. Preview decorative chrome (code block frames, blockquote bars, horizontal rules, list bullets, task checkboxes, and alignment padding) is never highlighted or copied.
@@ -72,7 +72,7 @@ Measured on Linux x64 (Ubuntu 26.04, AMD Ryzen Threadripper PRO 5955WX, `.NET 11
 
 ### Application Footprint and Startup
 
-Measured end-to-end from process launch through window creation, compositor configure, FreeType font loading, document parsing, layout, and first presented frame (`escmark <file> --no-settings --size 1440x900 --style islands --theme rider-dark --benchmark-first-frame`), median of 5 runs on a live Wayland desktop comparing the default direct Wayland SHM + SIMD backend (`LiteWayland`) against the SDL2 fallback (`--backend sdl2`):
+Measured end-to-end from process launch through window creation, compositor configure, FreeType font loading, document parsing, layout, and first presented frame (`escmark <file> --no-settings --size 1440x900 --style islands --theme rider-dark --benchmark-first-frame`), median of 5 runs on a live Wayland desktop comparing the default direct Wayland SHM + SIMD backend (`EscMark.Wayland`) against the SDL2 fallback (`--backend sdl2`):
 
 | Workload | Wayland Direct (`--backend wayland`) | SDL2 Fallback (`--backend sdl2`) | Peak RSS (Wayland Direct / SDL2) |
 | --- | ---: | ---: | ---: |
@@ -81,7 +81,7 @@ Measured end-to-end from process launch through window creation, compositor conf
 | Large Markdown file (260 KB, 6,048 lines) | 28.6 ms (min 25.9 ms) | 91.4 ms (min 86.6 ms) | 36.7 MiB / 101.4 MiB |
 | Very large Markdown file (1.0 MB, 24,195 lines) | 48.2 ms (min 43.8 ms) | 98.6 ms (min 96.5 ms) | 62.0 MiB / 127.4 MiB |
 
-On Wayland desktops, EscMark bypasses SDL2 and Mesa OpenGL by talking directly to `libwayland-client`, `xdg-shell`, `wp_fractional_scale_v1`, `wp_viewporter`, `libxkbcommon`, and multi-buffered `wl_shm` with `wl_surface.frame` VSync pacing via the reusable `LiteWayland` library, cutting interactive startup latency by 2x-5x and peak RSS by 51%-71%. On X11 sessions (or with `--backend sdl2`), EscMark falls back automatically to SDL2. On warm starts, font paths are cached in `~/.cache/escmark/fonts.v1`, and document parsing, syntax highlighting, leading hero-image decoding, and glyph atlas rasterization overlap concurrently with compositor startup.
+On Wayland desktops, EscMark bypasses SDL2 and Mesa OpenGL by talking directly to `libwayland-client`, `xdg-shell`, `wp_fractional_scale_v1`, `wp_viewporter`, `libxkbcommon`, and multi-buffered `wl_shm` with `wl_surface.frame` VSync pacing via `EscMark.Wayland`, cutting interactive startup latency by 2x-5x and peak RSS by 51%-71%. On X11 sessions (or with `--backend sdl2`), EscMark falls back automatically to SDL2. On warm starts, font paths are cached in `~/.cache/escmark/fonts.v1`, and document parsing, syntax highlighting, leading hero-image decoding, and glyph atlas rasterization overlap concurrently with compositor startup.
 
 ### Markdown Engine and Image Decoding
 
@@ -159,19 +159,21 @@ dotnet build -c Release
 
 ## Tech Stack and Architecture
 
-EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown parsing uses a custom zero-allocation, SIMD-accelerated CommonMark and GFM parser with zero NuGet dependencies, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`) with an optional `libwebp.so.7` fast path, and the Linux desktop host renders directly via `LiteWayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `libxkbcommon`, and a hardware SIMD 2D compositor) with automatic SDL2 fallback on X11, plus FreeType and Fontconfig without a browser engine or managed UI toolkit.
+EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown and embedded HTML parsing use custom zero-allocation, SIMD-accelerated parsers with zero NuGet dependencies, local image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`) with an optional `libwebp.so.7` fast path, and the Linux desktop host renders directly via `EscMark.Wayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `libxkbcommon`, and a hardware SIMD 2D compositor) with automatic SDL2 fallback on X11, plus FreeType and Fontconfig without a browser engine or managed UI toolkit.
 
-The solution separates pure Markdown processing, UI-agnostic workbench state, reusable Wayland windowing/rendering, and the Linux desktop host across seven projects with strict inward dependencies:
+The solution separates HTML subset parsing, pure Markdown processing, UI-agnostic workbench state, Wayland windowing/rendering, and the Linux desktop host across nine projects with strict inward dependencies:
 
 | Project | Responsibility | Public Entry Point |
 |---|---|---|
+| `EscMark.Html.Abstractions` | Zero-dependency HTML5 subset fragment node models (`HtmlFragment`, `HtmlNode`, `HtmlTagKind`), block/inline scanning contracts, and entity decoding contracts | `IHtmlParser`, `IHtmlEntityDecoder` |
+| `EscMark.Html` | Ahead-of-time span-based HTML tag lexer, attribute reader, entity decoder, CommonMark HTML block/inline scanners, and fragment tree builder (zero NuGet dependencies) | `HtmlParserFactory` |
 | `EscMark.Markdown.Abstractions` | Pure Markdown contracts, `IMarkdownDocument` aggregate root, `DocumentLayout`, `DocumentHighlight`, blocks, styling, and table models (zero NuGet dependencies) | `IMarkdownDocumentFactory`, `IMarkdownDocument` |
-| `EscMark.Markdown` | Custom SIMD CommonMark/GFM parser, slab-allocated parallel layout strategies, `ILanguageTokenizer` syntax highlighters, O(1) incremental line highlighting, and GFM table formatting (zero NuGet dependencies) | `MarkdownDocumentFactory` |
+| `EscMark.Markdown` | Custom SIMD CommonMark/GFM parser, HTML-to-Markdown projectors, slab-allocated parallel layout strategies, `ILanguageTokenizer` syntax highlighters, O(1) incremental line highlighting, and GFM table formatting (zero NuGet dependencies) | `MarkdownDocumentFactory` |
 | `EscMark.Workbench.Abstractions` | Host-facing workbench contracts, scoped `WorkbenchCommand` unions, `InputEvent`/`HostEffect`, settings/theme ports, and 9 read-only `I*View` pane contracts | `IWorkbenchFactory`, `IWorkbench` |
 | `EscMark.Workbench` | Domain aggregates (`Workspace`, `OpenDocument`, `EditorPane`, `PreviewPane`, `FindBar`, `DialogOverlay`, `WorkbenchChrome`, `WorkbenchAppearance`, `WorkspaceLayout`), command handlers, and keyboard/pointer routers | `WorkbenchFactory` |
-| `LiteWayland.Abstractions` | Reusable, EscMark-independent Wayland/2D surface contracts (`IWindowSurfaceFactory`, `IWindowSurface`, `ISurfaceCanvas`, `WindowEvent`, `WindowOptions`) with zero NuGet dependencies | `IWindowSurfaceFactory`, `IWindowSurface`, `ISurfaceCanvas` |
-| `LiteWayland` | Reusable Native AOT direct `libwayland-client` + `xdg-shell` + `wl_shm` + `libxkbcommon` host and SIMD BGRA8888 2D software compositor (zero NuGet dependencies) | `WaylandSurfaceFactory` |
-| `EscMark.Linux` | Native AOT Linux desktop host composing `LiteWayland` (Wayland SHM and headless offscreen) and SDL2 (X11 fallback) behind `IRenderTarget`, with FreeType, Fontconfig, pure-C# SIMD image codecs, `ISurfaceStyle` strategies, and KDE Konsole theme discovery | `Program` |
+| `EscMark.Wayland.Abstractions` | EscMark-independent Wayland/2D surface contracts (`IWindowSurfaceFactory`, `IWindowSurface`, `ISurfaceCanvas`, `IWindowHitTestClassifier`, `WindowEvent`, `WindowOptions`) with zero NuGet dependencies | `IWindowSurfaceFactory`, `IWindowSurface`, `ISurfaceCanvas` |
+| `EscMark.Wayland` | Native AOT direct `libwayland-client` + `xdg-shell` + `wl_shm` + `libxkbcommon` host and SIMD BGRA8888 2D software compositor (zero NuGet dependencies, zero EscMark references) | `WaylandSurfaceFactory` |
+| `EscMark.Linux` | Native AOT Linux desktop host composing `EscMark.Html`, `EscMark.Markdown`, `EscMark.Workbench`, `EscMark.Wayland` (Wayland SHM and headless offscreen), and SDL2 (X11 fallback) behind `IRenderTarget`, with FreeType, Fontconfig, pure-C# SIMD image codecs, `ISurfaceStyle` strategies, and KDE Konsole theme discovery | `Program` |
 
 ## CLI Usage
 

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>EscMark.Wayland</RootNamespace>
+    <AssemblyName>EscMark.Wayland</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>Direct libwayland-client, xdg-shell, libxkbcommon, and SIMD wl_shm 2D software compositor for Native AOT Linux .NET applications.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EscMark.Wayland.Abstractions\EscMark.Wayland.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

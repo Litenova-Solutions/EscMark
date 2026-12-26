@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>EscMark.Wayland.Abstractions</RootNamespace>
+    <AssemblyName>EscMark.Wayland.Abstractions</AssemblyName>
+    <Description>OS-agnostic and Wayland-first 2D pixel surface and windowing contracts for Native AOT .NET applications.</Description>
+  </PropertyGroup>
+</Project>

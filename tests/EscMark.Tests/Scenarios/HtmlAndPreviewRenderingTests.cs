@@ -1,3 +1,4 @@
+using EscMark.Html;
 using EscMark.Markdown;
 using EscMark.Markdown.Abstractions;
 using EscMark.Markdown.Abstractions.Layout;
@@ -12,7 +13,7 @@ namespace EscMark.Tests.Scenarios;
 [Trait("Category", "Functional")]
 public sealed class HtmlAndPreviewRenderingTests
 {
-    private readonly IMarkdownDocumentFactory _factory = MarkdownDocumentFactory.CreateDefault();
+    private readonly IMarkdownDocumentFactory _factory = MarkdownDocumentFactory.CreateDefault(HtmlParserFactory.CreateDefault());
 
     [Fact]
     public void ReadmeHtmlHeaderRendersCenteredDarkLightLogoBadgesAndDetailsNatively()
@@ -50,6 +51,10 @@ public sealed class HtmlAndPreviewRenderingTests
         Assert.Contains("Fast, native Markdown viewer and editor built with C# Native AOT.", allPlain, StringComparison.Ordinal);
         Assert.Contains("Manual APT setup (Deb822)", allPlain, StringComparison.Ordinal);
         Assert.Contains(doc.Links, static l => l.Url.Contains("github.com/Litenova-Solutions/EscMark", StringComparison.Ordinal));
+
+        // Verify HTML paragraphs retain their exact source line numbers for the preview gutter.
+        StyledLine taglineLine = Assert.Single(layout.Lines, static l => l.ExtractPlainText().Contains("Fast, native Markdown viewer", StringComparison.Ordinal));
+        Assert.Equal(8, taglineLine.SourceLineNumber);
 
         // Verify workbench resolves dark vs light image bounds cleanly for both themes.
         using var darkSession = new WorkbenchTestSession(RepoPaths.ReadmePath, ViewMode.Preview, showFileTree: false, widthPx: 1440, heightPx: 900, theme: "rider-dark");

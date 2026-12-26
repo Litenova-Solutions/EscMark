@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using EscMark.Html;
 using EscMark.Markdown;
 using EscMark.Markdown.Abstractions;
 using EscMark.Markdown.Abstractions.Layout;
@@ -29,7 +30,7 @@ public sealed class EngineAndStartupBenchmarkTests
         string ksText = File.ReadAllText(RepoPaths.KitchenSinkPath);
         int repeatCount = Math.Max(1, (int)Math.Ceiling(1_048_576.0 / (ksText.Length + 2)));
         string doc1m = string.Concat(Enumerable.Repeat(ksText + "\n\n", repeatCount));
-        IMarkdownDocumentFactory factory = MarkdownDocumentFactory.CreateDefault();
+        IMarkdownDocumentFactory factory = MarkdownDocumentFactory.CreateDefault(HtmlParserFactory.CreateDefault());
 
         (double parseMed, double parseP95) = MeasureMs(warmup: 2, iters: 8, () =>
         {

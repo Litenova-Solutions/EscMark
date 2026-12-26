@@ -1,6 +1,7 @@
-using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using EscMark.Html.Abstractions;
+using EscMark.Html.Abstractions.Scanning;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Markdown.Parsing.Html;
@@ -15,34 +16,24 @@ namespace EscMark.Markdown.Parsing;
 /// </summary>
 internal sealed class MarkdownBlockScanner
 {
-    private static readonly FrozenSet<string> HtmlBlockTags =
-        new[]
-        {
-            "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption", "center", "col",
-            "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure",
-            "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr",
-            "html", "iframe", "img", "legend", "li", "link", "main", "menu", "menuitem", "nav", "noframes", "ol",
-            "optgroup", "option", "p", "param", "picture", "pre", "script", "search", "section", "style",
-            "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "track", "ul", "br",
-        }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> HtmlBlockTagLookup =
-        HtmlBlockTags.GetAlternateLookup<ReadOnlySpan<char>>();
-
     private readonly string _source;
     private readonly ReadOnlyMemory<char> _sourceMem;
     private readonly MarkdownInlineParser _inlines;
+    private readonly IHtmlParser _htmlParser;
+    private readonly HtmlInlineStyleMapper _htmlStyles;
     private readonly SpanSlabArena _arena;
     private readonly HashSet<int>? _refDefLines;
     private readonly List<MarkdownBlock> _blocks;
     private readonly List<CodeBlockJob> _codeJobs;
-    private readonly HtmlBlockParser _htmlParser;
+    private readonly HtmlBlockProjector _htmlProjector;
     private readonly List<(int Start, int Length)> _scratchSlices = new(32);
     private readonly List<ListLevel> _listStack = new(8);
 
     public MarkdownBlockScanner(
         string source,
         MarkdownInlineParser inlines,
+        IHtmlParser htmlParser,
+        HtmlInlineStyleMapper htmlStyles,
         SpanSlabArena arena,
         HashSet<int>? refDefLines,
         List<MarkdownBlock> blocks,
@@ -51,11 +42,13 @@ internal sealed class MarkdownBlockScanner
         _source = source;
         _sourceMem = source.AsMemory();
         _inlines = inlines;
+        _htmlParser = htmlParser;
+        _htmlStyles = htmlStyles;
         _arena = arena;
         _refDefLines = refDefLines;
         _blocks = blocks;
         _codeJobs = codeJobs;
-        _htmlParser = new HtmlBlockParser(_sourceMem, _inlines, _arena, _blocks);
+        _htmlProjector = new HtmlBlockProjector(_htmlParser, _htmlStyles, _sourceMem, _inlines, _arena, _blocks);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -148,11 +141,11 @@ internal sealed class MarkdownBlockScanner
             }
 
             // 4. HTML block
-            if (leadingSpaces <= 3 && TryDetectHtmlBlock(trimmedStart, out HtmlBlockEndKind htmlEndKind))
+            if (leadingSpaces <= 3 && _htmlParser.BlockScanner.TryDetectBlockStart(trimmedStart, out HtmlBlockBoundary htmlBoundary))
             {
                 _listStack.Clear();
                 EnsureBlockSpacing(bqDepth, raw.Start);
-                i = ParseHtmlBlock(src, lines, i, count, bqDepth, htmlEndKind);
+                i = ParseHtmlBlock(src, lines, i, count, bqDepth, htmlBoundary);
                 continue;
             }
 
@@ -332,13 +325,13 @@ internal sealed class MarkdownBlockScanner
         int startLine,
         int endLimit,
         int bqDepth,
-        HtmlBlockEndKind endKind)
+        HtmlBlockBoundary boundary)
     {
         int i = startLine;
         int count = endLimit;
         StripBlockquotePrefix(src, lines[startLine].Start, lines[startLine].Length, out _, out int firstCs, out int firstCl);
-        ReadOnlySpan<char> firstTrimmed = src.Slice(firstCs, firstCl).TrimStart();
-        bool trackContainer = HtmlTagScanner.IsMultiLineContainerTag(firstTrimmed, out string containerTag);
+        bool trackContainer = boundary.MultiLineContainerTag is not null;
+        ReadOnlySpan<char> containerTag = trackContainer ? boundary.MultiLineContainerTag.AsSpan() : ReadOnlySpan<char>.Empty;
 
         int containerDepth = 0;
         int blockStartOffset = firstCs;
@@ -355,7 +348,7 @@ internal sealed class MarkdownBlockScanner
             }
 
             ReadOnlySpan<char> content = src.Slice(cs, cl);
-            if (!trackContainer && endKind == HtmlBlockEndKind.BlankLine && i > startLine && content.IsWhiteSpace())
+            if (!trackContainer && boundary.EndKind == HtmlBlockEndKind.BlankLine && i > startLine && content.IsWhiteSpace())
             {
                 break;
             }
@@ -364,7 +357,7 @@ internal sealed class MarkdownBlockScanner
 
             if (trackContainer)
             {
-                UpdateContainerTagDepth(content, containerTag.AsSpan(), ref containerDepth);
+                containerDepth = _htmlParser.BlockScanner.UpdateContainerDepth(content, containerTag, containerDepth);
                 i++;
                 if (containerDepth <= 0)
                 {
@@ -375,7 +368,7 @@ internal sealed class MarkdownBlockScanner
             }
 
             i++;
-            if (IsHtmlBlockEndLine(content, endKind))
+            if (_htmlParser.BlockScanner.IsBlockEndLine(content, boundary.EndKind))
             {
                 break;
             }
@@ -383,7 +376,7 @@ internal sealed class MarkdownBlockScanner
 
         if (bqDepth == 0)
         {
-            _htmlParser.ParseBlock(blockStartOffset, Math.Max(0, blockEndOffset - blockStartOffset), bqDepth, startLine + 1);
+            _htmlProjector.ProjectBlock(blockStartOffset, Math.Max(0, blockEndOffset - blockStartOffset), bqDepth, startLine + 1);
         }
         else
         {
@@ -400,45 +393,11 @@ internal sealed class MarkdownBlockScanner
             }
 
             string joined = sb.ToString();
-            var bqParser = new HtmlBlockParser(joined.AsMemory(), _inlines, _arena, _blocks);
-            bqParser.ParseBlock(0, joined.Length, bqDepth, startLine + 1);
+            var bqProjector = new HtmlBlockProjector(_htmlParser, _htmlStyles, joined.AsMemory(), _inlines, _arena, _blocks);
+            bqProjector.ProjectBlock(0, joined.Length, bqDepth, startLine + 1);
         }
 
         return i;
-    }
-
-    private static void UpdateContainerTagDepth(ReadOnlySpan<char> line, ReadOnlySpan<char> tagName, ref int depth)
-    {
-        int pos = 0;
-        while (pos < line.Length)
-        {
-            int rel = line[pos..].IndexOf('<');
-            if (rel < 0)
-            {
-                break;
-            }
-
-            pos += rel;
-            if (!HtmlTagScanner.TryReadTag(line, pos, out HtmlTagScanner.HtmlTagToken tok, out int next))
-            {
-                pos++;
-                continue;
-            }
-
-            if (tok.Name.Equals(tagName, StringComparison.OrdinalIgnoreCase))
-            {
-                if (tok.Kind == HtmlTagScanner.TagKind.Open)
-                {
-                    depth++;
-                }
-                else if (tok.Kind == HtmlTagScanner.TagKind.Close)
-                {
-                    depth--;
-                }
-            }
-
-            pos = next;
-        }
     }
 
     private int ParseTableBlock(
@@ -774,11 +733,11 @@ internal sealed class MarkdownBlockScanner
         {
             int closeB = MarkdownInlineParser.FindMatchingBracket(trimmed, 2, trimmed.Length);
             if (closeB >= 2 && closeB + 1 < trimmed.Length && trimmed[closeB + 1] == '('
-                && MarkdownInlineParser.TryParseInlineDestination(trimmed, closeB + 1, trimmed.Length, out string imgUrl, out int after)
+                && _inlines.TryParseInlineDestination(trimmed, closeB + 1, trimmed.Length, out string imgUrl, out int after)
                 && after == trimmed.Length
                 && imgUrl.Length > 0)
             {
-                string alt = MarkdownInlineParser.ExtractPlainLabel(trimmed.Slice(2, closeB - 2));
+                string alt = _inlines.ExtractPlainLabel(trimmed.Slice(2, closeB - 2));
                 imageBlock = new MarkdownBlock.Image
                 {
                     Source = imgUrl,
@@ -803,7 +762,7 @@ internal sealed class MarkdownBlockScanner
                 return false;
             }
 
-            if (!MarkdownInlineParser.TryParseInlineDestination(trimmed, outerClose + 1, trimmed.Length, out string outerUrl, out int outerAfter)
+            if (!_inlines.TryParseInlineDestination(trimmed, outerClose + 1, trimmed.Length, out string outerUrl, out int outerAfter)
                 || outerAfter != trimmed.Length)
             {
                 return false;
@@ -821,14 +780,14 @@ internal sealed class MarkdownBlockScanner
                 return false;
             }
 
-            if (!MarkdownInlineParser.TryParseInlineDestination(inner, innerClose + 1, inner.Length, out string imgUrl, out int innerAfter)
+            if (!_inlines.TryParseInlineDestination(inner, innerClose + 1, inner.Length, out string imgUrl, out int innerAfter)
                 || innerAfter != inner.Length
                 || imgUrl.Length == 0)
             {
                 return false;
             }
 
-            string alt = MarkdownInlineParser.ExtractPlainLabel(inner.Slice(2, innerClose - 2));
+            string alt = _inlines.ExtractPlainLabel(inner.Slice(2, innerClose - 2));
             string? linkTarget = outerUrl.Length > 0 ? outerUrl : null;
             if (linkTarget is not null)
             {
@@ -897,7 +856,7 @@ internal sealed class MarkdownBlockScanner
             return true;
         }
 
-        if (lead <= 3 && (IsThematicBreak(trimmed) || TryMatchAtxHeading(trimmed, out _, out _, out _) || TryDetectHtmlBlock(trimmed, out _)))
+        if (lead <= 3 && (IsThematicBreak(trimmed) || TryMatchAtxHeading(trimmed, out _, out _, out _) || _htmlParser.BlockScanner.TryDetectBlockStart(trimmed, out _)))
         {
             return true;
         }
@@ -1252,76 +1211,6 @@ internal sealed class MarkdownBlockScanner
         return nextBq == expectedBqDepth && GfmTableSyntax.IsDelimiterRow(src.Slice(cs, cl));
     }
 
-    private static bool TryDetectHtmlBlock(ReadOnlySpan<char> trimmed, out HtmlBlockEndKind endKind)
-    {
-        endKind = HtmlBlockEndKind.BlankLine;
-        if (trimmed.Length < 2 || trimmed[0] != '<')
-        {
-            return false;
-        }
-
-        if (trimmed.StartsWith("<!--", StringComparison.Ordinal))
-        {
-            endKind = HtmlBlockEndKind.CommentClose;
-            return true;
-        }
-
-        if (trimmed.StartsWith("<?", StringComparison.Ordinal))
-        {
-            endKind = HtmlBlockEndKind.ProcessingClose;
-            return true;
-        }
-
-        if (trimmed.StartsWith("<![CDATA[", StringComparison.Ordinal))
-        {
-            endKind = HtmlBlockEndKind.CDataClose;
-            return true;
-        }
-
-        if (trimmed.Length >= 3 && trimmed[1] == '!' && char.IsAsciiLetter(trimmed[2]))
-        {
-            endKind = HtmlBlockEndKind.AngleClose;
-            return true;
-        }
-
-        int tagStart = trimmed[1] == '/' ? 2 : 1;
-        if (tagStart >= trimmed.Length || !char.IsAsciiLetter(trimmed[tagStart]))
-        {
-            return false;
-        }
-
-        int tagEnd = tagStart;
-        while (tagEnd < trimmed.Length && (char.IsAsciiLetterOrDigit(trimmed[tagEnd]) || trimmed[tagEnd] == '-'))
-        {
-            tagEnd++;
-        }
-
-        bool validDelimiter = tagEnd == trimmed.Length
-            || trimmed[tagEnd] is ' ' or '\t' or '>' or '/';
-        if (!validDelimiter)
-        {
-            return false;
-        }
-
-        ReadOnlySpan<char> tagName = trimmed[tagStart..tagEnd];
-        if (HtmlBlockTagLookup.Contains(tagName))
-        {
-            endKind = HtmlBlockEndKind.BlankLine;
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsHtmlBlockEndLine(ReadOnlySpan<char> content, HtmlBlockEndKind endKind) => endKind switch
-    {
-        HtmlBlockEndKind.CommentClose => content.Contains("-->", StringComparison.Ordinal),
-        HtmlBlockEndKind.ProcessingClose => content.Contains("?>", StringComparison.Ordinal),
-        HtmlBlockEndKind.CDataClose => content.Contains("]]>", StringComparison.Ordinal),
-        HtmlBlockEndKind.AngleClose => content.Contains('>'),
-        _ => false,
-    };
-
     private static readonly string[] CachedSpaces = CreateSpaceTable();
 
     private static string[] CreateSpaceTable()
@@ -1348,15 +1237,6 @@ internal sealed class MarkdownBlockScanner
         bool IsOrdered,
         int NextOrdinal,
         int ItemCount);
-
-    private enum HtmlBlockEndKind : byte
-    {
-        BlankLine = 0,
-        CommentClose = 1,
-        ProcessingClose = 2,
-        CDataClose = 3,
-        AngleClose = 4,
-    }
 
     internal readonly record struct CodeBlockJob(
         int BlockIndex,

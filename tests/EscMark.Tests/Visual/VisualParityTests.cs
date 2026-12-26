@@ -71,7 +71,7 @@ public sealed class VisualParityTests
 
     [Theory]
     [MemberData(nameof(CrossBackendScenarios))]
-    public void Sdl2BackendMatchesLiteWaylandGoldensWithinRoundingTolerance(string scenarioName, string targetFile, string[] extraArgs)
+    public void Sdl2BackendMatchesWaylandGoldensWithinRoundingTolerance(string scenarioName, string targetFile, string[] extraArgs)
     {
         string? binaryPath = RepoPaths.FindPublishedBinary();
         Assert.True(binaryPath is not null, "Published escmark binary not found.");
