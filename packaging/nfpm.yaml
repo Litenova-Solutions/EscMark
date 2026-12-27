@@ -4,7 +4,7 @@ platform: "linux"
 version: "${ESCMARK_VERSION}"
 section: "editors"
 priority: "optional"
-maintainer: "LiteNova Solutions <support@litenova.dev>"
+maintainer: "LiteNova Solutions <info@litenova.solutions>"
 description: |
   Fast Native AOT Markdown viewer and editor.
   EscMark pairs live side-by-side editing with full-width Preview rendering,
