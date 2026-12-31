@@ -1,5 +1,7 @@
 using EscMark.Html.Abstractions.Nodes;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
+using EscMark.Markdown.Parsing.Extensions;
 using EscMark.Markdown.Styling;
 
 namespace EscMark.Markdown.Parsing.Html;
@@ -25,7 +27,7 @@ internal sealed class HtmlMediaProjector
         int sourceOffset,
         int bqDepth,
         int? sourceLine,
-        bool centered,
+        TextAlignment alignment,
         string? linkTarget)
     {
         string? darkSource = null;
@@ -34,6 +36,7 @@ internal sealed class HtmlMediaProjector
         string altText = string.Empty;
         int? prefW = null;
         int? prefH = null;
+        int? widthPct = null;
 
         for (int i = 0; i < picture.Children.Count; i++)
         {
@@ -81,6 +84,10 @@ internal sealed class HtmlMediaProjector
                 {
                     prefW = w;
                 }
+                else if (_attributes.TryGetPercentDimension(child.Attributes, "width", out int wp))
+                {
+                    widthPct = wp;
+                }
 
                 if (_attributes.TryGetPixelDimension(child.Attributes, "height", out int h))
                 {
@@ -104,7 +111,10 @@ internal sealed class HtmlMediaProjector
             LinkTarget = linkTarget,
             PreferredWidthPx = prefW,
             PreferredHeightPx = prefH,
-            Centered = centered,
+            WidthPercent = widthPct,
+            ThemeVisibility = ImageSourceClassifier.Classify(resolved),
+            Centered = alignment == TextAlignment.Center,
+            Alignment = alignment,
             BlockquoteDepth = bqDepth,
             SourceOffset = sourceOffset,
             SourceLine = sourceLine,
@@ -116,7 +126,7 @@ internal sealed class HtmlMediaProjector
         int sourceOffset,
         int bqDepth,
         int? sourceLine,
-        bool centered,
+        TextAlignment alignment,
         string? linkTarget,
         bool hasInlineContent)
     {
@@ -133,8 +143,9 @@ internal sealed class HtmlMediaProjector
 
         _attributes.TryGet(image.Attributes, "alt", out string alt);
         int? prefW = _attributes.TryGetPixelDimension(image.Attributes, "width", out int w) ? w : null;
+        int? widthPct = _attributes.TryGetPercentDimension(image.Attributes, "width", out int wp) ? wp : null;
         int? prefH = _attributes.TryGetPixelDimension(image.Attributes, "height", out int h) ? h : null;
-        bool imgCentered = centered || _attributes.IsAlignCenter(image.Attributes);
+        TextAlignment imgAlign = _attributes.ParseTextAlignment(image.Attributes, alignment);
 
         return new MarkdownBlock.Image
         {
@@ -143,7 +154,10 @@ internal sealed class HtmlMediaProjector
             LinkTarget = linkTarget,
             PreferredWidthPx = prefW,
             PreferredHeightPx = prefH,
-            Centered = imgCentered,
+            WidthPercent = widthPct,
+            ThemeVisibility = ImageSourceClassifier.Classify(trimmedSrc),
+            Centered = imgAlign == TextAlignment.Center,
+            Alignment = imgAlign,
             BlockquoteDepth = bqDepth,
             SourceOffset = sourceOffset,
             SourceLine = sourceLine,
@@ -294,7 +308,12 @@ internal sealed class HtmlMediaProjector
         };
     }
 
-    private bool TryBuildStripItem(HtmlNode.Element image, int sourceOffset, string? linkTarget, out ImageStripItem? item)
+    internal bool TryBuildStripItem(
+        HtmlNode.Element image,
+        int sourceOffset,
+        string? linkTarget,
+        out ImageStripItem? item,
+        int? inheritedWidthPercent = null)
     {
         item = null;
         if (!_attributes.TryGet(image.Attributes, "src", out string src) || string.IsNullOrWhiteSpace(src))
@@ -302,16 +321,20 @@ internal sealed class HtmlMediaProjector
             return false;
         }
 
+        string trimmedSrc = src.Trim();
         _attributes.TryGet(image.Attributes, "alt", out string alt);
         int? prefW = _attributes.TryGetPixelDimension(image.Attributes, "width", out int w) ? w : null;
+        int? widthPct = _attributes.TryGetPercentDimension(image.Attributes, "width", out int wp) ? wp : inheritedWidthPercent;
         int? prefH = _attributes.TryGetPixelDimension(image.Attributes, "height", out int h) ? h : null;
         item = new ImageStripItem
         {
-            Source = src.Trim(),
+            Source = trimmedSrc,
             AltText = alt.Trim(),
             LinkTarget = linkTarget,
             PreferredWidthPx = prefW,
             PreferredHeightPx = prefH,
+            WidthPercent = widthPct,
+            ThemeVisibility = ImageSourceClassifier.Classify(trimmedSrc),
             SourceOffset = sourceOffset,
         };
         return true;
@@ -325,19 +348,22 @@ internal sealed class HtmlMediaProjector
         SpanSlabArena arena,
         ref int mark,
         ref bool hasInlineContent,
-        ref int inlineFirstOffset)
+        ref int inlineFirstOffset,
+        List<InlineImageEntry>? inlineImages = null)
     {
         _attributes.TryGet(image.Attributes, "alt", out string alt);
         _attributes.TryGet(image.Attributes, "src", out string src);
-        string label = !string.IsNullOrWhiteSpace(alt)
-            ? alt.Trim()
+        string trimmedSrc = src.Trim();
+        string trimmedAlt = alt.Trim();
+        string label = !string.IsNullOrWhiteSpace(trimmedAlt)
+            ? trimmedAlt
             : !string.IsNullOrWhiteSpace(linkTarget)
                 ? UrlHumanizer.Humanize(linkTarget)
-                : !string.IsNullOrWhiteSpace(src)
-                    ? UrlHumanizer.Humanize(src)
+                : !string.IsNullOrWhiteSpace(trimmedSrc)
+                    ? UrlHumanizer.Humanize(trimmedSrc)
                     : string.Empty;
 
-        if (string.IsNullOrEmpty(label))
+        if (string.IsNullOrEmpty(label) && string.IsNullOrEmpty(trimmedSrc))
         {
             return;
         }
@@ -347,19 +373,30 @@ internal sealed class HtmlMediaProjector
             inlineFirstOffset = sourceOffset;
             hasInlineContent = true;
         }
-        else
-        {
-            arena.Add(new StyledSpan("  ", MarkdownStyles.NonSelectablePadding), ref mark);
-        }
 
         string? target = !string.IsNullOrWhiteSpace(linkTarget)
             ? linkTarget
-            : !string.IsNullOrWhiteSpace(src) ? src.Trim() : null;
-        if (target is not null)
+            : !string.IsNullOrWhiteSpace(trimmedSrc) ? trimmedSrc : null;
+        if (target is not null && label.Length > 0)
         {
             inlines.RegisterLink(label, target);
         }
 
-        arena.Add(new StyledSpan($" {label} ", _styles.BadgePillStyle, target, new SourceRange(sourceOffset, 1)), ref mark);
+        int? prefW = _attributes.TryGetPixelDimension(image.Attributes, "width", out int w) ? w : null;
+        int? prefH = _attributes.TryGetPixelDimension(image.Attributes, "height", out int h) ? h : null;
+        int? widthPct = _attributes.TryGetPercentDimension(image.Attributes, "width", out int wp) ? wp : null;
+
+        MarkdownInlineParser.EmitInlineImageSpan(
+            trimmedSrc,
+            trimmedAlt.Length > 0 ? trimmedAlt : label,
+            target,
+            prefW,
+            prefH,
+            widthPct,
+            sourceOffset,
+            sourceLength: 1,
+            arena,
+            ref mark,
+            inlineImages);
     }
 }

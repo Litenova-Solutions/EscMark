@@ -166,4 +166,16 @@ public enum HtmlTagKind : byte
 
     /// <summary>Fallback noscript element (<c>&lt;noscript&gt;</c>).</summary>
     Noscript,
+
+    /// <summary>Description list container (<c>&lt;dl&gt;</c>).</summary>
+    Dl,
+
+    /// <summary>Description term (<c>&lt;dt&gt;</c>).</summary>
+    Dt,
+
+    /// <summary>Description details (<c>&lt;dd&gt;</c>).</summary>
+    Dd,
+
+    /// <summary>Table caption (<c>&lt;caption&gt;</c>).</summary>
+    Caption,
 }

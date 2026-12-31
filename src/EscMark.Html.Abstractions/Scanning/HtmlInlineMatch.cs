@@ -11,10 +11,12 @@ namespace EscMark.Html.Abstractions.Scanning;
 /// <param name="InnerLength">Length of the inner content for <see cref="HtmlInlineMatchKind.PairedTag"/>, or 0 otherwise.</param>
 /// <param name="NextPosition">Character index immediately after the matched construct.</param>
 /// <param name="Href">Trimmed <c>href</c> attribute value when matching an anchor (<c>&lt;a&gt;</c>) tag, or <see langword="null"/>.</param>
+/// <param name="Image">Parsed image data when <see cref="Kind"/> is <see cref="HtmlInlineMatchKind.InlineImage"/>, or <see langword="null"/>.</param>
 public readonly record struct HtmlInlineMatch(
     HtmlInlineMatchKind Kind,
     HtmlTagKind TagKind,
     int InnerStart,
     int InnerLength,
     int NextPosition,
-    string? Href);
+    string? Href,
+    HtmlInlineImageData? Image = null);

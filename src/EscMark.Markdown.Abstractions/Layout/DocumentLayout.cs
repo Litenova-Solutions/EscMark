@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 
 namespace EscMark.Markdown.Abstractions.Layout;
 
@@ -68,6 +69,59 @@ public sealed class DocumentLayout
     /// Horizontal flowing badge and inline image strip regions located within <see cref="Lines"/>.
     /// </summary>
     public IReadOnlyList<ImageStripRegion> ImageStrips { get; init; } = [];
+
+    /// <summary>
+    /// Inline image and linked badge regions embedded inside headings, paragraphs, list items, and table cells.
+    /// </summary>
+    public IReadOnlyList<InlineImageRegion> InlineImages { get; init; } = [];
+
+    /// <summary>
+    /// Diagram and display math regions located within <see cref="Lines"/>.
+    /// </summary>
+    public IReadOnlyList<DiagramRegion> Diagrams { get; init; } = [];
+
+    /// <summary>
+    /// Collapsible HTML <c>&lt;details&gt;</c> sections located within <see cref="Lines"/>.
+    /// </summary>
+    public IReadOnlyList<DetailsRegion> DetailsSections { get; init; } = [];
+
+    /// <summary>
+    /// GitHub-style blockquote alert regions located within <see cref="Lines"/>.
+    /// </summary>
+    public IReadOnlyList<CalloutRegion> Callouts { get; init; } = [];
+
+    /// <summary>
+    /// Interactive GFM task list checkbox regions located within <see cref="Lines"/>.
+    /// </summary>
+    public IReadOnlyList<TaskCheckboxRegion> TaskCheckboxes { get; init; } = [];
+
+    /// <summary>
+    /// Document heading outline entries with level, plain title, visual line index, source line, and anchor slug.
+    /// </summary>
+    public IReadOnlyList<DocumentHeading> Headings { get; init; } = [];
+
+    /// <summary>
+    /// Finds the diagram region with the specified <paramref name="id"/>, or <see langword="null"/> if not present.
+    /// </summary>
+    /// <param name="id">Typed diagram identifier to look up.</param>
+    /// <returns>The matching <see cref="DiagramRegion"/>, or <see langword="null"/>.</returns>
+    public DiagramRegion? FindDiagram(DiagramId id)
+    {
+        if ((uint)id.Value < (uint)Diagrams.Count && Diagrams[id.Value].Id == id)
+        {
+            return Diagrams[id.Value];
+        }
+
+        for (int i = 0; i < Diagrams.Count; i++)
+        {
+            if (Diagrams[i].Id == id)
+            {
+                return Diagrams[i];
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Finds the code block region with the specified <paramref name="id"/>, or <see langword="null"/> if not present.

@@ -1,6 +1,8 @@
 using EscMark.Markdown.Abstractions.Layout;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
 using EscMark.Markdown.Abstractions.Styling;
+using EscMark.Markdown.Layout.Blocks;
 using EscMark.Markdown.Styling;
 
 namespace EscMark.Markdown.Layout.Tables;
@@ -88,6 +90,7 @@ internal sealed class TableBlockLayout : IBlockLayout
             }
         }
 
+        int startLineIdx = output.Count;
         for (int sub = 0; sub < rowHeight; sub++)
         {
             ReadOnlyMemory<StyledSpan> lineSpans = BuildSubRowSpans(
@@ -104,6 +107,23 @@ internal sealed class TableBlockLayout : IBlockLayout
                 ? src + (rowIndex == 0 ? 0 : rowIndex + 1)
                 : null;
             output.Add(new StyledLine(lineSpans, table.SourceOffset, headingLevel: 0, sourceLineNumber: rowSourceLine));
+        }
+
+        // Collect inline image regions from cells in this row.
+        List<InlineImageEntry>? rowImages = null;
+        for (int c = 0; c < row.Cells.Count; c++)
+        {
+            IReadOnlyList<InlineImageEntry> cellImgs = row.Cells[c].InlineImages;
+            if (cellImgs.Count > 0)
+            {
+                rowImages ??= [];
+                rowImages.AddRange(cellImgs);
+            }
+        }
+
+        if (rowImages is not null)
+        {
+            InlineImageRegionCollector.CollectFromRange(output, startLineIdx, rowImages, context);
         }
     }
 

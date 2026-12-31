@@ -3,6 +3,7 @@ using EscMark.Markdown.Abstractions.Layout;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Syntax;
 using EscMark.Markdown.Abstractions.Tables;
+using EscMark.Markdown.Export;
 using EscMark.Markdown.Layout;
 using EscMark.Markdown.Parsing;
 using EscMark.Markdown.Syntax;
@@ -207,6 +208,9 @@ internal sealed class MarkdownDocument : IMarkdownDocument
 
         return TableFormatResult.Unchanged;
     }
+
+    public string ExportHtml(HtmlExportOptions? options = null)
+        => new MarkdownHtmlExporter().Export(GetParsed().Blocks, options);
 
     public IMarkdownDocument WithLineEdit(
         IReadOnlyList<string> updatedLines,

@@ -1,5 +1,8 @@
 using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
+using EscMark.Markdown.Layout.Blocks;
 
 namespace EscMark.Markdown.Layout;
 
@@ -15,7 +18,8 @@ internal sealed class HeadingBlockLayout : IBlockLayout
             return;
         }
 
-        context.HeadingIndices.Add(output.Count);
+        int startLineIdx = output.Count;
+        context.HeadingIndices.Add(startLineIdx);
 
         int bqCols = heading.BlockquoteDepth * LayoutContext.BlockquoteIndentColumns;
         int wrapWidth = Math.Max(8, context.MaxColumns - bqCols);
@@ -42,6 +46,21 @@ internal sealed class HeadingBlockLayout : IBlockLayout
             bottomRuleOnLastLine: heading.Level is 1 or 2,
             context,
             output,
-            centered: heading.Centered);
+            centered: heading.Centered || heading.Alignment == TextAlignment.Center);
+
+        if (heading.InlineImages.Count > 0)
+        {
+            InlineImageRegionCollector.CollectFromRange(output, startLineIdx, heading.InlineImages, context);
+        }
+
+        string title = string.Concat(heading.Spans.ToArray().Select(static s => s.Text)).Trim();
+        context.Headings.Add(new DocumentHeading
+        {
+            Level = heading.Level,
+            Title = title,
+            VisualLineIndex = startLineIdx,
+            SourceLineNumber = heading.SourceLine,
+            AnchorSlug = HeadingSlugifier.Slugify(title),
+        });
     }
 }

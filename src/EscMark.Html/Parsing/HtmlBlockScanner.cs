@@ -73,6 +73,19 @@ internal sealed class HtmlBlockScanner : IHtmlBlockScanner
         ReadOnlySpan<char> tagName = trimmedLine[tagStart..tagEnd];
         if (!_registry.IsBlockTag(tagName))
         {
+            if (trimmedLine[1] != '/'
+                && tagName.Equals("a", StringComparison.OrdinalIgnoreCase)
+                && _lexer.TryReadTag(trimmedLine, 0, out HtmlTagToken anchorToken, out int afterAnchor)
+                && anchorToken.Kind == HtmlTagTokenKind.Open
+                && IsAnchorBlockContent(trimmedLine[afterAnchor..]))
+            {
+                string? anchorContainer = UpdateContainerDepth(trimmedLine, anchorToken.Name, 0) > 0
+                    ? anchorToken.Name.ToString()
+                    : null;
+                boundary = new HtmlBlockBoundary(HtmlBlockEndKind.BlankLine, anchorContainer);
+                return true;
+            }
+
             return false;
         }
 
@@ -86,6 +99,47 @@ internal sealed class HtmlBlockScanner : IHtmlBlockScanner
 
         boundary = new HtmlBlockBoundary(HtmlBlockEndKind.BlankLine, containerTag);
         return true;
+    }
+
+    private bool IsAnchorBlockContent(ReadOnlySpan<char> rest)
+    {
+        if (rest.Contains("<picture", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        bool sawImage = false;
+        int pos = 0;
+        while (pos < rest.Length)
+        {
+            while (pos < rest.Length && char.IsWhiteSpace(rest[pos]))
+            {
+                pos++;
+            }
+
+            if (pos >= rest.Length)
+            {
+                break;
+            }
+
+            if (rest[pos] != '<' || !_lexer.TryReadTag(rest, pos, out HtmlTagToken innerToken, out int next))
+            {
+                return false;
+            }
+
+            if (innerToken.Name.Equals("img", StringComparison.OrdinalIgnoreCase))
+            {
+                sawImage = true;
+            }
+            else if (!innerToken.Name.Equals("a", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            pos = next;
+        }
+
+        return sawImage;
     }
 
     public bool IsBlockEndLine(ReadOnlySpan<char> line, HtmlBlockEndKind endKind) => endKind switch

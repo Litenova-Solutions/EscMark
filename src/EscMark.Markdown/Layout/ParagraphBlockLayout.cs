@@ -1,5 +1,8 @@
 using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
+using EscMark.Markdown.Layout.Blocks;
 
 namespace EscMark.Markdown.Layout;
 
@@ -23,6 +26,7 @@ internal sealed class ParagraphBlockLayout : IBlockLayout
 
     private static void LayoutStyledText(MarkdownBlock.StyledText block, LayoutContext context, List<StyledLine> output)
     {
+        int startLineIdx = output.Count;
         int bqCols = block.BlockquoteDepth * LayoutContext.BlockquoteIndentColumns;
         int firstLineWidth = Math.Max(8, context.MaxColumns - bqCols);
         int continuationWidth = Math.Max(8, firstLineWidth - block.ListMarkerWidth);
@@ -39,7 +43,26 @@ internal sealed class ParagraphBlockLayout : IBlockLayout
             bottomRuleOnLastLine: false,
             context,
             output,
-            centered: block.Centered);
+            centered: block.Centered || block.Alignment == TextAlignment.Center);
+
+        if (block.InlineImages.Count > 0)
+        {
+            InlineImageRegionCollector.CollectFromRange(output, startLineIdx, block.InlineImages, context);
+        }
+
+        if (block.TaskCheckbox is { } cb)
+        {
+            int startCol = bqCols + cb.MarkerStartColumn;
+            context.TaskCheckboxes.Add(new TaskCheckboxRegion
+            {
+                VisualLineIndex = startLineIdx,
+                StartColumn = startCol,
+                EndColumnExclusive = startCol + 3,
+                SourceLine = cb.SourceLine,
+                BracketContentOffset = cb.BracketContentOffset,
+                IsChecked = cb.IsChecked,
+            });
+        }
     }
 
     private static void LayoutBlankLine(MarkdownBlock.BlankLine block, LayoutContext context, List<StyledLine> output)

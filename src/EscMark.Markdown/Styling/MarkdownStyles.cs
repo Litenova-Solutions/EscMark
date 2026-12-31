@@ -1,3 +1,4 @@
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
 using EscMark.Markdown.Abstractions.Styling;
 
 namespace EscMark.Markdown.Styling;
@@ -33,9 +34,9 @@ internal static class MarkdownStyles
 
     internal static TextStyle ListMarker { get; } = new(ColorSlot.AccentOrange, Flags: TextStyleFlags.Bold | TextStyleFlags.NonSelectable);
 
-    internal static TextStyle CheckedTask { get; } = new(ColorSlot.AccentGreen, Flags: TextStyleFlags.Bold | TextStyleFlags.NonSelectable);
+    internal static TextStyle CheckedTask { get; } = new(ColorSlot.AccentGreen, Flags: TextStyleFlags.Bold | TextStyleFlags.NonSelectable | TextStyleFlags.TaskCheckbox);
 
-    internal static TextStyle UncheckedTask { get; } = new(ColorSlot.ForegroundMuted, Flags: TextStyleFlags.NonSelectable);
+    internal static TextStyle UncheckedTask { get; } = new(ColorSlot.ForegroundMuted, Flags: TextStyleFlags.NonSelectable | TextStyleFlags.TaskCheckbox);
 
     internal static TextStyle BlockquoteBar { get; } = new(ColorSlot.AccentCyan, Flags: TextStyleFlags.NonSelectable);
 
@@ -63,5 +64,23 @@ internal static class MarkdownStyles
         2 => Heading2,
         3 => Heading3,
         _ => Heading4,
+    };
+
+    internal static TextStyle ForAlertKind(AlertKind kind) => kind switch
+    {
+        AlertKind.Tip => new TextStyle(ColorSlot.AccentGreen, Flags: TextStyleFlags.Bold),
+        AlertKind.Important => new TextStyle(ColorSlot.AccentPurple, Flags: TextStyleFlags.Bold),
+        AlertKind.Warning => new TextStyle(ColorSlot.AccentOrange, Flags: TextStyleFlags.Bold),
+        AlertKind.Caution => new TextStyle(ColorSlot.AccentRed, Flags: TextStyleFlags.Bold),
+        _ => new TextStyle(ColorSlot.AccentBlue, Flags: TextStyleFlags.Bold),
+    };
+
+    internal static string AlertTitle(AlertKind kind) => kind switch
+    {
+        AlertKind.Tip => "Tip",
+        AlertKind.Important => "Important",
+        AlertKind.Warning => "Warning",
+        AlertKind.Caution => "Caution",
+        _ => "Note",
     };
 }

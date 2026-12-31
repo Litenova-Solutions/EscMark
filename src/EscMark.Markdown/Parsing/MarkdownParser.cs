@@ -1,5 +1,8 @@
 using EscMark.Html.Abstractions;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
+using EscMark.Markdown.Abstractions.Styling;
+using EscMark.Markdown.Parsing.Extensions;
 using EscMark.Markdown.Parsing.Html;
 using EscMark.Markdown.Styling;
 using EscMark.Markdown.Syntax;
@@ -37,9 +40,22 @@ internal sealed class MarkdownParser
         }
 
         LinkReferenceMap references = LinkReferenceMap.Scan(markdown, out HashSet<int>? refDefLines);
+        FootnoteCollector footnotes = FootnoteCollector.Scan(markdown, out HashSet<int>? footnoteDefLines);
+        if (footnoteDefLines is not null)
+        {
+            if (refDefLines is null)
+            {
+                refDefLines = footnoteDefLines;
+            }
+            else
+            {
+                refDefLines.UnionWith(footnoteDefLines);
+            }
+        }
+
         List<MarkdownBlockScanner.LineInfo> lines = MarkdownBlockScanner.SplitLineBounds(markdown.AsSpan());
 
-        if (lines.Count >= ParallelSectionLineThreshold && Environment.ProcessorCount > 1)
+        if (lines.Count >= ParallelSectionLineThreshold && Environment.ProcessorCount > 1 && footnotes.IsEmpty)
         {
             int[] boundaries = FindSafeSectionBoundaries(markdown.AsSpan(), lines);
             if (boundaries.Length > 2)
@@ -48,30 +64,98 @@ internal sealed class MarkdownParser
             }
         }
 
-        return ParseSingleThreaded(markdown, lines, references, refDefLines);
+        return ParseSingleThreaded(markdown, lines, references, refDefLines, footnotes);
     }
 
     private ParsedMarkdown ParseSingleThreaded(
         string markdown,
         List<MarkdownBlockScanner.LineInfo> lines,
         LinkReferenceMap references,
-        HashSet<int>? refDefLines)
+        HashSet<int>? refDefLines,
+        FootnoteCollector footnotes)
     {
         List<MarkdownBlock> blocks = new(Math.Max(16, lines.Count / 2));
         List<MarkdownBlockScanner.CodeBlockJob> codeJobs = [];
         SpanSlabArena arena = new(Math.Min(1536, Math.Max(256, lines.Count * 2)));
         DocumentLinkCollector links = new();
-        MarkdownInlineParser inlines = new(markdown, links, references, _htmlParser, _htmlStyles);
+        MarkdownInlineParser inlines = new(markdown, links, references, _htmlParser, _htmlStyles, footnotes);
 
-        MarkdownBlockScanner scanner = new(markdown, inlines, _htmlParser, _htmlStyles, arena, refDefLines, blocks, codeJobs);
-        scanner.ScanRange(lines, 0, lines.Count);
+        int startLine = 0;
+        if (FrontmatterParser.TryParse(markdown.AsSpan(), lines, arena, out MarkdownBlock.Table? frontmatter, out int afterFrontmatter)
+            && frontmatter is not null)
+        {
+            blocks.Add(frontmatter);
+            startLine = afterFrontmatter;
+        }
+
+        MarkdownBlockScanner scanner = new(markdown, inlines, _htmlParser, _htmlStyles, arena, refDefLines, blocks, codeJobs, _codeBlocks);
+        scanner.ScanRange(lines, startLine, lines.Count);
         ResolveCodeBlocks(markdown, blocks, codeJobs, arena);
+        AppendFootnoteSection(blocks, footnotes, inlines, arena);
 
         return new ParsedMarkdown
         {
             Blocks = blocks,
             Links = links.BuildUniqueList(),
         };
+    }
+
+    private static void AppendFootnoteSection(
+        List<MarkdownBlock> blocks,
+        FootnoteCollector footnotes,
+        MarkdownInlineParser inlines,
+        SpanSlabArena arena)
+    {
+        if (!footnotes.HasReferencedFootnotes)
+        {
+            return;
+        }
+
+        IReadOnlyList<FootnoteCollector.FootnoteDefinition> defs = footnotes.GetOrderedDefinitions();
+        if (defs.Count == 0)
+        {
+            return;
+        }
+
+        int lastOffset = blocks.Count > 0 ? blocks[^1].SourceOffset : 0;
+        if (blocks.Count > 0 && blocks[^1] is not MarkdownBlock.BlankLine)
+        {
+            blocks.Add(new MarkdownBlock.BlankLine
+            {
+                BlockquoteDepth = 0,
+                SourceOffset = lastOffset,
+            });
+        }
+
+        blocks.Add(new MarkdownBlock.HorizontalRule
+        {
+            BlockquoteDepth = 0,
+            SourceOffset = defs[0].SourceOffset,
+            SourceLine = defs[0].SourceLine,
+        });
+
+        for (int i = 0; i < defs.Count; i++)
+        {
+            FootnoteCollector.FootnoteDefinition def = defs[i];
+            int mark = arena.Begin();
+            string prefix = $"{i + 1}. ";
+            arena.Add(new StyledSpan(prefix, MarkdownStyles.ListMarker), ref mark);
+            if (def.TextLength > 0)
+            {
+                inlines.ParseSlice(def.TextStart, def.TextLength, MarkdownStyles.Plain, linkTarget: null, arena, ref mark);
+            }
+
+            arena.Add(new StyledSpan(" ", MarkdownStyles.Plain), ref mark);
+            arena.Add(new StyledSpan("^", MarkdownStyles.LinkUrl, $"#fnref-{def.Id}"), ref mark);
+            blocks.Add(new MarkdownBlock.StyledText
+            {
+                Spans = arena.Commit(mark),
+                ListMarkerWidth = prefix.Length,
+                BlockquoteDepth = 0,
+                SourceOffset = def.SourceOffset,
+                SourceLine = def.SourceLine,
+            });
+        }
     }
 
     private ParsedMarkdown ParseParallelSections(
@@ -96,13 +180,13 @@ internal sealed class MarkdownParser
             DocumentLinkCollector localLinks = new();
             MarkdownInlineParser inlines = new(markdown, localLinks, references, _htmlParser, _htmlStyles);
 
-            MarkdownBlockScanner scanner = new(markdown, inlines, _htmlParser, _htmlStyles, localArena, refDefLines, localBlocks, localJobs);
+            MarkdownBlockScanner scanner = new(markdown, inlines, _htmlParser, _htmlStyles, localArena, refDefLines, localBlocks, localJobs, _codeBlocks);
             scanner.ScanRange(lines, start, end);
 
             for (int j = 0; j < localJobs.Count; j++)
             {
                 MarkdownBlockScanner.CodeBlockJob job = localJobs[j];
-                localBlocks[job.BlockIndex] = _codeBlocks.ParseFromSlices(
+                MarkdownBlock.CodeFence fence = _codeBlocks.ParseFromSlices(
                     markdown,
                     job.LineSlices,
                     job.Info,
@@ -110,6 +194,7 @@ internal sealed class MarkdownParser
                     job.BlockquoteDepth,
                     job.SourceOffset,
                     job.SourceLine);
+                localBlocks[job.BlockIndex] = WrapDiagramIfMermaid(fence);
             }
 
             results[chunkIdx] = new SectionResult(localBlocks, localLinks.BuildUniqueList());
@@ -259,7 +344,7 @@ internal sealed class MarkdownParser
             for (int i = 0; i < jobCount; i++)
             {
                 MarkdownBlockScanner.CodeBlockJob job = jobs[i];
-                blocks[job.BlockIndex] = _codeBlocks.ParseFromSlices(
+                MarkdownBlock.CodeFence fence = _codeBlocks.ParseFromSlices(
                     markdown,
                     job.LineSlices,
                     job.Info,
@@ -267,6 +352,7 @@ internal sealed class MarkdownParser
                     job.BlockquoteDepth,
                     job.SourceOffset,
                     job.SourceLine);
+                blocks[job.BlockIndex] = WrapDiagramIfMermaid(fence);
             }
 
             return;
@@ -294,8 +380,27 @@ internal sealed class MarkdownParser
 
         for (int i = 0; i < jobCount; i++)
         {
-            blocks[jobs[i].BlockIndex] = results[i];
+            blocks[jobs[i].BlockIndex] = WrapDiagramIfMermaid(results[i]);
         }
+    }
+
+    private static MarkdownBlock WrapDiagramIfMermaid(MarkdownBlock.CodeFence fence)
+    {
+        if (fence.LanguageLabel.Equals("mermaid", StringComparison.OrdinalIgnoreCase))
+        {
+            return new MarkdownBlock.Diagram
+            {
+                Kind = DiagramBlockKind.Mermaid,
+                LanguageLabel = fence.LanguageLabel,
+                RawSource = fence.RawCode,
+                FallbackLines = fence.Lines,
+                BlockquoteDepth = fence.BlockquoteDepth,
+                SourceOffset = fence.SourceOffset,
+                SourceLine = fence.SourceLine,
+            };
+        }
+
+        return fence;
     }
 
     private readonly struct SectionResult

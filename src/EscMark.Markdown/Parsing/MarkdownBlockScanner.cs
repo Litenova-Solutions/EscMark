@@ -2,8 +2,11 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using EscMark.Html.Abstractions;
 using EscMark.Html.Abstractions.Scanning;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
 using EscMark.Markdown.Abstractions.Styling;
+using EscMark.Markdown.Parsing.Extensions;
 using EscMark.Markdown.Parsing.Html;
 using EscMark.Markdown.Styling;
 using EscMark.Markdown.Tables;
@@ -28,6 +31,10 @@ internal sealed class MarkdownBlockScanner
     private readonly HtmlBlockProjector _htmlProjector;
     private readonly List<(int Start, int Length)> _scratchSlices = new(32);
     private readonly List<ListLevel> _listStack = new(8);
+    private readonly List<InlineImageEntry> _scratchImages = [];
+    private int _nextDetailsId;
+    private AlertKind? _activeCalloutKind;
+    private int _activeCalloutDepth;
 
     public MarkdownBlockScanner(
         string source,
@@ -37,7 +44,8 @@ internal sealed class MarkdownBlockScanner
         SpanSlabArena arena,
         HashSet<int>? refDefLines,
         List<MarkdownBlock> blocks,
-        List<CodeBlockJob> codeJobs)
+        List<CodeBlockJob> codeJobs,
+        CodeBlockParser? codeBlocks = null)
     {
         _source = source;
         _sourceMem = source.AsMemory();
@@ -48,8 +56,10 @@ internal sealed class MarkdownBlockScanner
         _refDefLines = refDefLines;
         _blocks = blocks;
         _codeJobs = codeJobs;
-        _htmlProjector = new HtmlBlockProjector(_htmlParser, _htmlStyles, _sourceMem, _inlines, _arena, _blocks);
+        _htmlProjector = new HtmlBlockProjector(_htmlParser, _htmlStyles, _sourceMem, _inlines, _arena, _blocks, AllocateDetailsId, codeBlocks);
     }
+
+    private DetailsSectionId AllocateDetailsId() => new(_nextDetailsId++);
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Scan()
@@ -77,6 +87,19 @@ internal sealed class MarkdownBlockScanner
             StripBlockquotePrefix(src, raw.Start, raw.Length, out int bqDepth, out int contentStart, out int contentLen);
             ReadOnlySpan<char> content = src.Slice(contentStart, contentLen);
 
+            if (_activeCalloutKind is { } openKind && bqDepth < _activeCalloutDepth)
+            {
+                _blocks.Add(new MarkdownBlock.CalloutEnd
+                {
+                    Kind = openKind,
+                    BlockquoteDepth = Math.Max(0, _activeCalloutDepth - 1),
+                    SourceOffset = raw.Start,
+                    SourceLine = i + 1,
+                });
+                _activeCalloutKind = null;
+                _activeCalloutDepth = 0;
+            }
+
             if (content.IsWhiteSpace())
             {
                 i++;
@@ -92,7 +115,42 @@ internal sealed class MarkdownBlockScanner
             int leadingSpaces = CountLeadingSpaces(content);
             ReadOnlySpan<char> trimmedStart = content[leadingSpaces..];
 
-            // 1. Fenced code block (``` or ~~~)
+            // 0. GitHub Alert callout (> [!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION])
+            if (bqDepth > 0 && _activeCalloutKind is null && TryMatchAlertMarker(trimmedStart, out AlertKind alertKind))
+            {
+                _listStack.Clear();
+                EnsureBlockSpacing(bqDepth, raw.Start);
+                _activeCalloutKind = alertKind;
+                _activeCalloutDepth = bqDepth;
+                _blocks.Add(new MarkdownBlock.CalloutStart
+                {
+                    Kind = alertKind,
+                    BlockquoteDepth = bqDepth,
+                    SourceOffset = raw.Start,
+                    SourceLine = i + 1,
+                });
+                _blocks.Add(new MarkdownBlock.StyledText
+                {
+                    Spans = _arena.Single(new StyledSpan(MarkdownStyles.AlertTitle(alertKind), MarkdownStyles.ForAlertKind(alertKind))),
+                    ListMarkerWidth = 0,
+                    BlockquoteDepth = bqDepth,
+                    SourceOffset = raw.Start,
+                    SourceLine = i + 1,
+                });
+                i++;
+                continue;
+            }
+
+            // 1. Display math block ($$ ... $$)
+            if (leadingSpaces <= 3 && trimmedStart.StartsWith("$$", StringComparison.Ordinal))
+            {
+                _listStack.Clear();
+                EnsureBlockSpacing(bqDepth, raw.Start);
+                i = ParseDisplayMathBlock(src, lines, i, count, bqDepth, contentStart + leadingSpaces, contentStart + contentLen, raw.Start);
+                continue;
+            }
+
+            // 1b. Fenced code block (``` or ~~~)
             if (TryMatchFenceOpen(trimmedStart, leadingSpaces, out char fenceChar, out int fenceLen, out int infoStartRel))
             {
                 if (_listStack.Count > 0 && leadingSpaces < _listStack[^1].ContentIndent)
@@ -127,11 +185,13 @@ internal sealed class MarkdownBlockScanner
                 EnsureBlockSpacing(bqDepth, raw.Start);
                 int headingTextStart = contentStart + leadingSpaces + textRelStart;
                 int mark = _arena.Begin();
-                _inlines.ParseSlice(headingTextStart, textRelLen, MarkdownStyles.ForHeadingLevel(headingLevel), linkTarget: null, _arena, ref mark);
+                _scratchImages.Clear();
+                _inlines.ParseSlice(headingTextStart, textRelLen, MarkdownStyles.ForHeadingLevel(headingLevel), linkTarget: null, _arena, ref mark, _scratchImages, headingLevel);
                 _blocks.Add(new MarkdownBlock.Heading
                 {
                     Spans = _arena.Commit(mark),
                     Level = headingLevel,
+                    InlineImages = _scratchImages.Count > 0 ? [.. _scratchImages] : [],
                     BlockquoteDepth = bqDepth,
                     SourceOffset = raw.Start,
                     SourceLine = i + 1,
@@ -141,7 +201,9 @@ internal sealed class MarkdownBlockScanner
             }
 
             // 4. HTML block
-            if (leadingSpaces <= 3 && _htmlParser.BlockScanner.TryDetectBlockStart(trimmedStart, out HtmlBlockBoundary htmlBoundary))
+            if (leadingSpaces <= 3
+                && (_htmlParser.BlockScanner.TryDetectBlockStart(trimmedStart, out HtmlBlockBoundary htmlBoundary)
+                    || TryDetectMultiLineLinkedMedia(src, lines, i, count, bqDepth, trimmedStart, out htmlBoundary)))
             {
                 _listStack.Clear();
                 EnsureBlockSpacing(bqDepth, raw.Start);
@@ -189,10 +251,151 @@ internal sealed class MarkdownBlockScanner
             i = ParseParagraphOrSetext(src, lines, i, count, bqDepth, prefix: null, listMarkerWidth: 0);
         }
 
+        if (_activeCalloutKind is { } trailingCallout)
+        {
+            _blocks.Add(new MarkdownBlock.CalloutEnd
+            {
+                Kind = trailingCallout,
+                BlockquoteDepth = Math.Max(0, _activeCalloutDepth - 1),
+                SourceOffset = lines.Count > 0 ? lines[Math.Min(endLine, lines.Count) - 1].Start : 0,
+                SourceLine = endLine,
+            });
+            _activeCalloutKind = null;
+            _activeCalloutDepth = 0;
+        }
+
         while (_blocks.Count > 0 && _blocks[^1] is MarkdownBlock.BlankLine)
         {
             _blocks.RemoveAt(_blocks.Count - 1);
         }
+    }
+
+    private int ParseDisplayMathBlock(
+        ReadOnlySpan<char> src,
+        List<LineInfo> lines,
+        int startLine,
+        int endLimit,
+        int bqDepth,
+        int openerStart,
+        int lineEnd,
+        int sourceOffset)
+    {
+        ReadOnlySpan<char> rest = src[(openerStart + 2)..lineEnd].Trim();
+        if (rest.Length >= 2 && rest.EndsWith("$$", StringComparison.Ordinal))
+        {
+            string singleExpr = rest[..^2].Trim().ToString();
+            EmitDisplayMathBlock(singleExpr, bqDepth, sourceOffset, startLine + 1);
+            return startLine + 1;
+        }
+
+        System.Text.StringBuilder sb = new();
+        if (!rest.IsEmpty)
+        {
+            sb.Append(rest);
+        }
+
+        int i = startLine + 1;
+        while (i < endLimit)
+        {
+            LineInfo ln = lines[i];
+            StripBlockquotePrefix(src, ln.Start, ln.Length, out int lineBq, out int cs, out int cl);
+            if (lineBq < bqDepth)
+            {
+                break;
+            }
+
+            ReadOnlySpan<char> content = src.Slice(cs, cl);
+            ReadOnlySpan<char> trimmed = content.Trim();
+            if (trimmed.StartsWith("$$", StringComparison.Ordinal))
+            {
+                i++;
+                break;
+            }
+
+            if (sb.Length > 0)
+            {
+                sb.Append('\n');
+            }
+
+            sb.Append(content);
+            i++;
+        }
+
+        EmitDisplayMathBlock(sb.ToString(), bqDepth, sourceOffset, startLine + 1);
+        return i;
+    }
+
+    private void EmitDisplayMathBlock(string rawTex, int bqDepth, int sourceOffset, int sourceLine)
+    {
+        string[] texLines = rawTex.Length == 0 ? [] : rawTex.Split('\n');
+        StyledTextRow[] fallback = new StyledTextRow[texLines.Length];
+        TextStyle mathStyle = new(ColorSlot.AccentCyan, ColorSlot.Surface);
+        for (int i = 0; i < texLines.Length; i++)
+        {
+            fallback[i] = new StyledTextRow
+            {
+                Spans = _arena.Single(new StyledSpan(texLines[i], mathStyle)),
+            };
+        }
+
+        _blocks.Add(new MarkdownBlock.Diagram
+        {
+            Kind = DiagramBlockKind.MathDisplay,
+            LanguageLabel = "math",
+            RawSource = rawTex,
+            FallbackLines = fallback,
+            BlockquoteDepth = bqDepth,
+            SourceOffset = sourceOffset,
+            SourceLine = sourceLine,
+        });
+    }
+
+    private static bool TryMatchAlertMarker(ReadOnlySpan<char> trimmed, out AlertKind kind)
+    {
+        kind = AlertKind.Note;
+        if (trimmed.Length < 6 || trimmed[0] != '[' || trimmed[1] != '!')
+        {
+            return false;
+        }
+
+        int close = trimmed.IndexOf(']');
+        if (close <= 2 || close != trimmed.TrimEnd().Length - 1)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> label = trimmed.Slice(2, close - 2);
+        if (label.Equals("NOTE", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = AlertKind.Note;
+            return true;
+        }
+
+        if (label.Equals("TIP", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = AlertKind.Tip;
+            return true;
+        }
+
+        if (label.Equals("IMPORTANT", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = AlertKind.Important;
+            return true;
+        }
+
+        if (label.Equals("WARNING", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = AlertKind.Warning;
+            return true;
+        }
+
+        if (label.Equals("CAUTION", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = AlertKind.Caution;
+            return true;
+        }
+
+        return false;
     }
 
     private int ParseFencedCodeBlock(
@@ -336,7 +539,7 @@ internal sealed class MarkdownBlockScanner
         int containerDepth = 0;
         int blockStartOffset = firstCs;
         int blockEndOffset = firstCs + firstCl;
-        int maxLines = Math.Min(count, startLine + 120);
+        int maxLines = Math.Min(count, startLine + 4000);
 
         while (i < maxLines)
         {
@@ -374,6 +577,14 @@ internal sealed class MarkdownBlockScanner
             }
         }
 
+        // Handle <details> blocks that contain nested Markdown (code fences, pipe tables, lists, blank-line paragraphs).
+        if (bqDepth == 0
+            && string.Equals(boundary.MultiLineContainerTag, "details", StringComparison.OrdinalIgnoreCase)
+            && TryParseDetailsWithMarkdownBody(src, lines, startLine, i, bqDepth))
+        {
+            return i;
+        }
+
         if (bqDepth == 0)
         {
             _htmlProjector.ProjectBlock(blockStartOffset, Math.Max(0, blockEndOffset - blockStartOffset), bqDepth, startLine + 1);
@@ -393,11 +604,178 @@ internal sealed class MarkdownBlockScanner
             }
 
             string joined = sb.ToString();
-            var bqProjector = new HtmlBlockProjector(_htmlParser, _htmlStyles, joined.AsMemory(), _inlines, _arena, _blocks);
+            var bqProjector = new HtmlBlockProjector(_htmlParser, _htmlStyles, joined.AsMemory(), _inlines, _arena, _blocks, AllocateDetailsId);
             bqProjector.ProjectBlock(0, joined.Length, bqDepth, startLine + 1);
         }
 
         return i;
+    }
+
+    private static bool TryDetectMultiLineLinkedMedia(
+        ReadOnlySpan<char> src,
+        List<LineInfo> lines,
+        int startLine,
+        int endLimit,
+        int bqDepth,
+        ReadOnlySpan<char> trimmedStart,
+        out HtmlBlockBoundary boundary)
+    {
+        boundary = default;
+        if (trimmedStart.Length < 3
+            || trimmedStart[0] != '<'
+            || (trimmedStart[1] != 'a' && trimmedStart[1] != 'A')
+            || (!char.IsWhiteSpace(trimmedStart[2]) && trimmedStart[2] != '>'))
+        {
+            return false;
+        }
+
+        if (trimmedStart.Contains("</a>", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        int lookaheadEnd = Math.Min(endLimit, startLine + 5);
+        for (int l = startLine + 1; l < lookaheadEnd; l++)
+        {
+            StripBlockquotePrefix(src, lines[l].Start, lines[l].Length, out int lineBq, out int cs, out int cl);
+            if (lineBq != bqDepth)
+            {
+                return false;
+            }
+
+            ReadOnlySpan<char> nextTrimmed = src.Slice(cs, cl).Trim();
+            if (nextTrimmed.IsEmpty)
+            {
+                continue;
+            }
+
+            if (nextTrimmed.StartsWith("<picture", StringComparison.OrdinalIgnoreCase)
+                || nextTrimmed.StartsWith("<img", StringComparison.OrdinalIgnoreCase))
+            {
+                boundary = new HtmlBlockBoundary
+                {
+                    EndKind = HtmlBlockEndKind.BlankLine,
+                    MultiLineContainerTag = "a",
+                };
+                return true;
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    private bool TryParseDetailsWithMarkdownBody(
+        ReadOnlySpan<char> src,
+        List<LineInfo> lines,
+        int startLine,
+        int endLine,
+        int bqDepth)
+    {
+        if (endLine - startLine < 3)
+        {
+            return false;
+        }
+
+        int summaryLine = -1;
+        bool hasFenceOrTable = false;
+        for (int l = startLine; l < endLine; l++)
+        {
+            ReadOnlySpan<char> ln = src.Slice(lines[l].Start, lines[l].Length).TrimStart();
+            if (summaryLine < 0 && ln.StartsWith("<summary", StringComparison.OrdinalIgnoreCase))
+            {
+                summaryLine = l;
+            }
+
+            if (ln.StartsWith("```", StringComparison.Ordinal)
+                || ln.StartsWith("~~~", StringComparison.Ordinal)
+                || ln.StartsWith("| ", StringComparison.Ordinal))
+            {
+                hasFenceOrTable = true;
+            }
+        }
+
+        if (!hasFenceOrTable || summaryLine < 0)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> openLine = src.Slice(lines[startLine].Start, lines[startLine].Length);
+        bool isOpen = openLine.Contains(" open", StringComparison.OrdinalIgnoreCase)
+            || openLine.Contains("\topen", StringComparison.OrdinalIgnoreCase);
+
+        int summaryEndLine = summaryLine;
+        while (summaryEndLine < endLine && !src.Slice(lines[summaryEndLine].Start, lines[summaryEndLine].Length).Contains("</summary>", StringComparison.OrdinalIgnoreCase))
+        {
+            summaryEndLine++;
+        }
+
+        int bodyStartLine = Math.Min(endLine, summaryEndLine + 1);
+        int bodyEndLine = endLine;
+        while (bodyEndLine > bodyStartLine)
+        {
+            ReadOnlySpan<char> tail = src.Slice(lines[bodyEndLine - 1].Start, lines[bodyEndLine - 1].Length).Trim();
+            if (tail.Equals("</details>", StringComparison.OrdinalIgnoreCase))
+            {
+                bodyEndLine--;
+                break;
+            }
+
+            if (tail.IsEmpty)
+            {
+                bodyEndLine--;
+                continue;
+            }
+
+            break;
+        }
+
+        // Extract summary inner text.
+        int sumStartOff = lines[summaryLine].Start;
+        int sumEndOff = lines[Math.Min(summaryEndLine, endLine - 1)].Start + lines[Math.Min(summaryEndLine, endLine - 1)].Length;
+        ReadOnlySpan<char> sumSlice = src[sumStartOff..sumEndOff];
+        int gt = sumSlice.IndexOf('>');
+        int closeIdx = sumSlice.LastIndexOf("</summary>", StringComparison.OrdinalIgnoreCase);
+        int innerStart = gt >= 0 ? sumStartOff + gt + 1 : sumStartOff;
+        int innerLen = closeIdx > gt && gt >= 0 ? closeIdx - (gt + 1) : Math.Max(0, sumEndOff - innerStart);
+
+        int sumMark = _arena.Begin();
+        _scratchImages.Clear();
+        TextStyle summaryStyle = new(ColorSlot.ForegroundBright, Flags: TextStyleFlags.Bold);
+        if (innerLen > 0)
+        {
+            _inlines.ParseSlice(innerStart, innerLen, summaryStyle, linkTarget: null, _arena, ref sumMark, _scratchImages);
+        }
+
+        ReadOnlyMemory<StyledSpan> sumSpans = _arena.Commit(sumMark);
+        if (sumSpans.IsEmpty)
+        {
+            sumSpans = _arena.Single(new StyledSpan("Details", summaryStyle));
+        }
+
+        DetailsSectionId sectionId = AllocateDetailsId();
+        _blocks.Add(new MarkdownBlock.DetailsStart
+        {
+            Id = sectionId,
+            SummarySpans = sumSpans,
+            IsInitiallyOpen = isOpen,
+            InlineImages = _scratchImages.Count > 0 ? [.. _scratchImages] : [],
+            BlockquoteDepth = bqDepth,
+            SourceOffset = lines[startLine].Start,
+            SourceLine = startLine + 1,
+        });
+
+        ScanRange(lines, bodyStartLine, bodyEndLine);
+
+        _blocks.Add(new MarkdownBlock.DetailsEnd
+        {
+            Id = sectionId,
+            BlockquoteDepth = bqDepth,
+            SourceOffset = lines[Math.Min(bodyEndLine, lines.Count - 1)].Start,
+            SourceLine = bodyEndLine + 1,
+        });
+        return true;
     }
 
     private int ParseTableBlock(
@@ -462,14 +840,24 @@ internal sealed class MarkdownBlockScanner
 
         int mark = _arena.Begin();
         _arena.Add(new StyledSpan(bulletText, MarkdownStyles.ListMarker), ref mark);
+        _scratchImages.Clear();
+        TaskCheckboxMetadata? taskCheckbox = null;
 
         // Check for GFM task list item: [ ] or [x] or [X] followed by space
         ReadOnlySpan<char> rest = src[textStart..textEnd];
         if (rest.Length >= 4 && rest[0] == '[' && rest[2] == ']' && rest[1] is ' ' or 'x' or 'X' && rest[3] == ' ')
         {
             bool isChecked = rest[1] is 'x' or 'X';
+            int bracketContentOffset = (textStart + 1) - lineContentStart;
+            taskCheckbox = new TaskCheckboxMetadata
+            {
+                SourceLine = startLine + 1,
+                BracketContentOffset = bracketContentOffset,
+                IsChecked = isChecked,
+                MarkerStartColumn = listMarkerWidth,
+            };
             _arena.Add(isChecked
-                ? new StyledSpan("[✓] ", MarkdownStyles.CheckedTask)
+                ? new StyledSpan("[\u2713] ", MarkdownStyles.CheckedTask)
                 : new StyledSpan("[ ] ", MarkdownStyles.UncheckedTask), ref mark);
             textStart += 4;
         }
@@ -492,7 +880,7 @@ internal sealed class MarkdownBlockScanner
 
             if (trimmedLen > 0)
             {
-                _inlines.ParseSlice(trimmedStart, trimmedLen, TextStyle.Default, linkTarget: null, _arena, ref mark);
+                _inlines.ParseSlice(trimmedStart, trimmedLen, TextStyle.Default, linkTarget: null, _arena, ref mark, _scratchImages);
             }
 
             if (hardBreak)
@@ -502,9 +890,13 @@ internal sealed class MarkdownBlockScanner
                     Spans = _arena.Commit(mark),
                     BlockquoteDepth = bqDepth,
                     ListMarkerWidth = listMarkerWidth,
+                    InlineImages = _scratchImages.Count > 0 ? [.. _scratchImages] : [],
+                    TaskCheckbox = taskCheckbox,
                     SourceOffset = sourceOffset,
                     SourceLine = i + 1,
                 });
+                _scratchImages.Clear();
+                taskCheckbox = null;
                 mark = _arena.Begin();
                 _arena.Add(new StyledSpan(GetSpaces(listMarkerWidth), TextStyle.Default), ref mark);
             }
@@ -540,6 +932,25 @@ internal sealed class MarkdownBlockScanner
                 break;
             }
 
+            // If a continuation line is a standalone image, flush the item text and emit the image block.
+            if (TryParseStandaloneImage(src, ncs + nextLead, ncl - nextLead, bqDepth, nextRaw.Start, i + 1, out MarkdownBlock.Image? contImage)
+                && contImage is not null)
+            {
+                _blocks.Add(new MarkdownBlock.StyledText
+                {
+                    Spans = _arena.Commit(mark),
+                    BlockquoteDepth = bqDepth,
+                    ListMarkerWidth = listMarkerWidth,
+                    InlineImages = _scratchImages.Count > 0 ? [.. _scratchImages] : [],
+                    TaskCheckbox = taskCheckbox,
+                    SourceOffset = sourceOffset,
+                    SourceLine = startLine + 1,
+                });
+                _scratchImages.Clear();
+                _blocks.Add(contImage);
+                return i + 1;
+            }
+
             if (!hardBreak)
             {
                 _arena.Add(new StyledSpan(" ", TextStyle.Default, source: new SourceRange(curEnd, 1)), ref mark);
@@ -554,6 +965,8 @@ internal sealed class MarkdownBlockScanner
             Spans = _arena.Commit(mark),
             BlockquoteDepth = bqDepth,
             ListMarkerWidth = listMarkerWidth,
+            InlineImages = _scratchImages.Count > 0 ? [.. _scratchImages] : [],
+            TaskCheckbox = taskCheckbox,
             SourceOffset = sourceOffset,
             SourceLine = startLine + 1,
         });
@@ -643,6 +1056,7 @@ internal sealed class MarkdownBlockScanner
         if (setextLevel > 0)
         {
             int hMark = _arena.Begin();
+            _scratchImages.Clear();
             TextStyle hStyle = MarkdownStyles.ForHeadingLevel(setextLevel);
             for (int r = 0; r < _scratchSlices.Count; r++)
             {
@@ -652,13 +1066,14 @@ internal sealed class MarkdownBlockScanner
                 }
 
                 (int s, int l) = _scratchSlices[r];
-                _inlines.ParseSlice(s, TrimEndSpaces(src, s, l), hStyle, linkTarget: null, _arena, ref hMark);
+                _inlines.ParseSlice(s, TrimEndSpaces(src, s, l), hStyle, linkTarget: null, _arena, ref hMark, _scratchImages);
             }
 
             _blocks.Add(new MarkdownBlock.Heading
             {
                 Spans = _arena.Commit(hMark),
                 Level = setextLevel,
+                InlineImages = _scratchImages.Count > 0 ? [.. _scratchImages] : [],
                 BlockquoteDepth = bqDepth,
                 SourceOffset = firstOffset,
                 SourceLine = startLine + 1,
@@ -667,6 +1082,7 @@ internal sealed class MarkdownBlockScanner
         }
 
         int mark = _arena.Begin();
+        _scratchImages.Clear();
         if (prefix is { } pre)
         {
             _arena.Add(in pre, ref mark);
@@ -684,7 +1100,7 @@ internal sealed class MarkdownBlockScanner
 
             if (effectiveLen > 0)
             {
-                _inlines.ParseSlice(s, effectiveLen, TextStyle.Default, linkTarget: null, _arena, ref mark);
+                _inlines.ParseSlice(s, effectiveLen, TextStyle.Default, linkTarget: null, _arena, ref mark, _scratchImages);
             }
 
             if (hardBreak)
@@ -694,9 +1110,11 @@ internal sealed class MarkdownBlockScanner
                     Spans = _arena.Commit(mark),
                     BlockquoteDepth = bqDepth,
                     ListMarkerWidth = listMarkerWidth,
+                    InlineImages = _scratchImages.Count > 0 ? [.. _scratchImages] : [],
                     SourceOffset = firstOffset,
                     SourceLine = startLine + 1 + emittedHardLines,
                 });
+                _scratchImages.Clear();
                 emittedHardLines++;
                 mark = _arena.Begin();
                 if (listMarkerWidth > 0)
@@ -715,6 +1133,7 @@ internal sealed class MarkdownBlockScanner
             Spans = _arena.Commit(mark),
             BlockquoteDepth = bqDepth,
             ListMarkerWidth = listMarkerWidth,
+            InlineImages = _scratchImages.Count > 0 ? [.. _scratchImages] : [],
             SourceOffset = firstOffset,
             SourceLine = startLine + 1 + emittedHardLines,
         });
@@ -752,6 +1171,7 @@ internal sealed class MarkdownBlockScanner
                     Source = imgUrl,
                     AltText = alt,
                     LinkTarget = null,
+                    ThemeVisibility = ImageSourceClassifier.Classify(imgUrl),
                     SourceOffset = sourceOffset,
                     SourceLine = sourceLine,
                     BlockquoteDepth = bqDepth,
@@ -808,6 +1228,7 @@ internal sealed class MarkdownBlockScanner
                 Source = imgUrl,
                 AltText = alt,
                 LinkTarget = linkTarget,
+                ThemeVisibility = ImageSourceClassifier.Classify(imgUrl),
                 SourceOffset = sourceOffset,
                 SourceLine = sourceLine,
                 BlockquoteDepth = bqDepth,
@@ -907,6 +1328,7 @@ internal sealed class MarkdownBlockScanner
                     Source = imgUrl,
                     AltText = _inlines.ExtractPlainLabel(line.Slice(pos + 2, closeB - (pos + 2))),
                     LinkTarget = null,
+                    ThemeVisibility = ImageSourceClassifier.Classify(imgUrl),
                     SourceOffset = sourceOffset,
                 };
                 nextPos = after;
@@ -954,6 +1376,7 @@ internal sealed class MarkdownBlockScanner
                 Source = imgUrl,
                 AltText = _inlines.ExtractPlainLabel(inner.Slice(2, innerClose - 2)),
                 LinkTarget = outerUrl.Length > 0 ? outerUrl : null,
+                ThemeVisibility = ImageSourceClassifier.Classify(imgUrl),
                 SourceOffset = sourceOffset,
             };
             nextPos = outerAfter;

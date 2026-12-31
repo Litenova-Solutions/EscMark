@@ -64,6 +64,10 @@ internal sealed class HtmlTagRegistry
             ["script"] = HtmlTagKind.Script,
             ["style"] = HtmlTagKind.Style,
             ["noscript"] = HtmlTagKind.Noscript,
+            ["dl"] = HtmlTagKind.Dl,
+            ["dt"] = HtmlTagKind.Dt,
+            ["dd"] = HtmlTagKind.Dd,
+            ["caption"] = HtmlTagKind.Caption,
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     private static readonly FrozenDictionary<string, HtmlTagKind>.AlternateLookup<ReadOnlySpan<char>> KnownTagLookup =
@@ -104,7 +108,10 @@ internal sealed class HtmlTagRegistry
         HtmlTagKind.Center or
         HtmlTagKind.Picture or
         HtmlTagKind.Table or
-        HtmlTagKind.Figure;
+        HtmlTagKind.Figure or
+        HtmlTagKind.Details or
+        HtmlTagKind.Dl or
+        HtmlTagKind.Pre;
 
     public bool IsIgnoredElement(HtmlTagKind kind) => kind is
         HtmlTagKind.Script or
@@ -123,6 +130,7 @@ internal sealed class HtmlTagRegistry
         HtmlTagKind.U or
         HtmlTagKind.Ins or
         HtmlTagKind.Mark or
+        HtmlTagKind.Span or
         HtmlTagKind.Sub or
         HtmlTagKind.Sup or
         HtmlTagKind.A;

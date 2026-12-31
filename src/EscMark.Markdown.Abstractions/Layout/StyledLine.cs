@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Parsing;
 
 namespace EscMark.Markdown.Abstractions.Layout;
@@ -15,6 +16,7 @@ public readonly struct StyledLine
     private const byte FlagHasImageId = 1 << 4;
     private const byte FlagIsCodeFrameLine = 1 << 5;
     private const byte FlagHasImageStripId = 1 << 6;
+    private const byte FlagHasDiagramId = 1 << 7;
 
     private readonly ReadOnlyMemory<StyledSpan> _spans;
     private readonly int _sourceOffset;
@@ -40,6 +42,7 @@ public readonly struct StyledLine
     /// <param name="imageId">Optional typed image identifier.</param>
     /// <param name="isCodeFrameLine">Whether this line is a non-selectable code block frame row.</param>
     /// <param name="imageStripId">Optional typed horizontal image strip identifier.</param>
+    /// <param name="diagramId">Optional typed diagram or display math identifier.</param>
     public StyledLine(
         ReadOnlyMemory<StyledSpan> spans,
         int? sourceOffset = null,
@@ -49,7 +52,8 @@ public readonly struct StyledLine
         CodeBlockId? codeBlockId = null,
         ImageId? imageId = null,
         bool isCodeFrameLine = false,
-        ImageStripId? imageStripId = null)
+        ImageStripId? imageStripId = null,
+        DiagramId? diagramId = null)
     {
         _spans = spans;
         _sourceOffset = sourceOffset ?? 0;
@@ -86,6 +90,11 @@ public readonly struct StyledLine
         {
             flags |= FlagHasImageStripId;
             _regionId = imageStripId.Value.Value;
+        }
+        else if (diagramId.HasValue)
+        {
+            flags |= FlagHasDiagramId;
+            _regionId = diagramId.Value.Value;
         }
         else
         {
@@ -170,6 +179,15 @@ public readonly struct StyledLine
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => (_flags & FlagHasImageStripId) != 0 ? new ImageStripId(_regionId) : null;
+    }
+
+    /// <summary>
+    /// Typed diagram identifier on the anchor line emitted for a Mermaid or display math region, or <see langword="null"/> otherwise.
+    /// </summary>
+    public DiagramId? DiagramId
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_flags & FlagHasDiagramId) != 0 ? new DiagramId(_regionId) : null;
     }
 
     /// <summary>

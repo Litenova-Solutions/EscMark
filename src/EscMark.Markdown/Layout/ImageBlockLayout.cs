@@ -38,7 +38,10 @@ internal sealed class ImageBlockLayout : IBlockLayout
                 LightSource = image.LightSource,
                 PreferredWidthPx = image.PreferredWidthPx,
                 PreferredHeightPx = image.PreferredHeightPx,
+                WidthPercent = image.WidthPercent,
+                ThemeVisibility = image.ThemeVisibility,
                 Centered = image.Centered,
+                Alignment = image.Alignment,
             });
             return;
         }

@@ -1,3 +1,6 @@
+using EscMark.Markdown.Abstractions.Layout.Regions;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
+
 namespace EscMark.Markdown.Abstractions.Parsing;
 
 /// <summary>
@@ -40,6 +43,16 @@ public abstract class MarkdownBlock
         /// Whether this heading should be horizontally centered within the preview content width.
         /// </summary>
         public bool Centered { get; init; }
+
+        /// <summary>
+        /// Horizontal alignment hint for this heading.
+        /// </summary>
+        public TextAlignment Alignment { get; init; }
+
+        /// <summary>
+        /// Metadata entries for inline images embedded inside this heading.
+        /// </summary>
+        public IReadOnlyList<InlineImageEntry> InlineImages { get; init; } = [];
     }
 
     /// <summary>
@@ -61,6 +74,21 @@ public abstract class MarkdownBlock
         /// Whether wrapped lines of this block should be horizontally centered within the preview content width.
         /// </summary>
         public bool Centered { get; init; }
+
+        /// <summary>
+        /// Horizontal alignment hint for wrapped lines of this block.
+        /// </summary>
+        public TextAlignment Alignment { get; init; }
+
+        /// <summary>
+        /// Metadata entries for inline images embedded inside this block.
+        /// </summary>
+        public IReadOnlyList<InlineImageEntry> InlineImages { get; init; } = [];
+
+        /// <summary>
+        /// Optional task checkbox metadata when this block represents a GFM task list item.
+        /// </summary>
+        public TaskCheckboxMetadata? TaskCheckbox { get; init; }
     }
 
     /// <summary>
@@ -155,9 +183,24 @@ public abstract class MarkdownBlock
         public int? PreferredHeightPx { get; init; }
 
         /// <summary>
+        /// Optional percentage width relative to the containing content width.
+        /// </summary>
+        public int? WidthPercent { get; init; }
+
+        /// <summary>
+        /// Theme visibility constraint derived from URL fragment suffixes such as <c>#gh-dark-mode-only</c>.
+        /// </summary>
+        public ImageThemeVisibility ThemeVisibility { get; init; }
+
+        /// <summary>
         /// Whether the image should be horizontally centered within the preview content width.
         /// </summary>
         public bool Centered { get; init; }
+
+        /// <summary>
+        /// Horizontal alignment hint for this image block.
+        /// </summary>
+        public TextAlignment Alignment { get; init; }
     }
 
     /// <summary>
@@ -170,5 +213,71 @@ public abstract class MarkdownBlock
 
         /// <summary>Whether wrapped rows of this strip should be horizontally centered.</summary>
         public bool Centered { get; init; }
+    }
+
+    /// <summary>
+    /// A diagram or display math block rendered graphically with pre-highlighted fallback rows.
+    /// </summary>
+    public sealed class Diagram : MarkdownBlock
+    {
+        /// <summary>Gets the diagram renderer kind (Mermaid or display math).</summary>
+        public required DiagramBlockKind Kind { get; init; }
+
+        /// <summary>Gets the language label from the fence or <c>math</c>.</summary>
+        public required string LanguageLabel { get; init; }
+
+        /// <summary>Gets the raw unformatted source text of the diagram or formula.</summary>
+        public required string RawSource { get; init; }
+
+        /// <summary>Gets the pre-highlighted fallback rows displayed when no graphical renderer is active.</summary>
+        public required ReadOnlyMemory<StyledTextRow> FallbackLines { get; init; }
+    }
+
+    /// <summary>
+    /// Marks the opening and summary line of a collapsible HTML <c>&lt;details&gt;</c> section.
+    /// </summary>
+    public sealed class DetailsStart : MarkdownBlock
+    {
+        /// <summary>Gets the typed identifier matching the corresponding <see cref="DetailsEnd"/> block.</summary>
+        public required DetailsSectionId Id { get; init; }
+
+        /// <summary>Gets the styled spans forming the summary header text.</summary>
+        public required ReadOnlyMemory<StyledSpan> SummarySpans { get; init; }
+
+        /// <summary>Gets whether the <c>open</c> attribute was set on the <c>&lt;details&gt;</c> tag.</summary>
+        public required bool IsInitiallyOpen { get; init; }
+
+        /// <summary>Gets the horizontal alignment hint for the summary line.</summary>
+        public TextAlignment Alignment { get; init; }
+
+        /// <summary>Gets metadata entries for inline images embedded inside the summary line.</summary>
+        public IReadOnlyList<InlineImageEntry> InlineImages { get; init; } = [];
+    }
+
+    /// <summary>
+    /// Marks the closing boundary of a collapsible HTML <c>&lt;details&gt;</c> section.
+    /// </summary>
+    public sealed class DetailsEnd : MarkdownBlock
+    {
+        /// <summary>Gets the typed identifier matching the corresponding <see cref="DetailsStart"/> block.</summary>
+        public required DetailsSectionId Id { get; init; }
+    }
+
+    /// <summary>
+    /// Marks the opening boundary of a GitHub-style blockquote alert (<c>[!NOTE]</c>, <c>[!TIP]</c>, etc.).
+    /// </summary>
+    public sealed class CalloutStart : MarkdownBlock
+    {
+        /// <summary>Gets the semantic alert category.</summary>
+        public required AlertKind Kind { get; init; }
+    }
+
+    /// <summary>
+    /// Marks the closing boundary of a GitHub-style blockquote alert.
+    /// </summary>
+    public sealed class CalloutEnd : MarkdownBlock
+    {
+        /// <summary>Gets the semantic alert category.</summary>
+        public required AlertKind Kind { get; init; }
     }
 }

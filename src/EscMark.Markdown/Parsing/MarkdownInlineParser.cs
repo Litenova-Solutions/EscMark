@@ -5,7 +5,9 @@ using EscMark.Html.Abstractions;
 using EscMark.Html.Abstractions.Nodes;
 using EscMark.Html.Abstractions.Scanning;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
 using EscMark.Markdown.Abstractions.Styling;
+using EscMark.Markdown.Parsing.Extensions;
 using EscMark.Markdown.Parsing.Html;
 using EscMark.Markdown.Styling;
 
@@ -17,10 +19,10 @@ namespace EscMark.Markdown.Parsing;
 internal sealed class MarkdownInlineParser
 {
     private static readonly SearchValues<char> InlineTriggersNoAutolink =
-        SearchValues.Create("\\`*_~[!<&");
+        SearchValues.Create("\\`*_~[!<&$");
 
     private static readonly SearchValues<char> InlineTriggersWithAutolink =
-        SearchValues.Create("\\`*_~[!<&hHwW");
+        SearchValues.Create("\\`*_~[!<&$hHwW");
 
     private static readonly SearchValues<char> AsciiPunctuation =
         SearchValues.Create("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~");
@@ -31,13 +33,17 @@ internal sealed class MarkdownInlineParser
     private readonly LinkReferenceMap _references;
     private readonly IHtmlParser _htmlParser;
     private readonly HtmlInlineStyleMapper _htmlStyles;
+    private readonly FootnoteCollector? _footnotes;
+    private readonly InlineMathConverter _mathConverter = new();
+    private byte _activeHeadingLevel;
 
     public MarkdownInlineParser(
         string source,
         DocumentLinkCollector links,
         LinkReferenceMap references,
         IHtmlParser htmlParser,
-        HtmlInlineStyleMapper htmlStyles)
+        HtmlInlineStyleMapper htmlStyles,
+        FootnoteCollector? footnotes = null)
     {
         _source = source;
         _sourceMem = source.AsMemory();
@@ -45,6 +51,7 @@ internal sealed class MarkdownInlineParser
         _references = references;
         _htmlParser = htmlParser;
         _htmlStyles = htmlStyles;
+        _footnotes = footnotes;
     }
 
     internal void RegisterLink(string displayText, string url)
@@ -60,14 +67,25 @@ internal sealed class MarkdownInlineParser
         TextStyle baseStyle,
         string? linkTarget,
         SpanSlabArena arena,
-        ref int mark)
+        ref int mark,
+        List<InlineImageEntry>? inlineImages = null,
+        byte headingLevel = 0)
     {
         if (length <= 0)
         {
             return;
         }
 
-        ParseRange(_sourceMem, _source.AsSpan(), start, start + length, sourceBaseOffset: 0, baseStyle, linkTarget, arena, ref mark);
+        byte prevHeading = _activeHeadingLevel;
+        _activeHeadingLevel = headingLevel;
+        try
+        {
+            ParseRange(_sourceMem, _source.AsSpan(), start, start + length, sourceBaseOffset: 0, baseStyle, linkTarget, arena, ref mark, inlineImages);
+        }
+        finally
+        {
+            _activeHeadingLevel = prevHeading;
+        }
     }
 
     /// <summary>
@@ -80,14 +98,15 @@ internal sealed class MarkdownInlineParser
         TextStyle baseStyle,
         string? linkTarget,
         SpanSlabArena arena,
-        ref int mark)
+        ref int mark,
+        List<InlineImageEntry>? inlineImages = null)
     {
         if (mem.IsEmpty)
         {
             return;
         }
 
-        ParseRange(mem, mem.Span, 0, mem.Length, sourceBaseOffset, baseStyle, linkTarget, arena, ref mark);
+        ParseRange(mem, mem.Span, 0, mem.Length, sourceBaseOffset, baseStyle, linkTarget, arena, ref mark, inlineImages);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -100,7 +119,8 @@ internal sealed class MarkdownInlineParser
         TextStyle style,
         string? linkTarget,
         SpanSlabArena arena,
-        ref int mark)
+        ref int mark,
+        List<InlineImageEntry>? inlineImages)
     {
         bool mayHaveBareAutolink = linkTarget is null
             && (buffer[start..end].Contains("://", StringComparison.Ordinal)
@@ -135,28 +155,43 @@ internal sealed class MarkdownInlineParser
                 continue;
             }
 
+            if (ch == '$' && TryParseInlineMath(bufferMem, buffer, i, end, sourceBaseOffset, style, linkTarget, arena, ref mark, ref plainStart, out int nextAfterMath))
+            {
+                i = nextAfterMath;
+                continue;
+            }
+
             if ((ch == '!' && i + 1 < end && buffer[i + 1] == '[')
-                && TryParseImage(bufferMem, buffer, i, end, sourceBaseOffset, style, linkTarget, arena, ref mark, ref plainStart, out int nextAfterImage))
+                && TryParseImage(bufferMem, buffer, i, end, sourceBaseOffset, style, linkTarget, arena, ref mark, ref plainStart, inlineImages, out int nextAfterImage))
             {
                 i = nextAfterImage;
                 continue;
             }
 
             if (ch == '[' && linkTarget is null
-                && TryParseLink(bufferMem, buffer, i, end, sourceBaseOffset, style, arena, ref mark, ref plainStart, out int nextAfterLink))
+                && _footnotes is { IsEmpty: false }
+                && i + 3 < end && buffer[i + 1] == '^'
+                && TryParseFootnoteRef(bufferMem, buffer, i, end, sourceBaseOffset, style, arena, ref mark, ref plainStart, out int nextAfterFootnote))
+            {
+                i = nextAfterFootnote;
+                continue;
+            }
+
+            if (ch == '[' && linkTarget is null
+                && TryParseLink(bufferMem, buffer, i, end, sourceBaseOffset, style, arena, ref mark, ref plainStart, inlineImages, out int nextAfterLink))
             {
                 i = nextAfterLink;
                 continue;
             }
 
             if ((ch is '*' or '_' or '~')
-                && TryParseEmphasis(bufferMem, buffer, i, end, start, sourceBaseOffset, style, linkTarget, arena, ref mark, ref plainStart, out int nextAfterEmph))
+                && TryParseEmphasis(bufferMem, buffer, i, end, start, sourceBaseOffset, style, linkTarget, arena, ref mark, ref plainStart, inlineImages, out int nextAfterEmph))
             {
                 i = nextAfterEmph;
                 continue;
             }
 
-            if (ch == '<' && TryParseAngleAutolinkOrHtml(bufferMem, buffer, i, end, sourceBaseOffset, style, linkTarget, arena, ref mark, ref plainStart, out int nextAfterAngle))
+            if (ch == '<' && TryParseAngleAutolinkOrHtml(bufferMem, buffer, i, end, sourceBaseOffset, style, linkTarget, arena, ref mark, ref plainStart, inlineImages, out int nextAfterAngle))
             {
                 i = nextAfterAngle;
                 continue;
@@ -268,6 +303,7 @@ internal sealed class MarkdownInlineParser
         SpanSlabArena arena,
         ref int mark,
         ref int plainStart,
+        List<InlineImageEntry>? inlineImages,
         out int nextPos)
     {
         nextPos = pos;
@@ -329,7 +365,7 @@ internal sealed class MarkdownInlineParser
             _ => MergeStyle(style, MarkdownStyles.Italic),
         };
 
-        ParseRange(bufferMem, buffer, contentStart, closePos, sourceBaseOffset, innerStyle, linkTarget, arena, ref mark);
+        ParseRange(bufferMem, buffer, contentStart, closePos, sourceBaseOffset, innerStyle, linkTarget, arena, ref mark, inlineImages);
         nextPos = closePos + openLen;
         plainStart = nextPos;
         return true;
@@ -428,6 +464,7 @@ internal sealed class MarkdownInlineParser
         SpanSlabArena arena,
         ref int mark,
         ref int plainStart,
+        List<InlineImageEntry>? inlineImages,
         out int nextPos)
     {
         nextPos = pos;
@@ -444,6 +481,44 @@ internal sealed class MarkdownInlineParser
 
         FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget: null, arena, ref mark);
 
+        // Check for linked inline image: [![alt](imgUrl)](linkUrl)
+        ReadOnlySpan<char> innerLabel = buffer.Slice(pos + 1, closeBracket - (pos + 1)).Trim();
+        if (innerLabel.Length >= 5 && innerLabel[0] == '!' && innerLabel[1] == '[')
+        {
+            int innerClose = FindMatchingBracket(innerLabel, 2, innerLabel.Length);
+            if (innerClose >= 2 && innerClose + 1 < innerLabel.Length && innerLabel[innerClose + 1] == '('
+                && TryParseInlineDestination(innerLabel, innerClose + 1, innerLabel.Length, out string imgUrl, out int innerAfter)
+                && innerAfter == innerLabel.Length
+                && imgUrl.Length > 0)
+            {
+                string alt = ExtractPlainLabel(innerLabel.Slice(2, innerClose - 2));
+                string displayAlt = string.IsNullOrWhiteSpace(alt) ? UrlHumanizer.Humanize(url.Length > 0 ? url : imgUrl) : alt;
+                string? targetUrl = url.Length > 0 ? url : null;
+                if (targetUrl is not null)
+                {
+                    _links.Add(displayAlt, targetUrl);
+                }
+
+                EmitInlineImageSpan(
+                    imgUrl,
+                    alt,
+                    targetUrl,
+                    widthPx: null,
+                    heightPx: null,
+                    widthPercent: null,
+                    sourceOffset: sourceBaseOffset >= 0 ? sourceBaseOffset + pos : pos,
+                    sourceLength: linkEnd - pos,
+                    arena,
+                    ref mark,
+                    inlineImages,
+                    _activeHeadingLevel);
+
+                nextPos = linkEnd;
+                plainStart = nextPos;
+                return true;
+            }
+        }
+
         string labelText = ExtractPlainLabel(buffer.Slice(pos + 1, closeBracket - (pos + 1)));
         _links.Add(labelText, url);
 
@@ -451,7 +526,7 @@ internal sealed class MarkdownInlineParser
         string? target = url.Length > 0 ? url : null;
         if (closeBracket > pos + 1)
         {
-            ParseRange(bufferMem, buffer, pos + 1, closeBracket, sourceBaseOffset, effectiveLink, target, arena, ref mark);
+            ParseRange(bufferMem, buffer, pos + 1, closeBracket, sourceBaseOffset, effectiveLink, target, arena, ref mark, inlineImages);
         }
         else if (url.Length > 0)
         {
@@ -475,6 +550,7 @@ internal sealed class MarkdownInlineParser
         SpanSlabArena arena,
         ref int mark,
         ref int plainStart,
+        List<InlineImageEntry>? inlineImages,
         out int nextPos)
     {
         nextPos = pos;
@@ -492,11 +568,184 @@ internal sealed class MarkdownInlineParser
         FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
 
         string label = ExtractPlainLabel(buffer.Slice(pos + 2, closeBracket - (pos + 2)));
-        string alt = string.IsNullOrWhiteSpace(label) ? url : label;
-        SourceRange? src = sourceBaseOffset >= 0 ? new SourceRange(sourceBaseOffset + pos, imgEnd - pos) : null;
-        arena.Add(new StyledSpan($"[image: {alt}]", MarkdownStyles.ImageAlt, url.Length > 0 ? url : null, src), ref mark);
+        string? effectiveLink = linkTarget ?? (url.Length > 0 ? url : null);
+        EmitInlineImageSpan(
+            url,
+            label,
+            effectiveLink,
+            widthPx: null,
+            heightPx: null,
+            widthPercent: null,
+            sourceOffset: sourceBaseOffset >= 0 ? sourceBaseOffset + pos : pos,
+            sourceLength: imgEnd - pos,
+            arena,
+            ref mark,
+            inlineImages,
+            _activeHeadingLevel);
 
         nextPos = imgEnd;
+        plainStart = nextPos;
+        return true;
+    }
+
+    internal static void EmitInlineImageSpan(
+        string imgUrl,
+        string altText,
+        string? linkTarget,
+        int? widthPx,
+        int? heightPx,
+        int? widthPercent,
+        int sourceOffset,
+        int sourceLength,
+        SpanSlabArena arena,
+        ref int mark,
+        List<InlineImageEntry>? inlineImages,
+        byte headingLevel = 0)
+    {
+        int cols = ImageSourceClassifier.ComputeInlineImageWidthCols(widthPx, altText, headingLevel, imgUrl);
+        string placeholder = ImageSourceClassifier.BuildInlinePlaceholderLabel(altText, cols);
+        TextStyle imgStyle = new(
+            ColorSlot.AccentBlue,
+            ColorSlot.Surface,
+            TextStyleFlags.Bold | TextStyleFlags.InlineImage | TextStyleFlags.NonSelectable);
+        SourceRange? src = sourceOffset >= 0 ? new SourceRange(sourceOffset, Math.Max(1, sourceLength)) : null;
+        arena.Add(new StyledSpan(placeholder, imgStyle, linkTarget, src), ref mark);
+
+        inlineImages?.Add(new InlineImageEntry
+        {
+            Source = imgUrl,
+            AltText = altText,
+            LinkTarget = linkTarget,
+            PreferredWidthPx = widthPx,
+            PreferredHeightPx = heightPx,
+            WidthPercent = widthPercent,
+            ThemeVisibility = ImageSourceClassifier.Classify(imgUrl),
+            SourceOffset = Math.Max(0, sourceOffset),
+        });
+    }
+
+    private bool TryParseInlineMath(
+        ReadOnlyMemory<char> bufferMem,
+        ReadOnlySpan<char> buffer,
+        int pos,
+        int end,
+        int sourceBaseOffset,
+        TextStyle style,
+        string? linkTarget,
+        SpanSlabArena arena,
+        ref int mark,
+        ref int plainStart,
+        out int nextPos)
+    {
+        nextPos = pos;
+        // Skip display math delimiter $$ here.
+        if (pos + 1 < end && buffer[pos + 1] == '$')
+        {
+            return false;
+        }
+
+        // Opening $ must not be followed by whitespace.
+        if (pos + 1 >= end || char.IsWhiteSpace(buffer[pos + 1]))
+        {
+            return false;
+        }
+
+        int search = pos + 1;
+        int closePos = -1;
+        while (search < end)
+        {
+            char c = buffer[search];
+            if (c is '\n' or '\r')
+            {
+                return false;
+            }
+
+            if (c == '\\' && search + 1 < end)
+            {
+                search += 2;
+                continue;
+            }
+
+            if (c == '$')
+            {
+                // Closing $ must not be preceded by whitespace and not followed by ASCII digit.
+                if (search > pos + 1
+                    && !char.IsWhiteSpace(buffer[search - 1])
+                    && (search + 1 >= end || !char.IsAsciiDigit(buffer[search + 1])))
+                {
+                    closePos = search;
+                    break;
+                }
+
+                return false;
+            }
+
+            search++;
+        }
+
+        if (closePos <= pos + 1)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> tex = buffer.Slice(pos + 1, closePos - (pos + 1));
+        string rendered = _mathConverter.ConvertToUnicode(tex);
+        if (rendered.Length == 0)
+        {
+            return false;
+        }
+
+        FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
+        TextStyle mathStyle = new(ColorSlot.AccentCyan, style.Background, style.Flags | TextStyleFlags.Italic);
+        SourceRange? src = sourceBaseOffset >= 0 ? new SourceRange(sourceBaseOffset + pos, (closePos + 1) - pos) : null;
+        arena.Add(new StyledSpan(rendered, mathStyle, linkTarget, src), ref mark);
+
+        nextPos = closePos + 1;
+        plainStart = nextPos;
+        return true;
+    }
+
+    private bool TryParseFootnoteRef(
+        ReadOnlyMemory<char> bufferMem,
+        ReadOnlySpan<char> buffer,
+        int pos,
+        int end,
+        int sourceBaseOffset,
+        TextStyle style,
+        SpanSlabArena arena,
+        ref int mark,
+        ref int plainStart,
+        out int nextPos)
+    {
+        nextPos = pos;
+        if (_footnotes is null)
+        {
+            return false;
+        }
+
+        int close = buffer[(pos + 2)..end].IndexOf(']');
+        if (close <= 0)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> idSpan = buffer.Slice(pos + 2, close);
+        if (idSpan.Contains(' ') || idSpan.Contains('\t') || idSpan.Contains('['))
+        {
+            return false;
+        }
+
+        if (!_footnotes.TryRegisterReference(idSpan, out int num, out string normalizedId))
+        {
+            return false;
+        }
+
+        FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget: null, arena, ref mark);
+        string target = $"#fn-{normalizedId}";
+        SourceRange? src = sourceBaseOffset >= 0 ? new SourceRange(sourceBaseOffset + pos, close + 3) : null;
+        arena.Add(new StyledSpan($"[{num}]", MergeStyle(style, MarkdownStyles.LinkUrl), target, src), ref mark);
+
+        nextPos = pos + 2 + close + 1;
         plainStart = nextPos;
         return true;
     }
@@ -672,6 +921,7 @@ internal sealed class MarkdownInlineParser
         SpanSlabArena arena,
         ref int mark,
         ref int plainStart,
+        List<InlineImageEntry>? inlineImages,
         out int nextPos)
     {
         nextPos = pos;
@@ -700,13 +950,32 @@ internal sealed class MarkdownInlineParser
             return true;
         }
 
-        // Inline HTML comments, formatting tags, void tags, and fallback raw tags
+        // Inline HTML comments, formatting tags, void tags, inline images, and fallback raw tags
         if (_htmlParser.InlineScanner.TryScanInline(buffer[..end], pos, out HtmlInlineMatch htmlMatch))
         {
             switch (htmlMatch.Kind)
             {
                 case HtmlInlineMatchKind.Comment:
                     FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
+                    nextPos = htmlMatch.NextPosition;
+                    plainStart = nextPos;
+                    return true;
+
+                case HtmlInlineMatchKind.InlineImage when htmlMatch.Image is { } imgData:
+                    FlushPlain(bufferMem, plainStart, pos, sourceBaseOffset, style, linkTarget, arena, ref mark);
+                    EmitInlineImageSpan(
+                        imgData.Source,
+                        imgData.AltText,
+                        linkTarget,
+                        imgData.WidthPx,
+                        imgData.HeightPx,
+                        imgData.WidthPercent,
+                        sourceOffset: sourceBaseOffset >= 0 ? sourceBaseOffset + pos : pos,
+                        sourceLength: htmlMatch.NextPosition - pos,
+                        arena,
+                        ref mark,
+                        inlineImages,
+                        _activeHeadingLevel);
                     nextPos = htmlMatch.NextPosition;
                     plainStart = nextPos;
                     return true;
@@ -727,6 +996,10 @@ internal sealed class MarkdownInlineParser
                         innerStyle = MergeStyle(style, MarkdownStyles.LinkUrl);
                         innerLink = htmlMatch.Href;
                     }
+                    else if (htmlMatch.TagKind == HtmlTagKind.Span)
+                    {
+                        innerStyle = style;
+                    }
                     else if (!_htmlStyles.TryMapInlineStyle(htmlMatch.TagKind, style, out innerStyle))
                     {
                         break;
@@ -743,7 +1016,7 @@ internal sealed class MarkdownInlineParser
                         }
                     }
 
-                    ParseRange(bufferMem, buffer, htmlMatch.InnerStart, innerEnd, sourceBaseOffset, innerStyle, innerLink, arena, ref mark);
+                    ParseRange(bufferMem, buffer, htmlMatch.InnerStart, innerEnd, sourceBaseOffset, innerStyle, innerLink, arena, ref mark, inlineImages);
                     nextPos = htmlMatch.NextPosition;
                     plainStart = nextPos;
                     return true;
