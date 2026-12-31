@@ -138,6 +138,37 @@ internal sealed class FileSettingsStore : ISettingsStore
             WindowHeight = Math.Clamp(settings.WindowHeight, 320, 4320),
             TreeWidthRatio = WorkbenchMetrics.ClampTreeWidthRatio(settings.TreeWidthRatio),
             SplitRatio = WorkbenchMetrics.ClampSplitRatio(settings.SplitRatio),
+            RecentFiles = SanitizePathList(settings.RecentFiles, DisplayPreferences.MaxRecentFiles),
+            RecentFolders = SanitizePathList(settings.RecentFolders, DisplayPreferences.MaxRecentFolders),
+            FollowSystemTheme = settings.FollowSystemTheme,
+            ShowOutline = settings.ShowOutline,
         };
+    }
+
+    private static List<string> SanitizePathList(IReadOnlyList<string>? paths, int maxCount)
+    {
+        if (paths is null || paths.Count == 0)
+        {
+            return [];
+        }
+
+        List<string> result = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        for (int i = 0; i < paths.Count && result.Count < maxCount; i++)
+        {
+            string? raw = paths[i];
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            string trimmed = raw.Trim();
+            if (seen.Add(trimmed))
+            {
+                result.Add(trimmed);
+            }
+        }
+
+        return result;
     }
 }

@@ -1,4 +1,5 @@
 using EscMark.Linux.Abstractions;
+using EscMark.Linux.Abstractions.Styling;
 using EscMark.Linux.Graphics;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Workbench.Abstractions.Settings;
@@ -18,6 +19,9 @@ internal sealed class ClassicTuiSurfaceStyle : ISurfaceStyle
 
     /// <inheritdoc />
     public UiStyle Style => UiStyle.ClassicTui;
+
+    /// <inheritdoc />
+    public SurfaceAccentSlots AccentSlots => SurfaceAccentSlots.Default;
 
     /// <inheritdoc />
     public bool HeavyBoxDrawing => true;
@@ -98,6 +102,12 @@ internal sealed class ClassicTuiSurfaceStyle : ISurfaceStyle
         RgbaColor segBg = ctx.Palette[ColorSlot.Background].Blend(ctx.Palette[ColorSlot.Surface], 0.35f);
         ctx.Batch.AddRect(rect, segBg);
         FlatSurfaceStyle.DrawSharpOutline(ctx.Batch, rect, GetBorderThicknessPx(ctx.CellWidthPx), GetFrameBorderColor(ctx.Palette));
+    }
+
+    /// <inheritdoc />
+    public void DrawSegmentedControlItem(PaintContext ctx, PaneRect rect, bool isActive, bool isHovered, bool isLastSegment)
+    {
+        FlatSurfaceStyle.DrawStandardSegmentedControlItem(ctx, rect, isActive, isHovered, isLastSegment);
     }
 
     /// <inheritdoc />

@@ -18,6 +18,11 @@ public sealed class FindBarLayout
         PrevButton = PaneRect.Empty,
         NextButton = PaneRect.Empty,
         CloseButton = PaneRect.Empty,
+        RegexButton = PaneRect.Empty,
+        ReplaceToggleButton = PaneRect.Empty,
+        ReplaceInputRect = PaneRect.Empty,
+        ReplaceOneButton = PaneRect.Empty,
+        ReplaceAllButton = PaneRect.Empty,
     };
 
     /// <summary>Outer bounding rectangle of the floating Find Bar.</summary>
@@ -41,6 +46,24 @@ public sealed class FindBarLayout
     /// <summary>Bounding rectangle of the close button.</summary>
     public required PaneRect CloseButton { get; init; }
 
+    /// <summary>Bounding rectangle of the regular expression toggle button.</summary>
+    public PaneRect RegexButton { get; init; } = PaneRect.Empty;
+
+    /// <summary>Bounding rectangle of the replace-row toggle button.</summary>
+    public PaneRect ReplaceToggleButton { get; init; } = PaneRect.Empty;
+
+    /// <summary>Bounding rectangle of the replace text input field.</summary>
+    public PaneRect ReplaceInputRect { get; init; } = PaneRect.Empty;
+
+    /// <summary>Bounding rectangle of the replace-one action button.</summary>
+    public PaneRect ReplaceOneButton { get; init; } = PaneRect.Empty;
+
+    /// <summary>Bounding rectangle of the replace-all action button.</summary>
+    public PaneRect ReplaceAllButton { get; init; } = PaneRect.Empty;
+
+    /// <summary>Whether the replace row is currently expanded inside the Find Bar.</summary>
+    public bool IsReplaceVisible { get; init; }
+
     /// <summary>Whether the Find Bar is visible.</summary>
     public bool IsVisible => BoxRect.IsVisible;
 
@@ -52,6 +75,16 @@ public sealed class FindBarLayout
         if (CaseButton.Contains(x, y))
         {
             return FindBarControl.CaseToggle;
+        }
+
+        if (RegexButton.Contains(x, y))
+        {
+            return FindBarControl.Regex;
+        }
+
+        if (ReplaceToggleButton.Contains(x, y))
+        {
+            return FindBarControl.ReplaceToggle;
         }
 
         if (PrevButton.Contains(x, y))
@@ -67,6 +100,24 @@ public sealed class FindBarLayout
         if (CloseButton.Contains(x, y))
         {
             return FindBarControl.Close;
+        }
+
+        if (IsReplaceVisible)
+        {
+            if (ReplaceInputRect.Contains(x, y))
+            {
+                return FindBarControl.ReplaceInput;
+            }
+
+            if (ReplaceOneButton.Contains(x, y))
+            {
+                return FindBarControl.ReplaceOne;
+            }
+
+            if (ReplaceAllButton.Contains(x, y))
+            {
+                return FindBarControl.ReplaceAll;
+            }
         }
 
         return null;

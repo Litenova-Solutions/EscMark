@@ -1,3 +1,5 @@
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
+
 namespace EscMark.Markdown.Abstractions.Parsing;
 
 /// <summary>
@@ -19,6 +21,18 @@ public sealed class ImageStripItem
 
     /// <summary>Optional explicit display height hint in logical pixels.</summary>
     public int? PreferredHeightPx { get; init; }
+
+    /// <summary>Optional percentage width hint relative to the containing row (for example 50 for two-column grids).</summary>
+    public int? WidthPercent { get; init; }
+
+    /// <summary>Optional dark-theme image source extracted from a <c>&lt;picture&gt;</c> element.</summary>
+    public string? DarkSource { get; init; }
+
+    /// <summary>Optional light-theme image source extracted from a <c>&lt;picture&gt;</c> element.</summary>
+    public string? LightSource { get; init; }
+
+    /// <summary>Theme visibility constraint derived from URL fragment suffixes such as <c>#gh-dark-mode-only</c>.</summary>
+    public ImageThemeVisibility ThemeVisibility { get; init; }
 
     /// <summary>Zero-based UTF-16 character offset in the Markdown source where this item begins.</summary>
     public required int SourceOffset { get; init; }

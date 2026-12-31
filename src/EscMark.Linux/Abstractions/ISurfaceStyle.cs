@@ -1,3 +1,4 @@
+using EscMark.Linux.Abstractions.Styling;
 using EscMark.Linux.Graphics;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Workbench.Abstractions.Settings;
@@ -8,12 +9,15 @@ using EscMark.Workbench.Abstractions.Theming;
 namespace EscMark.Linux.Abstractions;
 
 /// <summary>
-/// Strategy encapsulating all visual geometry and chrome drawing differences between Flat, ClassicTui, and Islands UI styles.
+/// Strategy encapsulating all visual geometry and chrome drawing differences between Flat, ClassicTui, Islands, and Shadcn UI styles.
 /// </summary>
 internal interface ISurfaceStyle
 {
     /// <summary>UI style identity implemented by this strategy.</summary>
     UiStyle Style { get; }
+
+    /// <summary>Semantic chrome color slots used by shared painters.</summary>
+    SurfaceAccentSlots AccentSlots { get; }
 
     /// <summary>Whether box-drawing characters use heavier classic terminal strokes.</summary>
     bool HeavyBoxDrawing { get; }
@@ -85,6 +89,14 @@ internal interface ISurfaceStyle
     /// <param name="ctx">Current frame paint context.</param>
     /// <param name="rect">Segmented control bounding rectangle.</param>
     void DrawSegmentedControlFrame(PaintContext ctx, PaneRect rect);
+
+    /// <summary>Draws an individual item inside a segmented control group.</summary>
+    /// <param name="ctx">Current frame paint context.</param>
+    /// <param name="rect">Segment bounding rectangle.</param>
+    /// <param name="isActive">Whether this segment is currently selected.</param>
+    /// <param name="isHovered">Whether the pointer hovers this segment.</param>
+    /// <param name="isLastSegment">Whether this is the final segment in the group.</param>
+    void DrawSegmentedControlItem(PaintContext ctx, PaneRect rect, bool isActive, bool isHovered, bool isLastSegment);
 
     /// <summary>Draws a floating popup menu or tooltip frame with optional drop shadow.</summary>
     /// <param name="ctx">Current frame paint context.</param>

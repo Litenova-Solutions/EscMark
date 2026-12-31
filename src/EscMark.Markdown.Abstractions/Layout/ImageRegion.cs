@@ -1,3 +1,5 @@
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
+
 namespace EscMark.Markdown.Abstractions.Layout;
 
 /// <summary>
@@ -66,7 +68,22 @@ public sealed class ImageRegion
     public int? PreferredHeightPx { get; init; }
 
     /// <summary>
+    /// Optional percentage width relative to the containing content width.
+    /// </summary>
+    public int? WidthPercent { get; init; }
+
+    /// <summary>
+    /// Theme visibility constraint derived from URL fragment suffixes such as <c>#gh-dark-mode-only</c>.
+    /// </summary>
+    public ImageThemeVisibility ThemeVisibility { get; init; }
+
+    /// <summary>
     /// Whether the image should be horizontally centered within the preview content width.
     /// </summary>
     public bool Centered { get; init; }
+
+    /// <summary>
+    /// Horizontal alignment hint for this image region.
+    /// </summary>
+    public TextAlignment Alignment { get; init; }
 }

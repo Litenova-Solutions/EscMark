@@ -2,7 +2,10 @@ using EscMark.Linux.Graphics;
 using EscMark.Linux.Imaging;
 using EscMark.Linux.Typography;
 using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Layout.Regions;
+using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Styling;
+using EscMark.Workbench.Abstractions.Theming;
 using EscMark.Workbench.Abstractions.Views.Chrome;
 using EscMark.Workbench.Abstractions.Views.Layout;
 using EscMark.Workbench.Abstractions.Views.Preview;
@@ -10,28 +13,29 @@ using EscMark.Workbench.Abstractions.Views.Preview;
 namespace EscMark.Linux.Panes;
 
 /// <summary>
-/// Paints standalone Markdown images and remote or missing-file placeholder cards inside the preview pane.
+/// Paints standalone Markdown images, horizontal badge strips, inline images, and placeholder cards inside the preview pane.
 /// </summary>
 internal sealed class ImageBlockPainter
 {
     private readonly ImageTextureCache _textureCache;
 
     /// <summary>Creates an image block painter backed by <paramref name="textureCache"/>.</summary>
-    /// <param name="textureCache">LRU cache of decoded SDL image textures.</param>
+    /// <param name="textureCache">LRU cache of decoded image textures.</param>
     public ImageBlockPainter(ImageTextureCache textureCache)
     {
         ArgumentNullException.ThrowIfNull(textureCache);
         _textureCache = textureCache;
     }
 
-    /// <summary>Paints all visible standalone images and horizontal badge strips within <paramref name="bodyRect"/>.</summary>
+    /// <summary>Paints all visible standalone images, horizontal badge strips, and inline images within <paramref name="bodyRect"/>.</summary>
     /// <param name="ctx">Current frame paint context.</param>
     /// <param name="bodyRect">Scrollable preview body rectangle.</param>
     public void Paint(PaintContext ctx, PaneRect bodyRect)
     {
         IReadOnlyList<ImageRegion> images = ctx.Document.Layout.Images;
         IReadOnlyList<ImageStripRegion> strips = ctx.Document.Layout.ImageStrips;
-        if (images.Count == 0 && strips.Count == 0)
+        IReadOnlyList<InlineImageRegion> inlineImages = ctx.Document.Layout.InlineImages;
+        if (images.Count == 0 && strips.Count == 0 && inlineImages.Count == 0)
         {
             return;
         }
@@ -43,6 +47,7 @@ internal sealed class ImageBlockPainter
         var bodyClip = new PaneRect(bodyRect.X + clipInset, bodyRect.Y, Math.Max(1, bodyRect.Width - (clipInset * 2)), Math.Max(1, bodyRect.Height));
         int stroke = ctx.Style.GetBorderThicknessPx(cellW);
         RgbaColor borderColor = ctx.Style.GetFrameBorderColor(ctx.Palette);
+        bool isDarkTheme = IsDarkPalette(ctx.Palette);
 
         int padY = ctx.Layout.PanePaddingY;
         int firstVisibleLine = Math.Max(0, preview.LineMetrics.FindLineAtY(preview.ScrollOffsetPx - padY - cellH) - 1);
@@ -50,7 +55,12 @@ internal sealed class ImageBlockPainter
 
         if (strips.Count > 0)
         {
-            PaintImageStrips(ctx, preview, strips, bodyRect, bodyClip, firstVisibleLine, lastVisibleLine, cellH);
+            PaintImageStrips(ctx, preview, strips, bodyRect, bodyClip, firstVisibleLine, lastVisibleLine, cellH, isDarkTheme);
+        }
+
+        if (inlineImages.Count > 0)
+        {
+            PaintInlineImages(ctx, preview, inlineImages, bodyRect, bodyClip, firstVisibleLine, lastVisibleLine, cellH, isDarkTheme);
         }
 
         if (images.Count == 0)
@@ -81,7 +91,12 @@ internal sealed class ImageBlockPainter
                 break;
             }
 
-            if (preview.ComputeImageBounds(image) is not { } bounds)
+            if (preview.IsLineHiddenByCollapsedDetails(image.VisualLineIndex))
+            {
+                continue;
+            }
+
+            if (preview.ComputeImageBounds(image) is not { } bounds || bounds.IsHiddenByTheme)
             {
                 continue;
             }
@@ -101,7 +116,12 @@ internal sealed class ImageBlockPainter
             {
                 if (bounds.ResolvedLocalPath is { } localPath)
                 {
-                    ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(ctx.RenderTarget, localPath);
+                    ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(
+                        ctx.RenderTarget,
+                        localPath,
+                        bounds.ImageRect.Width,
+                        bounds.ImageRect.Height,
+                        isDarkTheme);
                     switch (lookup.Status)
                     {
                         case ImageTextureStatus.Ready when lookup.Texture != nint.Zero:
@@ -138,7 +158,8 @@ internal sealed class ImageBlockPainter
         PaneRect bodyClip,
         int firstVisibleLine,
         int lastVisibleLine,
-        int cellH)
+        int cellH,
+        bool isDarkTheme)
     {
         int lo = 0;
         int hi = strips.Count;
@@ -164,6 +185,11 @@ internal sealed class ImageBlockPainter
                 break;
             }
 
+            if (preview.IsLineHiddenByCollapsedDetails(strip.VisualLineIndex))
+            {
+                continue;
+            }
+
             if (preview.ComputeImageStripBounds(strip) is not { } bounds)
             {
                 continue;
@@ -185,9 +211,19 @@ internal sealed class ImageBlockPainter
                 for (int j = 0; j < items.Count; j++)
                 {
                     ImageStripItemBounds item = items[j];
+                    if (item.IsHiddenByTheme)
+                    {
+                        continue;
+                    }
+
                     if (item.ResolvedLocalPath is { } localPath)
                     {
-                        ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(ctx.RenderTarget, localPath);
+                        ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(
+                            ctx.RenderTarget,
+                            localPath,
+                            item.Rect.Width,
+                            item.Rect.Height,
+                            isDarkTheme);
                         if (lookup.Status == ImageTextureStatus.Ready && lookup.Texture != nint.Zero)
                         {
                             ctx.RenderTarget.DrawImage(lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, item.Rect);
@@ -201,6 +237,163 @@ internal sealed class ImageBlockPainter
                 }
             }
         }
+    }
+
+    private void PaintInlineImages(
+        PaintContext ctx,
+        IPreviewPaneView preview,
+        IReadOnlyList<InlineImageRegion> inlineImages,
+        PaneRect bodyRect,
+        PaneRect bodyClip,
+        int firstVisibleLine,
+        int lastVisibleLine,
+        int cellH,
+        bool isDarkTheme)
+    {
+        int lo = 0;
+        int hi = inlineImages.Count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (inlineImages[mid].VisualLineIndex < firstVisibleLine)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        RgbaColor paneBg = ctx.Palette[ColorSlot.Background];
+        for (int i = lo; i < inlineImages.Count; i++)
+        {
+            InlineImageRegion img = inlineImages[i];
+            if (img.VisualLineIndex > lastVisibleLine)
+            {
+                break;
+            }
+
+            if (preview.IsLineHiddenByCollapsedDetails(img.VisualLineIndex))
+            {
+                continue;
+            }
+
+            InlineImageVisualBounds? bounds = preview.ComputeInlineImageBounds(img);
+            if (bounds is null || bounds.IsHiddenByTheme || !bounds.Rect.IsVisible)
+            {
+                continue;
+            }
+
+            if (bounds.Rect.Bottom < bodyRect.Y - cellH)
+            {
+                continue;
+            }
+
+            if (bounds.Rect.Y > bodyRect.Bottom + cellH)
+            {
+                break;
+            }
+
+            if (bounds.ResolvedLocalPath is not { } localPath)
+            {
+                continue;
+            }
+
+            ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(
+                ctx.RenderTarget,
+                localPath,
+                bounds.Rect.Width,
+                bounds.Rect.Height,
+                isDarkTheme);
+            if (lookup.Status != ImageTextureStatus.Ready || lookup.Texture == nint.Zero)
+            {
+                continue;
+            }
+
+            using (ClipScope.Enter(ctx, bodyClip))
+            {
+                int lineCellW = Math.Max(1, preview.LineMetrics.GetLineCellWidth(img.VisualLineIndex));
+                int lineH = Math.Max(1, preview.LineMetrics.GetLineHeight(img.VisualLineIndex));
+                int lineTopY = bodyRect.Y + ctx.Layout.PanePaddingY + preview.LineMetrics.GetLineTopY(img.VisualLineIndex) - (int)preview.ScrollOffsetPx;
+                int textBoxH = lineH;
+                int? cellRightLimitPx = null;
+                if ((uint)img.VisualLineIndex < (uint)ctx.Document.Layout.Lines.Count)
+                {
+                    StyledLine line = ctx.Document.Layout.Lines[img.VisualLineIndex];
+                    if (ctx.Appearance.UseScaledHeadings && line.HasBottomRule && line.HeadingLevel is 1 or 2)
+                    {
+                        textBoxH = Math.Max(cellH, lineH - 7);
+                    }
+
+                    int borderCol = FindNextTableBorderColumn(line, img.StartColumn + img.ColumnSpan);
+                    if (borderCol >= 0)
+                    {
+                        int textStartX = ctx.Layout.PreviewContentOriginX + ctx.Layout.PreviewTextStartOffsetPx;
+                        cellRightLimitPx = textStartX + (borderCol * lineCellW) - 2;
+                    }
+                }
+
+                PaneRect drawRect = bounds.Rect;
+                if (cellRightLimitPx is { } rightLimit && drawRect.Right > rightLimit)
+                {
+                    int availW = Math.Max(12, rightLimit - drawRect.X);
+                    float scale = availW / (float)Math.Max(1, drawRect.Width);
+                    int fittedH = Math.Max(8, (int)MathF.Round(drawRect.Height * scale));
+                    int fittedY = lineTopY + Math.Max(0, (textBoxH - fittedH) / 2);
+                    drawRect = new PaneRect(drawRect.X, fittedY, availW, fittedH);
+                }
+
+                int spanW = Math.Max(drawRect.Width, img.ColumnSpan * lineCellW);
+                if (cellRightLimitPx is { } clearLimit)
+                {
+                    spanW = Math.Min(spanW, Math.Max(1, clearLimit - drawRect.X));
+                }
+
+                int clearTopY = Math.Min(drawRect.Y - 1, lineTopY);
+                int clearBottomY = Math.Max(drawRect.Bottom + 1, lineTopY + textBoxH);
+                if (textBoxH < lineH)
+                {
+                    clearBottomY = Math.Min(clearBottomY, lineTopY + textBoxH);
+                }
+
+                var clearRect = new PaneRect(drawRect.X - 2, clearTopY, spanW + 4, Math.Max(1, clearBottomY - clearTopY));
+                ctx.Batch.Reset();
+                ctx.Batch.AddRect(clearRect, paneBg);
+                ctx.Flush();
+                ctx.RenderTarget.DrawImage(lookup.Texture, lookup.Dimensions.WidthPx, lookup.Dimensions.HeightPx, drawRect);
+            }
+        }
+    }
+
+    private static int FindNextTableBorderColumn(StyledLine line, int startColumn)
+    {
+        int col = 0;
+        ReadOnlySpan<StyledSpan> spans = line.Spans.Span;
+        for (int i = 0; i < spans.Length; i++)
+        {
+            ReadOnlySpan<char> text = spans[i].TextSpan;
+            int endCol = col + text.Length;
+            if (endCol > startColumn)
+            {
+                int localStart = Math.Max(0, startColumn - col);
+                int rel = text[localStart..].IndexOf('\u2502');
+                if (rel >= 0)
+                {
+                    return col + localStart + rel;
+                }
+            }
+
+            col = endCol;
+        }
+
+        return -1;
+    }
+
+    private static bool IsDarkPalette(ColorPalette palette)
+    {
+        RgbaColor bg = palette[ColorSlot.Background];
+        return ((bg.Red * 299) + (bg.Green * 587) + (bg.Blue * 114)) < 128_000;
     }
 
     private static void PaintLocalImage(
@@ -278,7 +471,11 @@ internal sealed class ImageBlockPainter
         RgbaColor borderColor,
         int stroke)
     {
-        string titleText = bounds.IsRemote ? "Remote image (click to open in browser)" : "Image not found";
+        string titleText = !string.IsNullOrWhiteSpace(bounds.FailureReason)
+            ? (bounds.IsRemote ? $"Remote image failed ({bounds.FailureReason})" : $"Image unavailable ({bounds.FailureReason})")
+            : bounds.IsRemote
+                ? "Remote image (click to open in browser)"
+                : "Image not found";
         bool isInteractive = bounds.IsRemote || image.LinkTarget is not null;
         PaintStatusCard(ctx, image, bounds, borderColor, stroke, titleText, isInteractive);
     }

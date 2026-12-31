@@ -26,6 +26,18 @@ internal sealed class LocalDirectoryWatcherFactory : IDirectoryWatcherFactory
         _diagnosticSink = diagnosticSink;
     }
 
+    private static readonly string[] UnsafeRoots =
+    [
+        "/",
+        "/home",
+        "/usr",
+        "/var",
+        "/etc",
+        "/proc",
+        "/sys",
+        "/tmp",
+    ];
+
     /// <inheritdoc/>
     public IDirectoryWatcher Watch(string directoryPath, Action onChanged)
     {
@@ -35,6 +47,14 @@ internal sealed class LocalDirectoryWatcherFactory : IDirectoryWatcherFactory
         string fullPath = Path.GetFullPath(directoryPath);
         if (!_fileSystem.DirectoryExists(fullPath))
         {
+            return LocalDirectoryWatcher.CreateInactive(fullPath, _diagnosticSink);
+        }
+
+        if (IsUnsafeWatchRoot(fullPath))
+        {
+            _diagnosticSink.ReportWarning(
+                nameof(LocalDirectoryWatcherFactory),
+                $"Skipping recursive directory watch on broad system or home root '{fullPath}'.");
             return LocalDirectoryWatcher.CreateInactive(fullPath, _diagnosticSink);
         }
 
@@ -58,5 +78,36 @@ internal sealed class LocalDirectoryWatcherFactory : IDirectoryWatcherFactory
                 ex);
             return LocalDirectoryWatcher.CreateInactive(fullPath, _diagnosticSink);
         }
+    }
+
+    private static bool IsUnsafeWatchRoot(string fullPath)
+    {
+        string normalized = TrimTrailingSeparators(fullPath);
+        string userProfile = TrimTrailingSeparators(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        if (!string.IsNullOrEmpty(userProfile) && string.Equals(normalized, userProfile, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        for (int i = 0; i < UnsafeRoots.Length; i++)
+        {
+            if (string.Equals(normalized, UnsafeRoots[i], StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string TrimTrailingSeparators(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return string.Empty;
+        }
+
+        string trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return trimmed.Length == 0 ? Path.DirectorySeparatorChar.ToString() : trimmed;
     }
 }

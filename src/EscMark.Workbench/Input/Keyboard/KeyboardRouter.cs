@@ -4,6 +4,7 @@ using EscMark.Workbench.Abstractions.Views.Dialogs;
 using EscMark.Workbench.Abstractions.Views.Document;
 using EscMark.Workbench.Abstractions.Views.Layout;
 using EscMark.Workbench.Documents;
+using EscMark.Workbench.Input.Keyboard.Editing;
 
 namespace EscMark.Workbench.Input.Keyboard;
 
@@ -28,21 +29,23 @@ internal sealed class KeyboardRouter
     private readonly IInputMode _imageViewerMode;
     private readonly IInputMode _unsavedMode;
     private readonly IInputMode _fileActionMode;
+    private readonly IInputMode _workspaceSearchMode;
 
     private char? _pendingChord;
     private long _pendingChordTimestamp;
 
     /// <summary>Creates a keyboard router bound to <paramref name="workbench"/>.</summary>
-    public KeyboardRouter(Workbench workbench, TimeProvider timeProvider)
+    public KeyboardRouter(Workbench workbench, TimeProvider timeProvider, MarkdownEditingHelper editingHelper)
     {
         ArgumentNullException.ThrowIfNull(workbench);
         ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(editingHelper);
         _workbench = workbench;
         _timeProvider = timeProvider;
         _fileTreeMode = new FileTreeMode(workbench, StartChord);
         _previewMode = new PreviewMode(workbench, StartChord);
         _editorNormalMode = new EditorNormalMode(workbench, StartChord);
-        _editorInsertMode = new EditorInsertMode(workbench);
+        _editorInsertMode = new EditorInsertMode(workbench, editingHelper);
         _commandBarMode = new CommandBarMode(workbench);
         _findBarMode = new FindBarMode(workbench);
         _filterListMode = new FilterListModalMode(workbench);
@@ -51,6 +54,7 @@ internal sealed class KeyboardRouter
         _imageViewerMode = new ImageViewerModalMode(workbench);
         _unsavedMode = new UnsavedChangesModalMode(workbench);
         _fileActionMode = new FileActionModalMode(workbench);
+        _workspaceSearchMode = new WorkspaceSearchModalMode(workbench);
     }
 
     /// <summary>Dispatches a key-press event.</summary>
@@ -74,9 +78,11 @@ internal sealed class KeyboardRouter
             return;
         }
 
+        bool findFocused = _workbench.FindBar.IsOpen && (_workbench.FindBar.IsInputFocused || _workbench.FindBar.IsReplaceFocused);
+
         if (_workbench.Dialogs.Overlay is ActiveOverlay.None
             && _workbench.Chrome.Mode is not (SessionMode.Command or SessionMode.Search)
-            && !(_workbench.FindBar.IsOpen && _workbench.FindBar.IsInputFocused)
+            && !findFocused
             && key.Modifiers == KeyModifiers.Alt)
         {
             if (key.Key == KeyCode.Left)
@@ -106,7 +112,7 @@ internal sealed class KeyboardRouter
 
         if (_workbench.Dialogs.Overlay is ActiveOverlay.None
             && _workbench.FindBar.IsOpen
-            && !_workbench.FindBar.IsInputFocused
+            && !findFocused
             && key.Key == KeyCode.Escape)
         {
             _workbench.CloseFindBar();
@@ -116,7 +122,7 @@ internal sealed class KeyboardRouter
 
         if (_workbench.Dialogs.Overlay is ActiveOverlay.None
             && _workbench.Chrome.Mode is not (SessionMode.Command or SessionMode.Search)
-            && !(_workbench.FindBar.IsOpen && _workbench.FindBar.IsInputFocused)
+            && !findFocused
             && HandleGlobalShortcut(key))
         {
             _workbench.RefreshChrome();
@@ -125,7 +131,7 @@ internal sealed class KeyboardRouter
 
         if (_workbench.Dialogs.Overlay is ActiveOverlay.None
             && _workbench.Chrome.Mode is not (SessionMode.Command or SessionMode.Search or SessionMode.EditInsert)
-            && !(_workbench.FindBar.IsOpen && _workbench.FindBar.IsInputFocused)
+            && !findFocused
             && TryCompleteChord(key))
         {
             _workbench.RefreshChrome();
@@ -198,9 +204,10 @@ internal sealed class KeyboardRouter
         ActiveOverlay.ImageViewer => _imageViewerMode,
         ActiveOverlay.UnsavedChanges => _unsavedMode,
         ActiveOverlay.FileAction => _fileActionMode,
+        ActiveOverlay.WorkspaceSearch => _workspaceSearchMode,
         ActiveOverlay.FileFinder or ActiveOverlay.LinkPicker => _filterListMode,
         _ when _workbench.Chrome.Mode is SessionMode.Command or SessionMode.Search => _commandBarMode,
-        _ when _workbench.FindBar.IsOpen && _workbench.FindBar.IsInputFocused => _findBarMode,
+        _ when _workbench.FindBar.IsOpen && (_workbench.FindBar.IsInputFocused || _workbench.FindBar.IsReplaceFocused) => _findBarMode,
         _ when _workbench.Chrome.Mode == SessionMode.EditInsert => _editorInsertMode,
         _ when _workbench.Chrome.Mode == SessionMode.EditNormal && _workbench.Chrome.Focus == PaneFocus.Editor => _editorNormalMode,
         _ when _workbench.Chrome.Focus == PaneFocus.FileTree => _fileTreeMode,
@@ -219,6 +226,34 @@ internal sealed class KeyboardRouter
 
         switch (key.Key)
         {
+            case KeyCode.O when shift:
+                _workbench.Execute(new DocumentCommand.OpenFolder());
+                return true;
+
+            case KeyCode.O:
+                _workbench.Execute(new DocumentCommand.OpenFile());
+                return true;
+
+            case KeyCode.N:
+                _workbench.Execute(new DocumentCommand.NewUntitled());
+                return true;
+
+            case KeyCode.W:
+                _workbench.Execute(new DocumentCommand.CloseTab());
+                return true;
+
+            case KeyCode.Tab:
+                _workbench.Execute(shift ? new DocumentCommand.PreviousTab() : new DocumentCommand.NextTab());
+                return true;
+
+            case >= KeyCode.Digit1 and <= KeyCode.Digit9:
+                _workbench.Execute(new DocumentCommand.SelectTab { TabIndex = key.Key - KeyCode.Digit1 });
+                return true;
+
+            case KeyCode.S when shift:
+                _workbench.Execute(new DocumentCommand.SaveAs());
+                return true;
+
             case KeyCode.S:
                 _workbench.SaveActiveDocument();
                 return true;
@@ -227,8 +262,36 @@ internal sealed class KeyboardRouter
                 _workbench.OpenFileFinder();
                 return true;
 
+            case KeyCode.F when shift:
+                _workbench.Execute(new ViewCommand.SearchWorkspace());
+                return true;
+
             case KeyCode.F:
                 _workbench.OpenFindBar();
+                return true;
+
+            case KeyCode.H:
+                _workbench.Execute(new ViewCommand.FindAndReplace());
+                return true;
+
+            case KeyCode.M when shift:
+                _workbench.Execute(new ViewCommand.ToggleOutline());
+                return true;
+
+            case KeyCode.B when shift && _workbench.IsEditing:
+                _workbench.Execute(new DocumentCommand.FormatBold());
+                return true;
+
+            case KeyCode.I when _workbench.IsEditing:
+                _workbench.Execute(new DocumentCommand.FormatItalic());
+                return true;
+
+            case KeyCode.K when _workbench.IsEditing:
+                _workbench.Execute(new DocumentCommand.InsertLink());
+                return true;
+
+            case KeyCode.E when _workbench.IsEditing:
+                _workbench.Execute(new DocumentCommand.FormatInlineCode());
                 return true;
 
             case KeyCode.C:

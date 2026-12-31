@@ -236,6 +236,7 @@ public sealed class WaylandSurfaceTests
 
         surface.SetClipboardText("hello wayland");
         Assert.Equal("hello wayland", surface.GetClipboardText());
+        Assert.Null(surface.GetClipboardPng());
 
         var classifier = new StubHitTestClassifier();
         surface.SetHitTestClassifier(classifier);
@@ -245,6 +246,81 @@ public sealed class WaylandSurfaceTests
         surface.Wake();
         Assert.True(surface.WaitEvent(50, out WindowEvent? ev));
         Assert.IsType<WindowEvent.Wakeup>(ev);
+    }
+
+    [Fact]
+    public void PremultipliedBilinearScalingPreservesWhiteEdgeOverWhiteBackdrop()
+    {
+        IWindowSurfaceFactory factory = WaylandSurfaceFactory.CreateDefault();
+        using IWindowSurface surface = factory.CreateOffscreenSurface(16, 4);
+        ISurfaceCanvas canvas = surface.Canvas;
+
+        // Clear backdrop to pure white.
+        canvas.Clear(new SurfaceColor(255, 255, 255, 255));
+
+        // 2x1 image: opaque white left pixel bordering fully transparent black (0, 0, 0, 0) right pixel.
+        SurfaceImageHandle icon = canvas.CreateRgbaImage(2, 1);
+        byte[] iconBytes =
+        [
+            255, 255, 255, 255,   0, 0, 0, 0,
+        ];
+        canvas.UpdateRgbaImage(icon, new SurfaceRect(0, 0, 2, 1), iconBytes, strideBytes: 8);
+        canvas.BlitImage(icon, new SurfaceRect(0, 0, 2, 1), new SurfaceRect(0, 0, 16, 4));
+        canvas.DestroyImage(icon);
+
+        byte[] rgb = new byte[16 * 4 * 3];
+        canvas.CopyRgb24To(rgb);
+
+        // Straight-alpha interpolation darkens transition pixels to gray; premultiplied keeps every pixel pure white.
+        for (int x = 0; x < 16; x++)
+        {
+            AssertPixel(rgb, 16, x, 1, 255, 255, 255);
+        }
+    }
+
+    [Fact]
+    public void AreaDownsamplingAveragesAllSourcePixelsInsteadOfSkipping()
+    {
+        IWindowSurfaceFactory factory = WaylandSurfaceFactory.CreateDefault();
+        using IWindowSurface surface = factory.CreateOffscreenSurface(2, 2);
+        ISurfaceCanvas canvas = surface.Canvas;
+
+        canvas.Clear(new SurfaceColor(0, 0, 0, 255));
+
+        // 8x8 high-contrast checkerboard of opaque red (255, 0, 0) and opaque blue (0, 0, 255).
+        // Downsampling 8x8 -> 2x2 averages each 4x4 quadrant (8 red + 8 blue) to (128, 0, 128).
+        SurfaceImageHandle pattern = canvas.CreateRgbaImage(8, 8);
+        byte[] rgba = new byte[8 * 8 * 4];
+        for (int y = 0; y < 8; y++)
+        {
+            for (int x = 0; x < 8; x++)
+            {
+                int o = ((y * 8) + x) * 4;
+                bool isRed = ((x + y) & 1) == 0;
+                rgba[o] = isRed ? (byte)255 : (byte)0;
+                rgba[o + 1] = 0;
+                rgba[o + 2] = isRed ? (byte)0 : (byte)255;
+                rgba[o + 3] = 255;
+            }
+        }
+
+        canvas.UpdateRgbaImage(pattern, new SurfaceRect(0, 0, 8, 8), rgba, strideBytes: 32);
+        canvas.BlitImage(pattern, new SurfaceRect(0, 0, 8, 8), new SurfaceRect(0, 0, 2, 2));
+        canvas.DestroyImage(pattern);
+
+        byte[] rgb = new byte[2 * 2 * 3];
+        canvas.CopyRgb24To(rgb);
+
+        for (int y = 0; y < 2; y++)
+        {
+            for (int x = 0; x < 2; x++)
+            {
+                int i = ((y * 2) + x) * 3;
+                Assert.InRange(rgb[i], (byte)126, (byte)129);
+                Assert.Equal((byte)0, rgb[i + 1]);
+                Assert.InRange(rgb[i + 2], (byte)126, (byte)129);
+            }
+        }
     }
 
     [Fact]

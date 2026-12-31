@@ -1,5 +1,7 @@
 using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
 using EscMark.Markdown.Styling;
 
 namespace EscMark.Markdown.Layout;
@@ -11,7 +13,8 @@ internal sealed class LayoutContext
 {
     internal const int BlockquoteIndentColumns = 2;
 
-    internal static readonly StyledSpan BlockquoteBarSpan = new("▎ ", MarkdownStyles.BlockquoteBar);
+    internal static readonly StyledSpan BlockquoteBarSpan = new("\u258E ", MarkdownStyles.BlockquoteBar);
+    internal static readonly StyledSpan CalloutIndentSpan = new("  ", MarkdownStyles.Marker);
 
     public LayoutContext(
         int maxColumns,
@@ -22,7 +25,13 @@ internal sealed class LayoutContext
         List<int> headingIndices,
         List<CodeBlockRegion> codeBlocks,
         List<ImageRegion> images,
-        List<ImageStripRegion> imageStrips)
+        List<ImageStripRegion> imageStrips,
+        List<InlineImageRegion> inlineImages,
+        List<DiagramRegion> diagrams,
+        List<DetailsRegion> detailsSections,
+        List<CalloutRegion> callouts,
+        List<TaskCheckboxRegion> taskCheckboxes,
+        List<DocumentHeading> headings)
     {
         MaxColumns = maxColumns;
         UseScaledHeadings = useScaledHeadings;
@@ -33,6 +42,12 @@ internal sealed class LayoutContext
         CodeBlocks = codeBlocks;
         Images = images;
         ImageStrips = imageStrips;
+        InlineImages = inlineImages;
+        Diagrams = diagrams;
+        DetailsSections = detailsSections;
+        Callouts = callouts;
+        TaskCheckboxes = taskCheckboxes;
+        Headings = headings;
     }
 
     public int MaxColumns { get; }
@@ -53,11 +68,28 @@ internal sealed class LayoutContext
 
     public List<ImageStripRegion> ImageStrips { get; }
 
+    public List<InlineImageRegion> InlineImages { get; }
+
+    public List<DiagramRegion> Diagrams { get; }
+
+    public List<DetailsRegion> DetailsSections { get; }
+
+    public List<CalloutRegion> Callouts { get; }
+
+    public List<TaskCheckboxRegion> TaskCheckboxes { get; }
+
+    public List<DocumentHeading> Headings { get; }
+
+    public Stack<(DetailsSectionId Id, int SummaryLine, int BodyStart, bool IsOpen, int? SourceLine)> OpenDetails { get; } = [];
+
+    public Stack<(AlertKind Kind, int StartLine, int BlockquoteCols)> OpenCallouts { get; } = [];
+
     public void AppendBlockquoteBars(ref int mark, int depth)
     {
+        int calloutDepth = OpenCallouts.Count > 0 ? OpenCallouts.Peek().BlockquoteCols / BlockquoteIndentColumns : 0;
         for (int i = 0; i < depth; i++)
         {
-            Arena.Add(BlockquoteBarSpan, ref mark);
+            Arena.Add(i < calloutDepth ? CalloutIndentSpan : BlockquoteBarSpan, ref mark);
         }
     }
 
@@ -70,7 +102,8 @@ internal sealed class LayoutContext
 
         if (depth == 1)
         {
-            return Arena.Single(BlockquoteBarSpan);
+            bool insideCallout = OpenCallouts.Count > 0 && OpenCallouts.Peek().BlockquoteCols >= BlockquoteIndentColumns;
+            return Arena.Single(insideCallout ? CalloutIndentSpan : BlockquoteBarSpan);
         }
 
         int mark = Arena.Begin();

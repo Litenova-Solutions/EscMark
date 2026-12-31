@@ -1,15 +1,17 @@
 using EscMark.Workbench.Abstractions.Platform;
 using EscMark.Workbench.Abstractions.Views.Layout;
 using EscMark.Workbench.Abstractions.Views.Preview;
+using EscMark.Workbench.Abstractions.Views.StartPage;
 using EscMark.Workbench.Abstractions.Views.Workspace;
 using EscMark.Workbench.Layout;
+using EscMark.Workbench.Workspace.StartPage;
 using EscMark.Workbench.Workspace.Tree;
 
 namespace EscMark.Workbench.Workspace;
 
 /// <summary>
 /// Domain aggregate root owning the workspace file tree, file operations, fuzzy matcher, document storage,
-/// directory change watcher, and file tree vertical scrollbar state.
+/// directory change watcher, outline tab state, Start Page layout, and file tree vertical scrollbar state.
 /// </summary>
 internal sealed class Workspace : IWorkspaceView, IDisposable
 {
@@ -19,10 +21,15 @@ internal sealed class Workspace : IWorkspaceView, IDisposable
     private readonly DocumentStorage _storage;
     private readonly IDirectoryWatcherFactory _watcherFactory;
     private readonly WorkspaceLayout _layout;
+    private readonly StartPageLayoutComposer _startPageComposer = new();
     private IDirectoryWatcher? _watcher;
     private int _externalChangeFlag;
     private float _scrollPx;
+    private float _outlineScrollPx;
     private int _dragOffsetY;
+    private IReadOnlyList<string> _recentFiles = [];
+    private IReadOnlyList<string> _recentFolders = [];
+    private int _startPageSelectedIndex = -1;
 
     /// <summary>Initializes the workspace aggregate root.</summary>
     public Workspace(
@@ -64,6 +71,41 @@ internal sealed class Workspace : IWorkspaceView, IDisposable
     public string RootDirectory => _tree.RootDirectory;
 
     /// <inheritdoc />
+    public bool HasWorkspace => _tree.HasWorkspace;
+
+    /// <inheritdoc />
+    public bool IsScanTruncated => _tree.IsScanTruncated;
+
+    /// <inheritdoc />
+    public SidebarTab ActiveSidebarTab { get; private set; } = SidebarTab.Files;
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> RecentFiles => _recentFiles;
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> RecentFolders => _recentFolders;
+
+    /// <inheritdoc />
+    public int ActiveOutlineHeadingIndex { get; private set; } = -1;
+
+    /// <inheritdoc />
+    public int OutlineScrollOffsetPx => (int)MathF.Round(_outlineScrollPx);
+
+    /// <inheritdoc />
+    public StartPageLayout StartPage => _startPageComposer.Compose(
+        _layout,
+        _tree.HasWorkspace,
+        _recentFiles,
+        _recentFolders,
+        _startPageSelectedIndex);
+
+    /// <inheritdoc />
+    public PaneRect FilesTabBounds => ComputeSidebarHeaderTabs().FilesTab;
+
+    /// <inheritdoc />
+    public PaneRect OutlineTabBounds => ComputeSidebarHeaderTabs().OutlineTab;
+
+    /// <inheritdoc />
     public string FilterQuery => _tree.FilterQuery;
 
     /// <inheritdoc />
@@ -87,11 +129,66 @@ internal sealed class Workspace : IWorkspaceView, IDisposable
     /// <summary>Currently selected tree node, or <see langword="null"/> if none.</summary>
     public FileTreeNode? SelectedNode => _tree.SelectedNode;
 
+    /// <summary>Updates the recent file and folder lists displayed on the Start Page.</summary>
+    public void SyncRecentLists(IReadOnlyList<string> recentFiles, IReadOnlyList<string> recentFolders)
+    {
+        ArgumentNullException.ThrowIfNull(recentFiles);
+        ArgumentNullException.ThrowIfNull(recentFolders);
+        _recentFiles = recentFiles;
+        _recentFolders = recentFolders;
+    }
+
+    /// <summary>Updates the selected entry index for keyboard navigation on the Start Page.</summary>
+    public void SetStartPageSelectedEntry(int index) => _startPageSelectedIndex = index;
+
+    /// <summary>Opens or switches the active workspace folder at runtime.</summary>
+    public void OpenWorkspace(string directoryPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
+        _tree.SetRootDirectory(directoryPath);
+        _scrollPx = 0f;
+        _outlineScrollPx = 0f;
+        ActiveOutlineHeadingIndex = -1;
+        ActiveSidebarTab = SidebarTab.Files;
+        StartWatching();
+    }
+
+    /// <summary>Switches the active sidebar tab between Files and Outline.</summary>
+    public void SetSidebarTab(SidebarTab tab) => ActiveSidebarTab = tab;
+
+    /// <summary>Scrolls the outline panel vertically by <paramref name="deltaPx"/> pixels.</summary>
+    public void ScrollOutlineBy(float deltaPx)
+        => _outlineScrollPx = Math.Max(0f, _outlineScrollPx + deltaPx);
+
+    /// <summary>Updates the active heading index highlighted in the outline panel.</summary>
+    public void UpdateActiveOutlineHeading(int headingIndex)
+        => ActiveOutlineHeadingIndex = headingIndex;
+
+    /// <summary>Computes the Files and Outline tab rectangles inside the top header of <see cref="IWorkspaceLayoutView.FileTreeRect"/>.</summary>
+    public (PaneRect FilesTab, PaneRect OutlineTab) ComputeSidebarHeaderTabs()
+    {
+        PaneRect treeRect = _layout.FileTreeRect;
+        if (!treeRect.IsVisible)
+        {
+            return (PaneRect.Empty, PaneRect.Empty);
+        }
+
+        int headerH = _layout.PaneHeaderHeightPx;
+        int halfW = Math.Max(1, treeRect.Width / 2);
+        PaneRect filesTab = new(treeRect.X, treeRect.Y, halfW, headerH);
+        PaneRect outlineTab = new(treeRect.X + halfW, treeRect.Y, Math.Max(1, treeRect.Width - halfW), headerH);
+        return (filesTab, outlineTab);
+    }
+
     /// <summary>Starts or restarts watching <see cref="RootDirectory"/> for external filesystem changes.</summary>
     public void StartWatching()
     {
         _watcher?.Dispose();
-        _watcher = _watcherFactory.Watch(_tree.RootDirectory, OnDirectoryChanged);
+        _watcher = null;
+        if (_tree.HasWorkspace)
+        {
+            _watcher = _watcherFactory.Watch(_tree.RootDirectory, OnDirectoryChanged);
+        }
     }
 
     /// <summary>Consumes any pending external filesystem change notification reported by the watcher.</summary>

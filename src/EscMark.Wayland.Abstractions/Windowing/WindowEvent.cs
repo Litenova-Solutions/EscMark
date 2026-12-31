@@ -123,4 +123,11 @@ public abstract class WindowEvent
     public sealed class Wakeup : WindowEvent
     {
     }
+
+    /// <summary>One or more local files were dropped onto the window surface.</summary>
+    public sealed class FilesDropped : WindowEvent
+    {
+        /// <summary>Local filesystem paths decoded from the drop URI list.</summary>
+        public required IReadOnlyList<string> Paths { get; init; }
+    }
 }

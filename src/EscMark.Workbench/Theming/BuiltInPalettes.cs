@@ -129,6 +129,66 @@ internal static class BuiltInPalettes
         id: new ThemeId.BuiltIn { Theme = BuiltInTheme.TerminalLight },
         pairedBuiltInTheme: BuiltInTheme.TerminalDark);
 
+    /// <summary>Monochrome Zinc dark palette inspired by shadcn/ui.</summary>
+    public static ColorPalette ShadcnDark { get; } = new(
+        "Shadcn Dark",
+        [
+            new RgbaColor(5, 5, 7),       // Canvas
+            new RgbaColor(9, 9, 11),      // Background (#09090b Zinc-950)
+            new RgbaColor(24, 24, 27),    // Surface (#18181b Zinc-900)
+            new RgbaColor(228, 228, 231), // ForegroundPrimary (#e4e4e7 Zinc-200)
+            new RgbaColor(250, 250, 250), // ForegroundBright (#fafafa Zinc-50)
+            new RgbaColor(161, 161, 170), // ForegroundSecondary (#a1a1aa Zinc-400)
+            new RgbaColor(124, 124, 134), // ForegroundMuted (Zinc-500+, AA contrast)
+            new RgbaColor(82, 82, 91),    // GutterText (#52525b Zinc-600)
+            new RgbaColor(34, 211, 238),  // AccentCyan (Cyan-400)
+            new RgbaColor(74, 222, 128),  // AccentGreen (Green-400)
+            new RgbaColor(251, 146, 60),  // AccentOrange (Orange-400)
+            new RgbaColor(96, 165, 250),  // AccentBlue (Blue-400)
+            new RgbaColor(192, 132, 252), // AccentPurple (Purple-400)
+            new RgbaColor(250, 204, 21),  // AccentYellow (Yellow-400)
+            new RgbaColor(248, 113, 113), // AccentRed (Red-400)
+            new RgbaColor(39, 39, 42),    // Border (#27272a Zinc-800)
+            new RgbaColor(63, 63, 70),    // SelectionBackground (#3f3f46 Zinc-700)
+            new RgbaColor(250, 250, 250), // SelectionForeground (#fafafa Zinc-50)
+            new RgbaColor(250, 250, 250), // HighlightBackground (#fafafa primary)
+            new RgbaColor(24, 24, 27),    // HighlightForeground (#18181b primary-foreground)
+        ],
+        isLight: false,
+        pairedThemeName: "Shadcn Light",
+        id: new ThemeId.BuiltIn { Theme = BuiltInTheme.ShadcnDark },
+        pairedBuiltInTheme: BuiltInTheme.ShadcnLight);
+
+    /// <summary>Monochrome Zinc light palette inspired by shadcn/ui.</summary>
+    public static ColorPalette ShadcnLight { get; } = new(
+        "Shadcn Light",
+        [
+            new RgbaColor(244, 244, 245), // Canvas (#f4f4f5 Zinc-100)
+            new RgbaColor(255, 255, 255), // Background (#ffffff)
+            new RgbaColor(244, 244, 245), // Surface (#f4f4f5 Zinc-100)
+            new RgbaColor(24, 24, 27),    // ForegroundPrimary (#18181b Zinc-900)
+            new RgbaColor(9, 9, 11),      // ForegroundBright (#09090b Zinc-950)
+            new RgbaColor(82, 82, 91),    // ForegroundSecondary (#52525b Zinc-600)
+            new RgbaColor(113, 113, 122), // ForegroundMuted (#71717a Zinc-500)
+            new RgbaColor(161, 161, 170), // GutterText (#a1a1aa Zinc-400)
+            new RgbaColor(8, 145, 178),   // AccentCyan (Cyan-600)
+            new RgbaColor(22, 163, 74),   // AccentGreen (Green-600)
+            new RgbaColor(234, 88, 12),   // AccentOrange (Orange-600)
+            new RgbaColor(37, 99, 235),   // AccentBlue (Blue-600)
+            new RgbaColor(147, 51, 234),  // AccentPurple (Purple-600)
+            new RgbaColor(202, 138, 4),   // AccentYellow (Yellow-600)
+            new RgbaColor(220, 38, 38),   // AccentRed (Red-600)
+            new RgbaColor(228, 228, 231), // Border (#e4e4e7 Zinc-200)
+            new RgbaColor(212, 212, 216), // SelectionBackground (#d4d4d8 Zinc-300)
+            new RgbaColor(9, 9, 11),      // SelectionForeground (#09090b Zinc-950)
+            new RgbaColor(24, 24, 27),    // HighlightBackground (#18181b primary)
+            new RgbaColor(250, 250, 250), // HighlightForeground (#fafafa primary-foreground)
+        ],
+        isLight: true,
+        pairedThemeName: "Shadcn Dark",
+        id: new ThemeId.BuiltIn { Theme = BuiltInTheme.ShadcnLight },
+        pairedBuiltInTheme: BuiltInTheme.ShadcnDark);
+
     /// <summary>Ordered list of all built-in palettes.</summary>
     public static IReadOnlyList<ColorPalette> All { get; } =
     [
@@ -136,6 +196,8 @@ internal static class BuiltInPalettes
         JetBrainsRiderLight,
         TerminalDark,
         TerminalLight,
+        ShadcnDark,
+        ShadcnLight,
     ];
 
     /// <summary>Returns the built-in palette matching <paramref name="theme"/>.</summary>
@@ -144,6 +206,8 @@ internal static class BuiltInPalettes
         BuiltInTheme.JetBrainsRiderLight => JetBrainsRiderLight,
         BuiltInTheme.TerminalDark => TerminalDark,
         BuiltInTheme.TerminalLight => TerminalLight,
+        BuiltInTheme.ShadcnDark => ShadcnDark,
+        BuiltInTheme.ShadcnLight => ShadcnLight,
         _ => JetBrainsRiderDark,
     };
 
@@ -153,6 +217,8 @@ internal static class BuiltInPalettes
         BuiltInTheme.JetBrainsRiderDark => BuiltInTheme.JetBrainsRiderLight,
         BuiltInTheme.JetBrainsRiderLight => BuiltInTheme.TerminalDark,
         BuiltInTheme.TerminalDark => BuiltInTheme.TerminalLight,
+        BuiltInTheme.TerminalLight => BuiltInTheme.ShadcnDark,
+        BuiltInTheme.ShadcnDark => BuiltInTheme.ShadcnLight,
         _ => BuiltInTheme.JetBrainsRiderDark,
     };
 
@@ -179,6 +245,8 @@ internal static class BuiltInPalettes
             "light" or "rider-light" or "rider-islands-light" or "jetbrains-light" => JetBrainsRiderLight,
             "terminal" or "terminal-dark" or "classic" or "classic-dark" => TerminalDark,
             "terminal-light" or "classic-light" => TerminalLight,
+            "shadcn" or "shadcn-dark" or "zinc" or "zinc-dark" => ShadcnDark,
+            "shadcn-light" or "zinc-light" => ShadcnLight,
             _ => null,
         };
         return palette is not null;

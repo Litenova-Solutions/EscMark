@@ -6,7 +6,7 @@ using EscMark.Markdown.Abstractions.Tables;
 namespace EscMark.Markdown.Abstractions;
 
 /// <summary>
-/// Represents a Markdown document aggregate exposing lazily parsed structure, layout, syntax highlighting, and table formatting.
+/// Represents a Markdown document aggregate exposing lazily parsed structure, layout, syntax highlighting, table formatting, and HTML export.
 /// </summary>
 public interface IMarkdownDocument
 {
@@ -77,4 +77,11 @@ public interface IMarkdownDocument
         int oldLineCount,
         int newLineCount,
         bool mayAffectTables = true);
+
+    /// <summary>
+    /// Exports this document to a standalone, self-contained HTML5 string.
+    /// </summary>
+    /// <param name="options">Optional export settings including title, theme, and diagram SVG callback.</param>
+    /// <returns>The rendered HTML5 document text.</returns>
+    string ExportHtml(HtmlExportOptions? options = null);
 }

@@ -1,5 +1,7 @@
+using System.Text.RegularExpressions;
 using EscMark.Markdown.Abstractions;
 using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Markdown.Abstractions.Tables;
 using EscMark.Workbench.Abstractions;
@@ -14,22 +16,28 @@ using EscMark.Workbench.Abstractions.Views.Document;
 using EscMark.Workbench.Abstractions.Views.Finding;
 using EscMark.Workbench.Abstractions.Views.Layout;
 using EscMark.Workbench.Abstractions.Views.Preview;
+using EscMark.Workbench.Abstractions.Views.StartPage;
 using EscMark.Workbench.Abstractions.Views.Workspace;
 using EscMark.Workbench.Commands;
 using EscMark.Workbench.Components.Chrome;
 using EscMark.Workbench.Components.Dialogs;
 using EscMark.Workbench.Components.Finding;
 using EscMark.Workbench.Documents;
+using EscMark.Workbench.Documents.Tabs;
 using EscMark.Workbench.Documents.Wrapping;
 using EscMark.Workbench.Input;
 using EscMark.Workbench.Input.Keyboard;
+using EscMark.Workbench.Input.Keyboard.Editing;
 using EscMark.Workbench.Input.Pointer;
 using EscMark.Workbench.Layout;
 using EscMark.Workbench.Navigation;
 using EscMark.Workbench.Panes;
+using EscMark.Workbench.Panes.Editor;
+using EscMark.Workbench.Panes.Preview;
 using EscMark.Workbench.Settings;
 using EscMark.Workbench.Theming;
 using EscMark.Workbench.Workspace;
+using EscMark.Workbench.Workspace.Search;
 using EscMark.Workbench.Workspace.Tree;
 
 namespace EscMark.Workbench;
@@ -40,16 +48,20 @@ namespace EscMark.Workbench;
 /// </summary>
 internal sealed class Workbench : IWorkbench
 {
+    private static readonly TimeSpan RegexReplaceTimeout = TimeSpan.FromMilliseconds(200);
+
     private readonly IFileSystem _fileSystem;
     private readonly HostEffectQueue _effects = new();
     private readonly NavigationHistory _history = new();
     private readonly WorkbenchCommandDispatcher _commands;
     private readonly KeyboardRouter _keyboard;
     private readonly PointerRouter _pointer;
+    private readonly WorkspaceSearcher _workspaceSearcher;
+    private readonly MarkdownEditingHelper _editingHelper = new();
     private ViewMode _preferredDocumentViewMode;
 
     public Workbench(
-        string targetPath,
+        string? targetPath,
         WorkbenchSettings settings,
         string? initialThemeName,
         IMarkdownDocumentFactory markdownDocuments,
@@ -63,7 +75,6 @@ internal sealed class Workbench : IWorkbench
         long maxFileSizeBytes = WorkbenchMetrics.DefaultMaxFileSizeBytes,
         bool deferInitialLayout = false)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(markdownDocuments);
         ArgumentNullException.ThrowIfNull(themeResolver);
@@ -75,12 +86,11 @@ internal sealed class Workbench : IWorkbench
         ArgumentNullException.ThrowIfNull(remoteImageStore);
 
         _fileSystem = fileSystem;
+        _workspaceSearcher = new WorkspaceSearcher(fileSystem);
         _preferredDocumentViewMode = settings.ViewMode;
 
-        string fullPath = Path.GetFullPath(targetPath);
-        string rootDir = fileSystem.FileExists(fullPath)
-            ? Path.GetDirectoryName(fullPath) ?? Environment.CurrentDirectory
-            : fileSystem.DirectoryExists(fullPath) ? fullPath : Environment.CurrentDirectory;
+        string? fullTargetPath = string.IsNullOrWhiteSpace(targetPath) ? null : Path.GetFullPath(targetPath);
+        string? rootDir = ResolveInitialWorkspaceRoot(fullTargetPath, fileSystem);
 
         Layout = new WorkspaceLayout();
         Layout.SetTreeWidthRatio(settings.TreeWidthRatio);
@@ -95,7 +105,7 @@ internal sealed class Workbench : IWorkbench
 
         var codeBlocks = new CodeBlockViewport(timeProvider);
         var imageResolver = new PreviewImageResolver(fileSystem, imageSizeReader, remoteImageStore);
-        Preview = new PreviewPane(Document, Layout, Appearance, new PreviewLineMetrics(), codeBlocks, new PreviewSelection(codeBlocks), imageResolver, rootDir);
+        Preview = new PreviewPane(Document, Layout, Appearance, new PreviewLineMetrics(), codeBlocks, new PreviewSelection(codeBlocks), imageResolver, rootDir ?? string.Empty);
         ScrollSync = new ScrollSynchronizer(Editor, Preview, Layout, Document);
 
         Chrome = new WorkbenchChrome(new ChromeLayoutComposer());
@@ -108,12 +118,13 @@ internal sealed class Workbench : IWorkbench
         var fileOps = new WorkspaceFileOperations(tree, fileSystem, diagnostics);
         var storage = new DocumentStorage(maxFileSizeBytes, fileSystem, diagnostics);
         Workspace = new Workspace.Workspace(tree, fileOps, fuzzy, storage, watcherFactory, Layout);
+        Workspace.SyncRecentLists(Appearance.RecentFiles, Appearance.RecentFolders);
 
         _commands = new WorkbenchCommandDispatcher(this, new ExCommandInterpreter());
-        _keyboard = new KeyboardRouter(this, timeProvider);
+        _keyboard = new KeyboardRouter(this, timeProvider, _editingHelper);
         _pointer = new PointerRouter(this);
 
-        InitializeTarget(fullPath, settings, fileSystem, deferInitialLayout);
+        InitializeTarget(fullTargetPath, rootDir, settings, fileSystem, deferInitialLayout);
     }
 
     public Workspace.Workspace Workspace { get; }
@@ -160,6 +171,12 @@ internal sealed class Workbench : IWorkbench
             case InputEvent.PointerUp up: _pointer.HandlePointerUp(up); break;
             case InputEvent.MouseWheel wheel: _pointer.HandleWheel(wheel); break;
             case InputEvent.RemoteImagesUpdated: OnRemoteImagesUpdated(); break;
+            case InputEvent.FilesDropped dropped: HandleFilesDropped(dropped.Paths); break;
+            case InputEvent.ExternalFileOpened opened: OpenExternalFile(opened.FilePath); break;
+            case InputEvent.ExternalFolderOpened folder: OpenWorkspaceFolder(folder.FolderPath); break;
+            case InputEvent.ExternalSavePathChosen saved: HandleExternalSavePathChosen(saved); break;
+            case InputEvent.ImagePasted image: HandleImagePasted(image.PngBytes); break;
+            case InputEvent.SystemThemeChanged themeChanged: HandleSystemThemeChanged(themeChanged.IsDark); break;
         }
     }
 
@@ -182,7 +199,11 @@ internal sealed class Workbench : IWorkbench
         if (Workspace.ConsumeExternalChange())
         {
             Workspace.Refresh();
-            if (Document.ActiveFile is not null && !Document.IsDirty) ReloadActiveDocument();
+            if (Document.ActiveFile is not null && !Document.IsDirty)
+            {
+                ReloadActiveDocument();
+            }
+
             changed = true;
         }
 
@@ -194,7 +215,10 @@ internal sealed class Workbench : IWorkbench
 
         changed |= Preview.Tick();
         changed |= Editor.Tick();
-        if (changed) IsRepaintRequired = true;
+        if (changed)
+        {
+            IsRepaintRequired = true;
+        }
     }
 
     public void Execute(WorkbenchCommand command) => _commands.Execute(command);
@@ -210,7 +234,7 @@ internal sealed class Workbench : IWorkbench
         {
             Dialogs.Open(new ActiveOverlay.UnsavedChanges
             {
-                DocumentName = Document.DisplayFilePath.Length > 0 ? Document.DisplayFilePath : "Untitled",
+                DocumentName = GetActiveDocumentDisplayName(),
                 PendingAction = new PendingUnsavedAction.Quit(),
                 FocusedChoice = UnsavedChangesChoice.Save,
             });
@@ -230,20 +254,29 @@ internal sealed class Workbench : IWorkbench
     {
         bool changed = Chrome.SetHover(hover) || Chrome.CursorShape != cursor;
         Chrome.SetCursorShape(cursor);
-        if (changed) IsRepaintRequired = true;
+        if (changed)
+        {
+            IsRepaintRequired = true;
+        }
     }
 
     public void EmitWindowTitle()
     {
         string dirty = Document.IsDirty ? "* " : string.Empty;
-        string name = Document.DisplayFilePath.Length > 0 ? Path.GetFileName(Document.DisplayFilePath) : "Welcome";
+        string name = Document.HasOpenDocument
+            ? (Document.DisplayFilePath.Length > 0 ? Path.GetFileName(Document.DisplayFilePath) : "Untitled.md")
+            : "Start";
         _effects.Emit(new HostEffect.SetWindowTitle { Title = $"{dirty}{name} - EscMark" });
     }
 
     public void SetViewMode(ViewMode mode, bool insertMode)
     {
         Appearance.SetViewMode(mode);
-        if (Document.ActiveFile is not null) _preferredDocumentViewMode = mode;
+        if (Document.HasOpenDocument)
+        {
+            _preferredDocumentViewMode = mode;
+        }
+
         Chrome.SetFocus(mode == ViewMode.Preview ? PaneFocus.Preview : PaneFocus.Editor);
         Chrome.SetMode(mode == ViewMode.Preview ? SessionMode.Browse : insertMode ? SessionMode.EditInsert : SessionMode.EditNormal);
         RewrapAndRebuildLayout();
@@ -253,6 +286,11 @@ internal sealed class Workbench : IWorkbench
 
     public void EnterEditor(bool insertMode)
     {
+        if (!Document.HasOpenDocument)
+        {
+            return;
+        }
+
         if (Appearance.ViewMode == ViewMode.Preview)
         {
             SetViewMode(_preferredDocumentViewMode == ViewMode.Preview ? ViewMode.SplitHorizontal : _preferredDocumentViewMode, insertMode);
@@ -295,9 +333,212 @@ internal sealed class Workbench : IWorkbench
             Editor.ScrollPx = Math.Clamp(Editor.ScrollPx, 0f, Editor.GetMaxScrollPx());
         }
 
-        if (Appearance.SyncScroll) ScrollSync.SyncPreviewToEditor();
+        if (Appearance.SyncScroll)
+        {
+            ScrollSync.SyncPreviewToEditor();
+        }
+
+        SyncOutlineActiveHeading();
         EmitWindowTitle();
+        RefreshChrome();
         IsRepaintRequired = true;
+    }
+
+    public string? GetInitialDialogDirectory()
+    {
+        if (Document.ActiveFile is { } active && Path.GetDirectoryName(active.FullPath) is { Length: > 0 } dir)
+        {
+            return dir;
+        }
+
+        return Workspace.HasWorkspace ? Workspace.RootDirectory : null;
+    }
+
+    public void OpenWorkspaceFolder(string folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath))
+        {
+            return;
+        }
+
+        string fullPath = Path.GetFullPath(folderPath);
+        if (!_fileSystem.DirectoryExists(fullPath))
+        {
+            SetStatus($"Folder not found: {folderPath}");
+            return;
+        }
+
+        Workspace.OpenWorkspace(fullPath);
+        Appearance.RecordRecentFolder(fullPath);
+        Workspace.SyncRecentLists(Appearance.RecentFiles, Appearance.RecentFolders);
+        Appearance.Display.ShowFileTree = true;
+        Workspace.SetSidebarTab(SidebarTab.Files);
+        Chrome.SetFocus(Document.HasOpenDocument ? Chrome.Focus : PaneFocus.FileTree);
+        SetStatus($"Opened folder {Path.GetFileName(fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))}");
+        RewrapAndRebuildLayout();
+        EmitPersistSettings();
+        IsRepaintRequired = true;
+    }
+
+    public void OpenExternalFile(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        string fullPath = Path.GetFullPath(filePath);
+        if (!_fileSystem.FileExists(fullPath))
+        {
+            SetStatus($"File not found: {filePath}");
+            return;
+        }
+
+        if (!Workspace.HasWorkspace)
+        {
+            string? parent = Path.GetDirectoryName(fullPath);
+            if (IsSafeWorkspaceRoot(parent))
+            {
+                Workspace.OpenWorkspace(parent!);
+                Appearance.RecordRecentFolder(parent!);
+            }
+        }
+
+        OpenFileInternal(new FileEntryId(fullPath), revealInTree: Workspace.HasWorkspace, deferLayout: false, recordHistory: true);
+        Appearance.RecordRecentFile(fullPath);
+        Workspace.SyncRecentLists(Appearance.RecentFiles, Appearance.RecentFolders);
+        EmitPersistSettings();
+    }
+
+    public void NewUntitledDocument()
+    {
+        SaveCurrentTabViewState();
+        Document.OpenNewUntitled();
+        Preview.ResetScroll();
+        Editor.ResetScroll();
+        Editor.SyncedSelectionFromPreview = null;
+        if (Appearance.ViewMode == ViewMode.Preview)
+        {
+            Appearance.SetViewMode(ViewMode.SplitHorizontal);
+            _preferredDocumentViewMode = ViewMode.SplitHorizontal;
+        }
+
+        Chrome.SetFocus(PaneFocus.Editor);
+        Chrome.SetMode(SessionMode.EditInsert);
+        SetStatus($"Created {Document.DisplayFilePath}");
+        EmitWindowTitle();
+        RewrapAndRebuildLayout();
+        IsRepaintRequired = true;
+    }
+
+    public void SelectTab(int index)
+    {
+        if (index < 0 || index >= Document.TabCount || index == Document.ActiveTabIndex)
+        {
+            return;
+        }
+
+        SaveCurrentTabViewState();
+        if (!Document.SelectTab(index))
+        {
+            return;
+        }
+
+        RestoreActiveTabViewState();
+        EmitWindowTitle();
+        RewrapAndRebuildLayout();
+        SyncOutlineActiveHeading();
+        IsRepaintRequired = true;
+    }
+
+    public void CycleTab(int delta)
+    {
+        if (Document.TabCount <= 1)
+        {
+            return;
+        }
+
+        int next = ((Document.ActiveTabIndex + delta) % Document.TabCount + Document.TabCount) % Document.TabCount;
+        SelectTab(next);
+    }
+
+    public void RequestCloseTab(int? tabIndex = null)
+    {
+        int index = tabIndex ?? Document.ActiveTabIndex;
+        if (Document.GetTab(index) is not { } tab)
+        {
+            return;
+        }
+
+        if (tab.IsDirty)
+        {
+            if (index != Document.ActiveTabIndex)
+            {
+                SelectTab(index);
+            }
+
+            Dialogs.Open(new ActiveOverlay.UnsavedChanges
+            {
+                DocumentName = tab.DisplayFilePath.Length > 0 ? tab.DisplayFilePath : tab.UntitledName,
+                PendingAction = new PendingUnsavedAction.CloseTab { TabIndex = index },
+                FocusedChoice = UnsavedChangesChoice.Save,
+            });
+            IsRepaintRequired = true;
+            return;
+        }
+
+        CloseTabCore(index);
+    }
+
+    private void CloseTabCore(int index)
+    {
+        bool closingActive = index == Document.ActiveTabIndex;
+        if (!closingActive)
+        {
+            SaveCurrentTabViewState();
+        }
+
+        if (!Document.CloseTab(index))
+        {
+            return;
+        }
+
+        if (!Document.HasOpenDocument)
+        {
+            Preview.ResetScroll();
+            Editor.ResetScroll();
+            Editor.SyncedSelectionFromPreview = null;
+            Appearance.SetViewMode(ViewMode.Preview);
+            Chrome.SetFocus(PaneFocus.Preview);
+            Chrome.SetMode(SessionMode.Browse);
+            Workspace.UpdateActiveOutlineHeading(-1);
+        }
+        else if (closingActive)
+        {
+            RestoreActiveTabViewState();
+        }
+
+        EmitWindowTitle();
+        RewrapAndRebuildLayout();
+        IsRepaintRequired = true;
+    }
+
+    public void ActivateStartPageAction(StartPageAction action)
+    {
+        switch (action)
+        {
+            case StartPageAction.OpenFile:
+                _effects.Emit(new HostEffect.RequestOpenFileDialog { InitialDirectory = GetInitialDialogDirectory() });
+                break;
+
+            case StartPageAction.OpenFolder:
+                _effects.Emit(new HostEffect.RequestOpenFolderDialog { InitialDirectory = GetInitialDialogDirectory() });
+                break;
+
+            case StartPageAction.NewUntitled:
+                NewUntitledDocument();
+                break;
+        }
     }
 
     public void OpenFile(FileEntryId fileId, bool revealInTree = false)
@@ -305,22 +546,55 @@ internal sealed class Workbench : IWorkbench
 
     private void OpenFileInternal(FileEntryId fileId, bool revealInTree, bool deferLayout, bool recordHistory = true)
     {
+        int existingTab = Document.FindTabIndex(fileId);
+        if (existingTab >= 0)
+        {
+            if (existingTab != Document.ActiveTabIndex)
+            {
+                if (recordHistory && CaptureCurrentLocation() is { } prevSwitch)
+                {
+                    _history.Record(prevSwitch);
+                }
+
+                SelectTab(existingTab);
+            }
+
+            if (revealInTree && Workspace.HasWorkspace)
+            {
+                Workspace.RevealFile(fileId);
+            }
+
+            return;
+        }
+
         NavigationLocation? previousLocation = recordHistory ? CaptureCurrentLocation() : null;
         DocumentLoadResult result = Workspace.LoadDocument(fileId);
-        if (result is not DocumentLoadResult.Loaded loaded) { ReportLoadFailure(result); return; }
+        if (result is not DocumentLoadResult.Loaded loaded)
+        {
+            ReportLoadFailure(result);
+            return;
+        }
 
         if (previousLocation is { } prev && prev.FileId != fileId)
         {
             _history.Record(prev);
         }
 
-        string displayPath = Workspace.GetRelativePath(fileId);
-        Document.Load(fileId, loaded.Content, displayPath);
+        SaveCurrentTabViewState();
+        string displayPath = FormatDisplayPath(fileId);
+        Document.OpenInTab(fileId, loaded.Content, displayPath);
         Preview.ResetScroll();
         Editor.ResetScroll();
         Editor.SyncedSelectionFromPreview = null;
 
-        if (revealInTree) Workspace.RevealFile(fileId);
+        Appearance.RecordRecentFile(fileId.FullPath);
+        Workspace.SyncRecentLists(Appearance.RecentFiles, Appearance.RecentFolders);
+
+        if (revealInTree && Workspace.HasWorkspace)
+        {
+            Workspace.RevealFile(fileId);
+        }
+
         Chrome.SetFocus(Appearance.ViewMode == ViewMode.Preview ? PaneFocus.Preview : PaneFocus.Editor);
         Chrome.SetMode(IsEditing ? SessionMode.EditNormal : SessionMode.Browse);
         SetStatus($"Opened {displayPath}");
@@ -332,25 +606,21 @@ internal sealed class Workbench : IWorkbench
     }
 
     public void RequestOpenFile(FileEntryId fileId, bool revealInTree = false)
-    {
-        if (Document.IsDirty)
-        {
-            Dialogs.Open(new ActiveOverlay.UnsavedChanges
-            {
-                DocumentName = Document.DisplayFilePath.Length > 0 ? Document.DisplayFilePath : "Untitled",
-                PendingAction = new PendingUnsavedAction.OpenFile { TargetFile = fileId, RevealInTree = revealInTree },
-                FocusedChoice = UnsavedChangesChoice.Save,
-            });
-            IsRepaintRequired = true;
-            return;
-        }
-
-        OpenFile(fileId, revealInTree);
-    }
+        => OpenFile(fileId, revealInTree);
 
     public bool SaveActiveDocument()
     {
-        if (Document.ActiveFile is not { } fileId || Document.Buffer is not { } buffer) return false;
+        if (Document.Buffer is not { } buffer)
+        {
+            return false;
+        }
+
+        if (Document.ActiveFile is not { } fileId)
+        {
+            SaveAsActiveDocument();
+            return false;
+        }
+
         if (Workspace.SaveDocument(fileId, buffer.GetText()) is DocumentSaveResult.Failed failure)
         {
             SetStatus(failure.ErrorMessage);
@@ -364,9 +634,57 @@ internal sealed class Workbench : IWorkbench
         return true;
     }
 
+    public void SaveAsActiveDocument()
+    {
+        if (!Document.HasOpenDocument)
+        {
+            return;
+        }
+
+        string suggested = Document.ActiveFile is { } fileId
+            ? fileId.FileName
+            : (string.IsNullOrWhiteSpace(Document.DisplayFilePath) ? "Untitled.md" : Path.GetFileName(Document.DisplayFilePath));
+
+        _effects.Emit(new HostEffect.RequestSaveFileDialog
+        {
+            InitialDirectory = GetInitialDialogDirectory(),
+            SuggestedFileName = suggested,
+            ExportFormat = null,
+        });
+    }
+
+    public void RequestExport(ExportFormat format)
+    {
+        if (!Document.HasOpenDocument)
+        {
+            SetStatus("Open a document before exporting");
+            return;
+        }
+
+        string baseName = Document.ActiveFile is { } fileId
+            ? Path.GetFileNameWithoutExtension(fileId.FileName)
+            : Path.GetFileNameWithoutExtension(Document.DisplayFilePath);
+        if (string.IsNullOrWhiteSpace(baseName))
+        {
+            baseName = "document";
+        }
+
+        string ext = format == ExportFormat.Pdf ? ".pdf" : ".html";
+        _effects.Emit(new HostEffect.RequestSaveFileDialog
+        {
+            InitialDirectory = GetInitialDialogDirectory(),
+            SuggestedFileName = $"{baseName}{ext}",
+            ExportFormat = format,
+        });
+    }
+
     public void ReloadActiveDocument()
     {
-        if (Document.ActiveFile is not { } fileId) return;
+        if (Document.ActiveFile is not { } fileId)
+        {
+            return;
+        }
+
         DocumentLoadResult result = Workspace.LoadDocument(fileId);
         if (result is DocumentLoadResult.Loaded loaded)
         {
@@ -388,6 +706,7 @@ internal sealed class Workbench : IWorkbench
             {
                 WidthPx = resized.WidthPx,
                 HeightPx = resized.HeightPx,
+                DpiScale = resized.DpiScale,
                 CellWidthPx = resized.CellWidthPx,
                 CellHeightPx = resized.CellHeightPx,
                 GutterCellWidthPx = resized.GutterCellWidthPx,
@@ -418,7 +737,139 @@ internal sealed class Workbench : IWorkbench
 
         SyncPreviewSelectionToEditor();
         ClampAllScrolls();
-        if (FindBar.IsOpen || FindBar.IsActive) FindBar.Recompute(Document.Layout, Document.Buffer);
+        SyncOutlineActiveHeading();
+        if (FindBar.IsOpen || FindBar.IsActive)
+        {
+            FindBar.Recompute(Document.Layout, Document.Buffer);
+        }
+    }
+
+    public void SyncOutlineActiveHeading()
+    {
+        IReadOnlyList<DocumentHeading> headings = Document.Layout.Headings;
+        if (!Document.HasOpenDocument || headings.Count == 0)
+        {
+            Workspace.UpdateActiveOutlineHeading(-1);
+            return;
+        }
+
+        int topLine = Preview.Metrics.FindLineAtY((int)MathF.Max(0f, Preview.ScrollPx));
+        int activeIdx = 0;
+        for (int i = 0; i < headings.Count; i++)
+        {
+            if (headings[i].VisualLineIndex <= topLine)
+            {
+                activeIdx = i;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        Workspace.UpdateActiveOutlineHeading(activeIdx);
+    }
+
+    public void JumpToOutlineHeading(int headingIndex)
+    {
+        IReadOnlyList<DocumentHeading> headings = Document.Layout.Headings;
+        if (headingIndex < 0 || headingIndex >= headings.Count)
+        {
+            return;
+        }
+
+        if (CaptureCurrentLocation() is { } beforeJump)
+        {
+            _history.Record(beforeJump);
+        }
+
+        int lineIdx = headings[headingIndex].VisualLineIndex;
+        Preview.ScrollPx = Math.Max(0f, Preview.Metrics.GetLineTopY(lineIdx));
+        Preview.ClampScroll();
+        Workspace.UpdateActiveOutlineHeading(headingIndex);
+        if (Appearance.SyncScroll)
+        {
+            ScrollSync.SyncEditorToPreview();
+        }
+
+        IsRepaintRequired = true;
+    }
+
+    public void ToggleDetailsSection(DetailsSectionId id)
+    {
+        Preview.ToggleDetails(id);
+        IsRepaintRequired = true;
+    }
+
+    public void ToggleDiagramSource(DiagramId id)
+    {
+        Preview.ToggleDiagramSource(id);
+        IsRepaintRequired = true;
+    }
+
+    public void ToggleTaskCheckbox(TaskCheckboxRegion checkbox)
+    {
+        ArgumentNullException.ThrowIfNull(checkbox);
+        if (Document.Buffer is not { } buffer)
+        {
+            return;
+        }
+
+        int lineIdx = checkbox.SourceLine - 1;
+        if (lineIdx < 0 || lineIdx >= buffer.LineCount)
+        {
+            return;
+        }
+
+        string line = buffer.Lines[lineIdx];
+        int offset = checkbox.BracketContentOffset;
+        if (offset < 0 || offset >= line.Length)
+        {
+            return;
+        }
+
+        char current = line[offset];
+        string replacement = current is 'x' or 'X' ? " " : "x";
+        buffer.Selection = new TextSelection(
+            new TextPosition(lineIdx, offset),
+            new TextPosition(lineIdx, offset + 1));
+        buffer.Insert(replacement);
+        OnEditorMutated(ensureCursorVisible: false);
+        Document.FlushPendingRecompile(GetPreviewWrapColumns(), Appearance.UseScaledHeadings);
+        OnPreviewLayoutChanged();
+        IsRepaintRequired = true;
+    }
+
+    public void ApplyMarkdownFormatting(string prefix, string suffix, string placeholder)
+    {
+        if (Document.Buffer is not { } buffer)
+        {
+            return;
+        }
+
+        if (Appearance.ViewMode == ViewMode.Preview)
+        {
+            SetViewMode(ViewMode.SplitHorizontal, insertMode: true);
+        }
+
+        _editingHelper.WrapSelectionOrPlaceholder(buffer, prefix, suffix, placeholder);
+        OnEditorMutated();
+    }
+
+    public void InsertMarkdownLink()
+    {
+        if (Document.Buffer is not { } buffer)
+        {
+            return;
+        }
+
+        if (Appearance.ViewMode == ViewMode.Preview)
+        {
+            SetViewMode(ViewMode.SplitHorizontal, insertMode: true);
+        }
+
+        _editingHelper.InsertLink(buffer);
+        OnEditorMutated();
     }
 
     public void SyncEditorFocusToPreview()
@@ -462,7 +913,8 @@ internal sealed class Workbench : IWorkbench
     {
         SyncLayoutContext();
         Layout.Recompute(CreateLayoutOptions());
-        if (Document.ActiveFile is not null)
+        RecomputeTabBounds();
+        if (Document.HasOpenDocument)
         {
             Document.Rewrap(GetPreviewWrapColumns(), Appearance.UseScaledHeadings);
             OnPreviewLayoutChanged();
@@ -479,6 +931,7 @@ internal sealed class Workbench : IWorkbench
     public void RefreshChrome()
     {
         SyncLayoutContext();
+        RecomputeTabBounds();
         Chrome.SetShowTopBar(ShowTopBar);
         Chrome.RebuildSnapshot(new ChromeState
         {
@@ -489,6 +942,8 @@ internal sealed class Workbench : IWorkbench
             IsLightTheme = Appearance.IsLightTheme,
             PreviewWidthPercent = Appearance.PreviewWidthPercent,
             ShowFileTree = Appearance.ShowFileTree,
+            ShowOutline = Appearance.ShowOutline,
+            FollowSystemTheme = Appearance.FollowSystemTheme,
             ShowLineNumbers = Appearance.ShowLineNumbers,
             WordWrapEditor = Appearance.EditorWordWrap,
             ScrollEditorTables = Appearance.ScrollEditorTables,
@@ -500,6 +955,7 @@ internal sealed class Workbench : IWorkbench
             IsFindBarOpen = FindBar.IsOpen,
             IsHelpOpen = Dialogs.Overlay is ActiveOverlay.Help,
             IsLinkPickerOpen = Dialogs.Overlay is ActiveOverlay.LinkPicker,
+            RecentFiles = Appearance.RecentFiles,
             IsPreviewWidthPopupOpen = Chrome.IsPreviewWidthPopupOpen,
             IsAppearancePopupOpen = Chrome.IsAppearancePopupOpen,
             OpenMenuId = Chrome.OpenMenuId,
@@ -511,14 +967,24 @@ internal sealed class Workbench : IWorkbench
     {
         Dialogs.Close();
         Chrome.SetHover(HoverState.Empty);
-        if (choice == UnsavedChangesChoice.Cancel) { IsRepaintRequired = true; return; }
-        if (choice == UnsavedChangesChoice.Save && !SaveActiveDocument()) { IsRepaintRequired = true; return; }
+        if (choice == UnsavedChangesChoice.Cancel)
+        {
+            IsRepaintRequired = true;
+            return;
+        }
+
+        if (choice == UnsavedChangesChoice.Save && !SaveActiveDocument())
+        {
+            IsRepaintRequired = true;
+            return;
+        }
 
         switch (dialog.PendingAction)
         {
             case PendingUnsavedAction.Quit: _effects.Emit(new HostEffect.Quit()); break;
             case PendingUnsavedAction.OpenFile open: OpenFile(open.TargetFile, open.RevealInTree); break;
             case PendingUnsavedAction.NavigateHistory nav: NavigateHistoryCore(nav.Forward); break;
+            case PendingUnsavedAction.CloseTab close: CloseTabCore(close.TabIndex); break;
         }
     }
 
@@ -531,6 +997,58 @@ internal sealed class Workbench : IWorkbench
     public void OpenLinkPicker()
     {
         Dialogs.Open(new ActiveOverlay.LinkPicker { Query = string.Empty, Matches = FilterLinks(string.Empty), SelectedIndex = 0 });
+        IsRepaintRequired = true;
+    }
+
+    public void OpenWorkspaceSearch()
+    {
+        Dialogs.Open(new ActiveOverlay.WorkspaceSearch
+        {
+            Query = string.Empty,
+            MatchCase = false,
+            UseRegex = false,
+            HasInvalidRegex = false,
+            Matches = [],
+            SelectedIndex = 0,
+        });
+        IsRepaintRequired = true;
+    }
+
+    public void UpdateWorkspaceSearch(string query, bool matchCase, bool useRegex)
+    {
+        IReadOnlyList<WorkspaceSearchMatch> matches = _workspaceSearcher.Search(Workspace.Tree, query, matchCase, useRegex);
+        Dialogs.UpdateOverlay(new ActiveOverlay.WorkspaceSearch
+        {
+            Query = query,
+            MatchCase = matchCase,
+            UseRegex = useRegex,
+            HasInvalidRegex = _workspaceSearcher.HasInvalidRegex,
+            Matches = matches,
+            SelectedIndex = 0,
+        });
+        IsRepaintRequired = true;
+    }
+
+    public void ActivateWorkspaceSearchResult(WorkspaceSearchMatch match)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        Dialogs.Close();
+        OpenFileInternal(match.FileId, revealInTree: true, deferLayout: false, recordHistory: true);
+
+        int zeroBasedLine = Math.Max(0, match.LineNumber - 1);
+        int zeroBasedCol = Math.Max(0, match.Column - 1);
+        if (Document.Buffer is { } buffer)
+        {
+            buffer.MoveTo(buffer.ClampPosition(new TextPosition(zeroBasedLine, zeroBasedCol)));
+            Editor.EnsureWrapUpdated();
+            Editor.EnsureCursorVisible();
+            if (Appearance.SyncScroll)
+            {
+                ScrollSync.SyncPreviewToEditor();
+            }
+        }
+
+        SetStatus($"Opened {match.RelativePath}:{match.LineNumber}");
         IsRepaintRequired = true;
     }
 
@@ -565,6 +1083,7 @@ internal sealed class Workbench : IWorkbench
 
                     Preview.ScrollPx = Preview.Metrics.GetLineTopY(i);
                     Preview.ClampScroll();
+                    SyncOutlineActiveHeading();
                     if (Appearance.SyncScroll)
                     {
                         ScrollSync.SyncEditorToPreview();
@@ -597,7 +1116,7 @@ internal sealed class Workbench : IWorkbench
                     return;
                 }
 
-                RequestOpenFile(new FileEntryId(resolved), revealInTree: true);
+                RequestOpenFile(new FileEntryId(resolved), revealInTree: Workspace.HasWorkspace);
                 return;
             }
         }
@@ -618,7 +1137,7 @@ internal sealed class Workbench : IWorkbench
         {
             Dialogs.Open(new ActiveOverlay.UnsavedChanges
             {
-                DocumentName = Document.DisplayFilePath.Length > 0 ? Document.DisplayFilePath : "Untitled",
+                DocumentName = GetActiveDocumentDisplayName(),
                 PendingAction = new PendingUnsavedAction.NavigateHistory { Forward = forward },
                 FocusedChoice = UnsavedChangesChoice.Save,
             });
@@ -645,7 +1164,7 @@ internal sealed class Workbench : IWorkbench
 
         if (Document.ActiveFile != target.FileId)
         {
-            OpenFileInternal(target.FileId, revealInTree: true, deferLayout: false, recordHistory: false);
+            OpenFileInternal(target.FileId, revealInTree: Workspace.HasWorkspace, deferLayout: false, recordHistory: false);
         }
 
         if (Document.ActiveFile == target.FileId)
@@ -659,6 +1178,7 @@ internal sealed class Workbench : IWorkbench
                 Editor.ScrollPx = Math.Clamp(target.EditorScrollPx, 0f, Editor.GetMaxScrollPx());
             }
 
+            SyncOutlineActiveHeading();
             SetStatus(forward ? $"Forward: {Document.DisplayFilePath}" : $"Back: {Document.DisplayFilePath}");
             IsRepaintRequired = true;
         }
@@ -676,12 +1196,124 @@ internal sealed class Workbench : IWorkbench
     }
 
     public void OpenFindBar() { FindBar.Open(focusInput: true); Chrome.SetSearchPromptText(FindBar.Query); IsRepaintRequired = true; }
+    public void OpenFindAndReplace() { FindBar.OpenReplace(focusQuery: true); Chrome.SetSearchPromptText(FindBar.Query); IsRepaintRequired = true; }
     public void CloseFindBar() { FindBar.Close(); Chrome.SetSearchPromptText(string.Empty); IsRepaintRequired = true; }
     public void UpdateFindQuery() { FindBar.UpdateQuery(Chrome.SearchPromptText, Document.Layout, Document.Buffer); JumpToCurrentSearchMatch(); IsRepaintRequired = true; }
 
+    public void ReplaceCurrentMatch()
+    {
+        if (Document.Buffer is not { } buffer || !FindBar.IsOpen || string.IsNullOrEmpty(FindBar.Query))
+        {
+            return;
+        }
+
+        SearchResultSet editorResults = FindBar.EditorMatches;
+        SearchMatch? activeMatch = editorResults.ActiveMatch;
+        if (activeMatch is not { } match)
+        {
+            SetStatus("No matches to replace");
+            return;
+        }
+
+        if (match.Line < 0 || match.Line >= buffer.LineCount)
+        {
+            return;
+        }
+
+        string lineText = buffer.Lines[match.Line];
+        int endCol = Math.Min(lineText.Length, match.StartColumn + match.Length);
+        string matchedText = lineText[match.StartColumn..endCol];
+        string? replacement = ComputeReplacementText(matchedText, FindBar.Query, FindBar.ReplaceText, FindBar.MatchCase, FindBar.UseRegex);
+        if (replacement is null)
+        {
+            SetStatus("Invalid regular expression");
+            return;
+        }
+
+        buffer.Selection = new TextSelection(
+            new TextPosition(match.Line, match.StartColumn),
+            new TextPosition(match.Line, endCol));
+        buffer.Insert(replacement);
+        OnEditorMutated(ensureCursorVisible: true);
+        FindBar.Recompute(Document.Layout, Document.Buffer);
+        JumpToCurrentSearchMatch();
+        SetStatus("Replaced 1 occurrence");
+        IsRepaintRequired = true;
+    }
+
+    public void ReplaceAllMatches()
+    {
+        if (Document.Buffer is not { } buffer || !FindBar.IsOpen || string.IsNullOrEmpty(FindBar.Query))
+        {
+            return;
+        }
+
+        SearchResultSet editorResults = FindBar.EditorMatches;
+        if (editorResults.Matches.Count == 0)
+        {
+            SetStatus("No matches to replace");
+            return;
+        }
+
+        Regex? regex = null;
+        if (FindBar.UseRegex)
+        {
+            try
+            {
+                RegexOptions opts = RegexOptions.Compiled | (FindBar.MatchCase ? RegexOptions.None : RegexOptions.IgnoreCase);
+                regex = new Regex(FindBar.Query, opts, RegexReplaceTimeout);
+            }
+            catch (ArgumentException)
+            {
+                SetStatus("Invalid regular expression");
+                return;
+            }
+        }
+
+        int count = 0;
+        string original = buffer.GetText();
+        string updated;
+        if (regex is not null)
+        {
+            try
+            {
+                updated = regex.Replace(original, _ =>
+                {
+                    count++;
+                    return _.Result(FindBar.ReplaceText);
+                });
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                SetStatus("Regular expression timed out");
+                return;
+            }
+        }
+        else
+        {
+            StringComparison comp = FindBar.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            updated = ReplaceLiteralAll(original, FindBar.Query, FindBar.ReplaceText, comp, out count);
+        }
+
+        if (count == 0 || !buffer.ReplaceDocument(updated))
+        {
+            SetStatus("No matches to replace");
+            return;
+        }
+
+        OnEditorMutated(ensureCursorVisible: false);
+        FindBar.Recompute(Document.Layout, Document.Buffer);
+        SetStatus($"Replaced {count} occurrence{(count == 1 ? string.Empty : "s")}");
+        IsRepaintRequired = true;
+    }
+
     public void NavigateSearchMatch(bool forward)
     {
-        if ((forward ? FindBar.MoveNext() : FindBar.MovePrevious()) is not null) JumpToCurrentSearchMatch();
+        if ((forward ? FindBar.MoveNext() : FindBar.MovePrevious()) is not null)
+        {
+            JumpToCurrentSearchMatch();
+        }
+
         IsRepaintRequired = true;
     }
 
@@ -693,6 +1325,7 @@ internal sealed class Workbench : IWorkbench
         {
             Preview.ScrollPx = Math.Max(0f, Preview.Metrics.GetLineTopY(match.Line) - (Layout.PreviewRect.Height * 0.35f));
             Preview.ClampScroll();
+            SyncOutlineActiveHeading();
             IReadOnlyList<CodeBlockRegion> codeBlocks = Document.Layout.CodeBlocks;
             for (int i = 0; i < codeBlocks.Count; i++)
             {
@@ -733,6 +1366,7 @@ internal sealed class Workbench : IWorkbench
 
         Preview.ScrollPx = Math.Max(0f, Preview.Metrics.GetLineTopY(headingLine));
         Preview.ClampScroll();
+        SyncOutlineActiveHeading();
         if (Appearance.SyncScroll) ScrollSync.SyncEditorToPreview();
         IsRepaintRequired = true;
     }
@@ -902,12 +1536,216 @@ internal sealed class Workbench : IWorkbench
         else SetStatus("Table already aligned");
     }
 
+    private void HandleFilesDropped(IReadOnlyList<string> paths)
+    {
+        for (int i = 0; i < paths.Count; i++)
+        {
+            string raw = paths[i];
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            string full = Path.GetFullPath(raw);
+            if (_fileSystem.DirectoryExists(full))
+            {
+                OpenWorkspaceFolder(full);
+            }
+            else if (_fileSystem.FileExists(full))
+            {
+                OpenExternalFile(full);
+            }
+        }
+    }
+
+    private void HandleExternalSavePathChosen(InputEvent.ExternalSavePathChosen saved)
+    {
+        if (string.IsNullOrWhiteSpace(saved.FilePath))
+        {
+            return;
+        }
+
+        if (saved.ExportFormat is { } format)
+        {
+            string title = Document.ActiveFile is { } id
+                ? Path.GetFileNameWithoutExtension(id.FileName)
+                : Path.GetFileNameWithoutExtension(Document.DisplayFilePath);
+            _effects.Emit(new HostEffect.ExportDocument
+            {
+                Format = format,
+                OutputPath = Path.GetFullPath(saved.FilePath),
+                Title = string.IsNullOrWhiteSpace(title) ? "EscMark Document" : title,
+                IsDarkTheme = !Appearance.IsLightTheme,
+            });
+            SetStatus($"Exporting {format}...");
+            return;
+        }
+
+        if (Document.Buffer is not { } buffer)
+        {
+            return;
+        }
+
+        string fullPath = Path.GetFullPath(saved.FilePath);
+        FileEntryId fileId = new(fullPath);
+        if (Workspace.SaveDocument(fileId, buffer.GetText()) is DocumentSaveResult.Failed failure)
+        {
+            SetStatus(failure.ErrorMessage);
+            return;
+        }
+
+        string displayPath = FormatDisplayPath(fileId);
+        Document.AssignSavedFile(fileId, displayPath);
+        Appearance.RecordRecentFile(fullPath);
+        Workspace.SyncRecentLists(Appearance.RecentFiles, Appearance.RecentFolders);
+        if (Workspace.HasWorkspace && PathContainment.IsInsideRoot(Workspace.RootDirectory, fullPath))
+        {
+            Workspace.Refresh();
+        }
+
+        SetStatus($"Saved {displayPath}");
+        EmitWindowTitle();
+        RefreshChrome();
+        EmitPersistSettings();
+        IsRepaintRequired = true;
+    }
+
+    private void HandleImagePasted(byte[] pngBytes)
+    {
+        if (!IsEditing || Document.Buffer is not { } buffer)
+        {
+            return;
+        }
+
+        string? baseDir = Document.ActiveFile is { } active
+            ? Path.GetDirectoryName(active.FullPath)
+            : (Workspace.HasWorkspace ? Workspace.RootDirectory : null);
+
+        if (string.IsNullOrWhiteSpace(baseDir))
+        {
+            SetStatus("Save document first to paste images");
+            return;
+        }
+
+        string assetsDir = Path.Combine(baseDir, "assets");
+        string fileName = $"pasted-{DateTime.UtcNow:yyyyMMdd-HHmmss}.png";
+        string assetPath = Path.Combine(assetsDir, fileName);
+
+        try
+        {
+            _fileSystem.CreateDirectory(assetsDir);
+            _fileSystem.WriteAllBytes(assetPath, pngBytes);
+        }
+        catch (IOException ex)
+        {
+            SetStatus($"Failed to save pasted image: {ex.Message}");
+            return;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            SetStatus($"Failed to save pasted image: {ex.Message}");
+            return;
+        }
+
+        buffer.Insert($"![pasted image](assets/{fileName})");
+        OnEditorMutated();
+        SetStatus($"Inserted assets/{fileName}");
+    }
+
+    private void HandleSystemThemeChanged(bool isDark)
+    {
+        if (!Appearance.FollowSystemTheme)
+        {
+            return;
+        }
+
+        if (Appearance.IsLightTheme == isDark)
+        {
+            ColorPalette palette = Appearance.ToggleDarkLight();
+            _effects.Emit(new HostEffect.ChangeTheme { Palette = palette });
+            RefreshChrome();
+            IsRepaintRequired = true;
+        }
+    }
+
+    private void SaveCurrentTabViewState()
+    {
+        if (!Document.HasOpenDocument)
+        {
+            return;
+        }
+
+        var (scrollPx, toggledDetails, sourceDiagrams, diagramSizes) = Preview.ExportState();
+        Document.SaveActiveTabViewState(
+            scrollPx,
+            Editor.ScrollPx,
+            new TabPreviewState
+            {
+                ToggledDetails = toggledDetails,
+                SourceDiagrams = sourceDiagrams,
+                DiagramSizes = diagramSizes,
+            });
+    }
+
+    private void RestoreActiveTabViewState()
+    {
+        if (Document.GetTab(Document.ActiveTabIndex) is not { } tab)
+        {
+            return;
+        }
+
+        if (tab.PreviewState is { } ps)
+        {
+            Preview.RestoreState(tab.PreviewScrollPx, ps.ToggledDetails, ps.SourceDiagrams, ps.DiagramSizes);
+        }
+        else
+        {
+            Preview.ResetScroll();
+            Preview.ScrollPx = tab.PreviewScrollPx;
+        }
+
+        Editor.EnsureWrapUpdated();
+        Editor.ScrollPx = tab.EditorScrollPx;
+        Editor.ClampScroll();
+        Editor.SyncedSelectionFromPreview = null;
+    }
+
+    private void RecomputeTabBounds()
+    {
+        if (!Document.HasOpenDocument)
+        {
+            Document.RecomputeTabBounds(PaneRect.Empty, Layout.CellWidthPx, Layout.CellHeightPx);
+            return;
+        }
+
+        PaneRect host = Layout.PreviewRect.IsVisible
+            ? Layout.PreviewRect
+            : Layout.EditorRect;
+
+        if (!host.IsVisible)
+        {
+            Document.RecomputeTabBounds(PaneRect.Empty, Layout.CellWidthPx, Layout.CellHeightPx);
+            return;
+        }
+
+        PaneRect headerRect = new(host.X, host.Y, host.Width, Layout.DocumentHeaderHeightPx);
+        Document.RecomputeTabBounds(headerRect, Layout.CellWidthPx, Layout.CellHeightPx);
+    }
+
+    private string FormatDisplayPath(FileEntryId fileId)
+        => Workspace.HasWorkspace && PathContainment.IsInsideRoot(Workspace.RootDirectory, fileId.FullPath)
+            ? Workspace.GetRelativePath(fileId)
+            : fileId.FileName;
+
+    private string GetActiveDocumentDisplayName()
+        => Document.DisplayFilePath.Length > 0 ? Document.DisplayFilePath : "Untitled.md";
+
     private void SyncLayoutContext()
         => Layout.SyncContext(
             Appearance.ShowLineNumbers,
             Appearance.PreviewWidthPercent,
             Appearance.ViewMode,
-            Document.ActiveFile is not null,
+            Document.HasOpenDocument,
             SourceLineCount,
             Appearance.UseNativeWindowFrame);
 
@@ -928,18 +1766,45 @@ internal sealed class Workbench : IWorkbench
         }
     }
 
-    private void InitializeTarget(string fullPath, WorkbenchSettings settings, IFileSystem fileSystem, bool deferInitialLayout)
+    private void InitializeTarget(
+        string? fullTargetPath,
+        string? rootDir,
+        WorkbenchSettings settings,
+        IFileSystem fileSystem,
+        bool deferInitialLayout)
     {
-        Workspace.StartWatching();
-        if (fileSystem.FileExists(fullPath))
+        if (rootDir is not null)
         {
-            Appearance.Display.ShowFileTree = settings.ShowFileTree;
+            Workspace.StartWatching();
+        }
+
+        if (fullTargetPath is null)
+        {
+            Appearance.Display.ShowFileTree = false;
+            Appearance.Display.ViewMode = ViewMode.Preview;
+            Chrome.SetFocus(PaneFocus.Preview);
+            Chrome.SetMode(SessionMode.Browse);
+            EmitWindowTitle();
+            if (!deferInitialLayout)
+            {
+                RewrapAndRebuildLayout();
+            }
+
+            IsRepaintRequired = true;
+            return;
+        }
+
+        if (fileSystem.FileExists(fullTargetPath))
+        {
+            Appearance.Display.ShowFileTree = rootDir is not null && settings.ShowFileTree;
             Appearance.Display.ViewMode = settings.ViewMode;
             Chrome.SetFocus(Appearance.ViewMode == ViewMode.Preview ? PaneFocus.Preview : PaneFocus.Editor);
-            OpenFileInternal(new FileEntryId(fullPath), revealInTree: true, deferLayout: deferInitialLayout);
+            OpenFileInternal(new FileEntryId(fullTargetPath), revealInTree: rootDir is not null, deferLayout: deferInitialLayout);
         }
-        else
+        else if (fileSystem.DirectoryExists(fullTargetPath))
         {
+            Appearance.RecordRecentFolder(fullTargetPath);
+            Workspace.SyncRecentLists(Appearance.RecentFiles, Appearance.RecentFolders);
             Appearance.Display.ShowFileTree = true;
             Appearance.Display.ViewMode = ViewMode.Preview;
             Chrome.SetFocus(PaneFocus.FileTree);
@@ -949,8 +1814,127 @@ internal sealed class Workbench : IWorkbench
                 RewrapAndRebuildLayout();
             }
         }
+        else
+        {
+            Appearance.Display.ShowFileTree = false;
+            Appearance.Display.ViewMode = ViewMode.Preview;
+            Chrome.SetFocus(PaneFocus.Preview);
+            EmitWindowTitle();
+            if (!deferInitialLayout)
+            {
+                RewrapAndRebuildLayout();
+            }
+        }
 
         EmitPersistSettings();
         IsRepaintRequired = true;
+    }
+
+    private static string? ResolveInitialWorkspaceRoot(string? fullTargetPath, IFileSystem fileSystem)
+    {
+        if (string.IsNullOrWhiteSpace(fullTargetPath))
+        {
+            return null;
+        }
+
+        if (fileSystem.DirectoryExists(fullTargetPath))
+        {
+            return fullTargetPath;
+        }
+
+        if (fileSystem.FileExists(fullTargetPath))
+        {
+            string? parent = Path.GetDirectoryName(fullTargetPath);
+            return IsSafeWorkspaceRoot(parent) ? parent : null;
+        }
+
+        return null;
+    }
+
+    private static bool IsSafeWorkspaceRoot(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.IsNullOrEmpty(full))
+        {
+            return false;
+        }
+
+        string? root = Path.GetPathRoot(full)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.Equals(full, root, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!string.IsNullOrEmpty(home) && string.Equals(full, home, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string? ComputeReplacementText(
+        string matchedText,
+        string query,
+        string replaceTemplate,
+        bool matchCase,
+        bool useRegex)
+    {
+        if (!useRegex)
+        {
+            return replaceTemplate;
+        }
+
+        try
+        {
+            RegexOptions options = matchCase ? RegexOptions.None : RegexOptions.IgnoreCase;
+            Regex regex = new(query, options, RegexReplaceTimeout);
+            Match m = regex.Match(matchedText);
+            return m.Success ? m.Result(replaceTemplate) : replaceTemplate;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return null;
+        }
+    }
+
+    private static string ReplaceLiteralAll(
+        string source,
+        string query,
+        string replacement,
+        StringComparison comparison,
+        out int count)
+    {
+        count = 0;
+        int pos = 0;
+        int first = source.IndexOf(query, pos, comparison);
+        if (first < 0)
+        {
+            return source;
+        }
+
+        System.Text.StringBuilder sb = new(source.Length);
+        while (first >= 0)
+        {
+            sb.Append(source, pos, first - pos);
+            sb.Append(replacement);
+            count++;
+            pos = first + query.Length;
+            first = source.IndexOf(query, pos, comparison);
+        }
+
+        sb.Append(source, pos, source.Length - pos);
+        return sb.ToString();
     }
 }

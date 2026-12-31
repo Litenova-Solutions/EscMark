@@ -94,7 +94,8 @@ internal sealed class SpanWordWrapper
 
         for (int i = 0; i < spans.Length; i++)
         {
-            WrapSpanDirect(spans[i], ref sink);
+            int attachedTrailingPunct = ComputeAttachedLeadingPunctuationLength(spans, i);
+            WrapSpanDirect(spans[i], attachedTrailingPunct, ref sink);
         }
 
         sink.Finish();
@@ -140,14 +141,32 @@ internal sealed class SpanWordWrapper
         CellLineSink sink = new(columnWidth, arena, destination);
         for (int i = 0; i < spans.Length; i++)
         {
-            WrapSpanCell(spans[i], ref sink);
+            int attachedTrailingPunct = ComputeAttachedLeadingPunctuationLength(spans, i);
+            WrapSpanCell(spans[i], attachedTrailingPunct, ref sink);
         }
 
         sink.Finish();
         return destination.Count - startCount;
     }
 
-    private static void WrapSpanDirect(in StyledSpan span, ref DirectLineSink sink)
+    private static int ComputeAttachedLeadingPunctuationLength(ReadOnlySpan<StyledSpan> spans, int currentIndex)
+    {
+        if (currentIndex + 1 >= spans.Length)
+        {
+            return 0;
+        }
+
+        ReadOnlySpan<char> nextText = spans[currentIndex + 1].TextSpan;
+        int len = 0;
+        while (len < nextText.Length && nextText[len] is ',' or '.' or ';' or ':' or ')' or ']' or '!' or '?')
+        {
+            len++;
+        }
+
+        return len;
+    }
+
+    private static void WrapSpanDirect(in StyledSpan span, int attachedTrailingPunct, ref DirectLineSink sink)
     {
         ReadOnlySpan<char> fullText = span.TextSpan;
         if (fullText.IsEmpty)
@@ -155,19 +174,20 @@ internal sealed class SpanWordWrapper
             return;
         }
 
+        bool isAtomic = span.Style.Flags.HasFlag(TextStyleFlags.InlineImage)
+            || (span.Style.Background is not null && span.LinkTarget is not null);
+
         bool leadingSpaceOnContinuation = sink.CurrentWidth == 0 && sink.LineIndex > 0 && fullText[0] == ' ';
-        if (sink.CurrentWidth + fullText.Length <= sink.Limit && !leadingSpaceOnContinuation)
+        if (sink.CurrentWidth + fullText.Length + attachedTrailingPunct <= sink.Limit && !leadingSpaceOnContinuation)
         {
             sink.AddSpan(in span);
             sink.CurrentWidth += fullText.Length;
             return;
         }
 
-        if (span.Style.Background is not null
-            && span.LinkTarget is not null
-            && fullText.Length <= sink.Limit)
+        if (isAtomic && fullText.Length <= Math.Max(sink.Limit, sink.ContinuationWidth))
         {
-            if (sink.CurrentWidth > 0 && sink.CurrentWidth + fullText.Length > sink.Limit)
+            if (sink.CurrentWidth > 0 && sink.CurrentWidth + fullText.Length + attachedTrailingPunct > sink.Limit)
             {
                 sink.StartNewLine();
             }
@@ -185,13 +205,14 @@ internal sealed class SpanWordWrapper
         {
             ReadNextToken(fullText, ref pos, out int tokenStart, out int tokenEnd, out bool isSpaceRun);
             int tokenLength = tokenEnd - tokenStart;
+            int extraPunct = pos >= fullText.Length && !isSpaceRun ? attachedTrailingPunct : 0;
 
             if (isSpaceRun && sink.CurrentWidth == 0 && sink.LineIndex > 0)
             {
                 continue;
             }
 
-            if (sink.CurrentWidth + tokenLength <= sink.Limit)
+            if (sink.CurrentWidth + tokenLength + extraPunct <= sink.Limit)
             {
                 if (runStart < 0)
                 {
@@ -240,7 +261,7 @@ internal sealed class SpanWordWrapper
         FlushRunDirect(in span, ref runStart, runEnd, ref sink);
     }
 
-    private static void WrapSpanCell(in StyledSpan span, ref CellLineSink sink)
+    private static void WrapSpanCell(in StyledSpan span, int attachedTrailingPunct, ref CellLineSink sink)
     {
         ReadOnlySpan<char> fullText = span.TextSpan;
         if (fullText.IsEmpty)
@@ -248,19 +269,20 @@ internal sealed class SpanWordWrapper
             return;
         }
 
+        bool isAtomic = span.Style.Flags.HasFlag(TextStyleFlags.InlineImage)
+            || (span.Style.Background is not null && span.LinkTarget is not null);
+
         bool leadingSpaceOnContinuation = sink.CurrentWidth == 0 && sink.LineIndex > 0 && fullText[0] == ' ';
-        if (sink.CurrentWidth + fullText.Length <= sink.Limit && !leadingSpaceOnContinuation)
+        if (sink.CurrentWidth + fullText.Length + attachedTrailingPunct <= sink.Limit && !leadingSpaceOnContinuation)
         {
             sink.AddSpan(in span);
             sink.CurrentWidth += fullText.Length;
             return;
         }
 
-        if (span.Style.Background is not null
-            && span.LinkTarget is not null
-            && fullText.Length <= sink.Limit)
+        if (isAtomic && fullText.Length <= sink.Limit)
         {
-            if (sink.CurrentWidth > 0 && sink.CurrentWidth + fullText.Length > sink.Limit)
+            if (sink.CurrentWidth > 0 && sink.CurrentWidth + fullText.Length + attachedTrailingPunct > sink.Limit)
             {
                 sink.StartNewLine();
             }
@@ -278,13 +300,14 @@ internal sealed class SpanWordWrapper
         {
             ReadNextToken(fullText, ref pos, out int tokenStart, out int tokenEnd, out bool isSpaceRun);
             int tokenLength = tokenEnd - tokenStart;
+            int extraPunct = pos >= fullText.Length && !isSpaceRun ? attachedTrailingPunct : 0;
 
             if (isSpaceRun && sink.CurrentWidth == 0 && sink.LineIndex > 0)
             {
                 continue;
             }
 
-            if (sink.CurrentWidth + tokenLength <= sink.Limit)
+            if (sink.CurrentWidth + tokenLength + extraPunct <= sink.Limit)
             {
                 if (runStart < 0)
                 {

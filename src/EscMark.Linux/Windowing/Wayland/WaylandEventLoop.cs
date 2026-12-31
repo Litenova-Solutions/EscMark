@@ -206,6 +206,10 @@ internal sealed class WaylandEventLoop
                     Modifiers = _keyMapper.MapModifiers(wheel.Modifiers),
                 });
                 break;
+
+            case WindowEvent.FilesDropped dropped when dropped.Paths.Count > 0:
+                _workbench.Dispatch(new InputEvent.FilesDropped { Paths = dropped.Paths });
+                break;
         }
     }
 
@@ -256,8 +260,8 @@ internal sealed class WaylandEventLoop
 
     private bool AcceptsTextInput()
     {
-        return _workbench.Dialogs.Overlay is ActiveOverlay.FileFinder or ActiveOverlay.LinkPicker or ActiveOverlay.FileAction
-            || (_workbench.FindBar.IsOpen && _workbench.FindBar.IsInputFocused)
+        return _workbench.Dialogs.Overlay is ActiveOverlay.FileFinder or ActiveOverlay.LinkPicker or ActiveOverlay.FileAction or ActiveOverlay.WorkspaceSearch
+            || (_workbench.FindBar.IsOpen && (_workbench.FindBar.IsInputFocused || _workbench.FindBar.IsReplaceFocused))
             || _workbench.Chrome.Mode is SessionMode.EditInsert or SessionMode.Command or SessionMode.Search;
     }
 

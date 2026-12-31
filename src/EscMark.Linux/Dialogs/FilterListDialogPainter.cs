@@ -102,13 +102,14 @@ internal sealed class FilterListDialogPainter : IModalPainter
             if (selected)
             {
                 var rowRect = new PaneRect(box.X + 16, (int)rowY, box.Width - 32, cellH);
+                RgbaColor rowBg = ctx.Palette[ctx.Style.AccentSlots.FocusedRowBackground];
                 if (ctx.Style.HasRoundedButtons)
                 {
-                    ctx.Batch.AddRoundedRect(rowRect.X, rowRect.Y, rowRect.Width, rowRect.Height, CornerRadiusKind.Pill, ctx.Palette[ColorSlot.SelectionBackground]);
+                    ctx.Batch.AddRoundedRect(rowRect.X, rowRect.Y, rowRect.Width, rowRect.Height, CornerRadiusKind.Pill, rowBg);
                 }
                 else
                 {
-                    ctx.Batch.AddRect(rowRect, ctx.Palette[ColorSlot.SelectionBackground]);
+                    ctx.Batch.AddRect(rowRect, rowBg);
                 }
             }
 
@@ -118,7 +119,7 @@ internal sealed class FilterListDialogPainter : IModalPainter
                 text = $"{text}  ({secondaryText(idx)})";
             }
 
-            ColorSlot fg = selected ? ColorSlot.SelectionForeground : ColorSlot.ForegroundPrimary;
+            ColorSlot fg = selected ? ctx.Style.AccentSlots.FocusedRowForeground : ColorSlot.ForegroundPrimary;
             TextStyleFlags flags = selected ? TextStyleFlags.Bold : TextStyleFlags.None;
             ctx.Batch.DrawTextRun(TextTruncator.TruncateToWidth(text, box.Width - 48, cellW), box.X + 24, rowY, new TextStyle(fg, Flags: flags), ctx.Palette);
         }

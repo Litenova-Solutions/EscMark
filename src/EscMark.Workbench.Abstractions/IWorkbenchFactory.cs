@@ -32,13 +32,13 @@ public interface IWorkbenchFactory
     ThemeId DefaultThemeId { get; }
 
     /// <summary>Opens a new <see cref="IWorkbench"/> aggregate root for <paramref name="targetPath"/>.</summary>
-    /// <param name="targetPath">File or workspace directory path to open.</param>
+    /// <param name="targetPath">File or workspace directory path to open, or <see langword="null"/> to open in Start Page mode.</param>
     /// <param name="settings">Initial user and layout settings.</param>
     /// <param name="initialThemeName">Optional theme name or file path overriding <paramref name="settings"/>.</param>
     /// <param name="maxFileSizeBytes">Maximum markdown file size in bytes.</param>
     /// <param name="deferInitialLayout">When <see langword="true"/>, skips initial placeholder layout until the host dispatches <see cref="Input.InputEvent.ViewportResized"/>.</param>
     IWorkbench Open(
-        string targetPath,
+        string? targetPath,
         WorkbenchSettings settings,
         string? initialThemeName = null,
         long maxFileSizeBytes = WorkbenchMetrics.DefaultMaxFileSizeBytes,

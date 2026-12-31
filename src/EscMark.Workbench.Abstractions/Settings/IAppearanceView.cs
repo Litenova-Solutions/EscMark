@@ -50,6 +50,12 @@ public interface IAppearanceView
     /// <summary>Whether the OS native window frame is enabled instead of the integrated titlebar.</summary>
     bool UseNativeWindowFrame { get; }
 
+    /// <summary>Whether the active theme automatically follows the operating system light or dark preference.</summary>
+    bool FollowSystemTheme { get; }
+
+    /// <summary>Whether the heading outline panel is shown in the sidebar.</summary>
+    bool ShowOutline { get; }
+
     /// <summary>Captures a persistable <see cref="WorkbenchSettings"/> snapshot combining current preferences with host window dimensions.</summary>
     /// <param name="windowWidth">Logical window width in pixels.</param>
     /// <param name="windowHeight">Logical window height in pixels.</param>

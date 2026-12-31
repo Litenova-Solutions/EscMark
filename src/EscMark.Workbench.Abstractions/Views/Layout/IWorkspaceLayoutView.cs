@@ -11,6 +11,9 @@ public interface IWorkspaceLayoutView
     /// <summary>Viewport height in physical pixels.</summary>
     int ViewportHeightPx { get; }
 
+    /// <summary>Display DPI scale factor reported by the host surface.</summary>
+    float DpiScale { get; }
+
     /// <summary>Base monospace character cell width in physical pixels.</summary>
     int CellWidthPx { get; }
 

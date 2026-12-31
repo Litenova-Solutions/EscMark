@@ -2,7 +2,7 @@
 
 EscMark verifies correctness through realistic functional scenarios and rendered visual checks against the real application rather than isolated unit tests on internal classes. This document explains why isolated unit tests and mock-heavy suites are rejected in this repository, defines the three-tier end-to-end testing architecture, and sets the rules that human contributors and coding agents must follow when adding features, fixing defects, or replacing platform backends such as the upcoming direct Wayland renderer.
 
-Read [AGENTS.md](../AGENTS.md) for EscMark's nine-project boundaries and compiler gates. Read [CONTRIBUTING.md](../CONTRIBUTING.md) for local build and verification commands.
+Read [AGENTS.md](../AGENTS.md) for EscMark's eleven-project boundaries and compiler gates. Read [CONTRIBUTING.md](../CONTRIBUTING.md) for local build and verification commands.
 
 ## Why Isolated Unit Tests Fail This Codebase
 
@@ -33,13 +33,14 @@ EscMark is developed with heavy AI coding agent workflows. When an agent encount
 
 ## Testing Boundaries and Entry Points
 
-Every automated test in EscMark enters exclusively through one of five stable public boundaries:
+Every automated test in EscMark enters exclusively through one of six stable public boundaries:
 
 1. `IHtmlParser` (`EscMark.Html`): pure HTML subset fragment parsing, entity decoding, and block/inline boundary scanning.
-2. `IMarkdownDocumentFactory` (`EscMark.Markdown`): pure Markdown parsing, block layout, incremental `WithLineEdit` highlighting, link extraction, and GFM table formatting against real Markdown text.
-3. `IWorkbenchFactory` and `IWorkbench` (`EscMark.Workbench`): full headless desktop state driven strictly by `Dispatch(InputEvent)`, `Execute(WorkbenchCommand)`, `Tick()`, `RequestQuit(bool)`, and `DrainEffects()` over real files and temporary workspace directories.
-4. `IWindowSurfaceFactory` (`EscMark.Wayland`): offscreen SIMD framebuffer blending, clipping, image scaling, clipboard/wakeup semantics, and Wayland frame pacing.
-5. The compiled Native AOT `escmark` binary (`EscMark.Linux`): full process startup, CLI parsing, font loading, image decoding, windowing, rendering, and frame export.
+2. `IDiagramRenderer` (`EscMark.Diagrams`): pure Mermaid (`flowchart`, `sequence`, `state`, `class`, `er`, `pie`) and LaTeX display math (`$$...$$`) SVG rendering and theme adaptation.
+3. `IMarkdownDocumentFactory` (`EscMark.Markdown`): pure Markdown parsing, block layout, incremental `WithLineEdit` highlighting, link extraction, GFM table formatting, and standalone HTML export against real Markdown text.
+4. `IWorkbenchFactory` and `IWorkbench` (`EscMark.Workbench`): full headless desktop state driven strictly by `Dispatch(InputEvent)`, `Execute(WorkbenchCommand)`, `Tick()`, `RequestQuit(bool)`, and `DrainEffects()` over real files and temporary workspace directories.
+5. `IWindowSurfaceFactory` (`EscMark.Wayland`): offscreen SIMD framebuffer blending, clipping, premultiplied/area image scaling, clipboard/wakeup semantics, and Wayland frame pacing.
+6. The compiled Native AOT `escmark` binary (`EscMark.Linux`): full process startup, CLI parsing, font loading, image decoding, windowing, rendering, frame export, and headless HTML/PDF export.
 
 Tests must never use `InternalsVisibleTo` to reach internal parsers, tokenizers, routers, or painters. Tests must never introduce mocking libraries (`Moq`, `NSubstitute`, `FakeItEasy`) to fake EscMark's own components. Where a test needs filesystem isolation (for example testing save, external disk reload, or workspace file creation), it creates a unique temporary directory with real files on disk and deletes it on teardown.
 
@@ -71,8 +72,8 @@ Tier 2 executes the real published Native AOT `escmark` binary to catch renderin
 
 The visual matrix renders a deterministic window size and pinned font configuration across:
 
-- Styles and themes: `islands` Dark, `islands` Light, `classic` Dark, and `flat` Dark on `samples/kitchen-sink.md`.
-- Chrome and dialogs: open `View` popup menu (`--dump-menu 2`), dual-pane Find Bar highlighting inside fenced code blocks (`--dump-find`), Image Viewer (`--dump-image` on `README.md`), About dialog (`--dump-about`), and Unsaved Changes prompt (`--dump-unsaved`).
+- Styles, views, and themes: `islands` Dark, `islands` Light, `classic` Dark, `flat` Dark, `shadcn` Dark, Document Outline (`--dump-scenario outline`), and zero-argument Start Page.
+- Chrome, dialogs, and exports: open `View` popup menu (`--dump-menu 2`), dual-pane Find Bar highlighting inside fenced code blocks (`--dump-find`), Image Viewer (`--dump-image` on `README.md`), About dialog (`--dump-about`), Unsaved Changes prompt (`--dump-unsaved`), and headless `--export-html` / `--export-pdf` verification.
 - Scripted interaction frames: a lightweight, deterministic dump scenario option (for example `--dump-script <path>` or named dump states) that replays pointer and keyboard inputs before capturing the frame so wrapped table-cell selection, Split Horizontal sync highlights, scrollable editor tables, and File Explorer filtering are visually verified automatically.
 
 Each scenario compares the rendered frame against a committed golden PNG under `tests/EscMark.Tests/Goldens/`:

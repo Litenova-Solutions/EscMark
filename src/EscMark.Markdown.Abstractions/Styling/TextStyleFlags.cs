@@ -26,4 +26,10 @@ public enum TextStyleFlags : byte
 
     /// <summary>Decorative layout chrome (borders, dividers, blockquote bars, list markers, alignment padding) excluded from text selection.</summary>
     NonSelectable = 1 << 5,
+
+    /// <summary>Atomic inline image or linked badge placeholder span mapped to an <c>InlineImageRegion</c>.</summary>
+    InlineImage = 1 << 6,
+
+    /// <summary>Interactive GFM task list checkbox marker span mapped to a <c>TaskCheckboxRegion</c>.</summary>
+    TaskCheckbox = 1 << 7,
 }

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>EscMark.Diagrams</RootNamespace>
+    <AssemblyName>EscMark.Diagrams</AssemblyName>
+    <Description>Pure C# Native AOT SVG renderer for Mermaid diagrams and LaTeX display math expressions.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EscMark.Diagrams.Abstractions\EscMark.Diagrams.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,7 +1,9 @@
 using System.Text;
 using EscMark.Html.Abstractions;
 using EscMark.Html.Abstractions.Nodes;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Markdown.Styling;
 
@@ -21,6 +23,8 @@ internal sealed class HtmlBlockProjector
     private readonly MarkdownInlineParser _inlines;
     private readonly SpanSlabArena _arena;
     private readonly List<MarkdownBlock> _blocks;
+    private readonly Func<DetailsSectionId> _allocateDetailsId;
+    private readonly CodeBlockParser? _codeBlocks;
 
     public HtmlBlockProjector(
         IHtmlParser htmlParser,
@@ -28,17 +32,21 @@ internal sealed class HtmlBlockProjector
         ReadOnlyMemory<char> sourceMem,
         MarkdownInlineParser inlines,
         SpanSlabArena arena,
-        List<MarkdownBlock> blocks)
+        List<MarkdownBlock> blocks,
+        Func<DetailsSectionId> allocateDetailsId,
+        CodeBlockParser? codeBlocks = null)
     {
         _htmlParser = htmlParser;
         _styles = styles;
         _attributes = new HtmlAttributeLookup();
         _media = new HtmlMediaProjector(_attributes, _styles);
-        _tables = new HtmlTableProjector(_attributes);
+        _tables = new HtmlTableProjector(_attributes, _media);
         _sourceMem = sourceMem;
         _inlines = inlines;
         _arena = arena;
         _blocks = blocks;
+        _allocateDetailsId = allocateDetailsId;
+        _codeBlocks = codeBlocks;
     }
 
     public void ProjectBlock(int sliceStart, int sliceLength, int bqDepth, int? sourceLine)
@@ -49,7 +57,7 @@ internal sealed class HtmlBlockProjector
         }
 
         HtmlFragment fragment = _htmlParser.ParseFragment(_sourceMem.Slice(sliceStart, sliceLength));
-        ProjectNodes(fragment.Nodes, sliceStart, bqDepth, sourceLine, sourceLine, centered: false, baseStyle: MarkdownStyles.Plain, linkTarget: null);
+        ProjectNodes(fragment.Nodes, sliceStart, bqDepth, sourceLine, sourceLine, TextAlignment.Left, MarkdownStyles.Plain, linkTarget: null, listMarkerWidth: 0);
     }
 
     internal void AppendInlineNodes(
@@ -59,7 +67,8 @@ internal sealed class HtmlBlockProjector
         string? linkTarget,
         ref int mark,
         ref bool hasInlineContent,
-        ref int inlineFirstOffset)
+        ref int inlineFirstOffset,
+        List<InlineImageEntry>? inlineImages = null)
     {
         for (int i = 0; i < nodes.Count; i++)
         {
@@ -89,7 +98,7 @@ internal sealed class HtmlBlockProjector
 
             if (elem.TagKind == HtmlTagKind.Img)
             {
-                _media.AppendInlineImageBadge(elem, nodeOffset, linkTarget, _inlines, _arena, ref mark, ref hasInlineContent, ref inlineFirstOffset);
+                _media.AppendInlineImageBadge(elem, nodeOffset, linkTarget, _inlines, _arena, ref mark, ref hasInlineContent, ref inlineFirstOffset, inlineImages);
                 continue;
             }
 
@@ -111,7 +120,7 @@ internal sealed class HtmlBlockProjector
 
             if (elem.Children.Count > 0)
             {
-                AppendInlineNodes(elem.Children, fragmentBaseOffset, nextStyle, nextLink, ref mark, ref hasInlineContent, ref inlineFirstOffset);
+                AppendInlineNodes(elem.Children, fragmentBaseOffset, nextStyle, nextLink, ref mark, ref hasInlineContent, ref inlineFirstOffset, inlineImages);
             }
         }
     }
@@ -122,15 +131,18 @@ internal sealed class HtmlBlockProjector
         int bqDepth,
         int? fragmentBaseLine,
         int? containerLine,
-        bool centered,
+        TextAlignment alignment,
         TextStyle baseStyle,
-        string? linkTarget)
+        string? linkTarget,
+        int listMarkerWidth)
     {
         int mark = _arena.Begin();
         bool hasInlineContent = false;
         int inlineFirstOffset = fragmentBaseOffset;
         int? inlineFirstLine = containerLine;
+        List<InlineImageEntry> inlineImages = [];
 
+        bool centered = alignment == TextAlignment.Center;
         if (_media.TryCreateImageStrip(nodes, fragmentBaseOffset, bqDepth, containerLine ?? fragmentBaseLine, centered, linkTarget, _inlines) is { } strip)
         {
             EnsureBlankSpacing(bqDepth, strip.SourceOffset);
@@ -164,12 +176,12 @@ internal sealed class HtmlBlockProjector
             switch (elem.TagKind)
             {
                 case HtmlTagKind.Br:
-                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, centered);
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
                     inlineFirstLine = null;
                     break;
 
                 case HtmlTagKind.Hr:
-                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, centered);
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
                     inlineFirstLine = null;
                     EnsureBlankSpacing(bqDepth, nodeOffset);
                     _blocks.Add(new MarkdownBlock.HorizontalRule
@@ -181,9 +193,9 @@ internal sealed class HtmlBlockProjector
                     break;
 
                 case HtmlTagKind.Picture:
-                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, centered);
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
                     inlineFirstLine = null;
-                    if (_media.ProjectPicture(elem, nodeOffset, bqDepth, nodeLine, centered, linkTarget) is { } pic)
+                    if (_media.ProjectPicture(elem, nodeOffset, bqDepth, nodeLine, alignment, linkTarget) is { } pic)
                     {
                         EnsureBlankSpacing(bqDepth, nodeOffset);
                         _blocks.Add(pic);
@@ -192,7 +204,7 @@ internal sealed class HtmlBlockProjector
                     break;
 
                 case HtmlTagKind.Img:
-                    if (_media.TryCreateStandaloneImage(elem, nodeOffset, bqDepth, nodeLine, centered, linkTarget, hasInlineContent) is { } img)
+                    if (_media.TryCreateStandaloneImage(elem, nodeOffset, bqDepth, nodeLine, alignment, linkTarget, hasInlineContent) is { } img)
                     {
                         EnsureBlankSpacing(bqDepth, nodeOffset);
                         _blocks.Add(img);
@@ -200,7 +212,7 @@ internal sealed class HtmlBlockProjector
                     else
                     {
                         bool hadInline = hasInlineContent;
-                        _media.AppendInlineImageBadge(elem, nodeOffset, linkTarget, _inlines, _arena, ref mark, ref hasInlineContent, ref inlineFirstOffset);
+                        _media.AppendInlineImageBadge(elem, nodeOffset, linkTarget, _inlines, _arena, ref mark, ref hasInlineContent, ref inlineFirstOffset, inlineImages);
                         if (!hadInline && hasInlineContent)
                         {
                             inlineFirstLine ??= nodeLine;
@@ -209,64 +221,92 @@ internal sealed class HtmlBlockProjector
 
                     break;
 
-                case HtmlTagKind.Table:
-                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, centered);
+                case HtmlTagKind.Pre:
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
                     inlineFirstLine = null;
-                    if (_tables.ProjectTable(elem, fragmentBaseOffset, nodeOffset, bqDepth, nodeLine, _arena, this) is { } table)
+                    EmitPreCodeBlock(elem, nodeOffset, bqDepth, nodeLine);
+                    break;
+
+                case HtmlTagKind.Table:
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
+                    inlineFirstLine = null;
+                    List<MarkdownBlock> tableBlocks = [];
+                    if (_tables.ProjectTableBlocks(elem, fragmentBaseOffset, nodeOffset, bqDepth, nodeLine, _arena, this, tableBlocks))
                     {
                         EnsureBlankSpacing(bqDepth, nodeOffset);
-                        _blocks.Add(table);
+                        _blocks.AddRange(tableBlocks);
                     }
 
                     break;
 
                 case HtmlTagKind.Details:
-                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, centered);
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
                     inlineFirstLine = null;
-                    ProjectNodes(elem.Children, fragmentBaseOffset, bqDepth, fragmentBaseLine, nodeLine, centered, baseStyle, linkTarget);
+                    EmitDetailsBlock(elem, fragmentBaseOffset, nodeOffset, bqDepth, fragmentBaseLine, nodeLine, alignment);
                     break;
 
                 case HtmlTagKind.Summary:
-                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, centered);
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
                     inlineFirstLine = null;
-                    EmitSummaryBlock(elem, fragmentBaseOffset, nodeOffset, bqDepth, nodeLine, centered);
+                    EmitSummaryBlock(elem, fragmentBaseOffset, nodeOffset, bqDepth, nodeLine, alignment);
                     break;
 
                 case >= HtmlTagKind.H1 and <= HtmlTagKind.H6:
-                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, centered);
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
                     inlineFirstLine = null;
                     byte level = (byte)((elem.TagKind - HtmlTagKind.H1) + 1);
-                    bool headingCentered = centered || _attributes.IsAlignCenter(elem.Attributes);
-                    EmitHeadingBlock(elem, fragmentBaseOffset, nodeOffset, level, bqDepth, nodeLine, headingCentered);
+                    TextAlignment headingAlign = _attributes.ParseTextAlignment(elem.Attributes, alignment);
+                    EmitHeadingBlock(elem, fragmentBaseOffset, nodeOffset, level, bqDepth, nodeLine, headingAlign);
                     break;
 
                 case HtmlTagKind.Ul or HtmlTagKind.Ol:
-                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, centered);
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
                     inlineFirstLine = null;
                     ProjectList(elem, fragmentBaseOffset, nodeOffset, bqDepth, fragmentBaseLine, isOrdered: elem.TagKind == HtmlTagKind.Ol);
                     break;
 
-                case HtmlTagKind.Blockquote:
-                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, centered);
+                case HtmlTagKind.Dl:
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
                     inlineFirstLine = null;
-                    ProjectNodes(elem.Children, fragmentBaseOffset, bqDepth + 1, fragmentBaseLine, nodeLine, centered, baseStyle, linkTarget);
+                    ProjectDefinitionList(elem, fragmentBaseOffset, bqDepth, fragmentBaseLine);
+                    break;
+
+                case HtmlTagKind.Blockquote:
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
+                    inlineFirstLine = null;
+                    ProjectNodes(elem.Children, fragmentBaseOffset, bqDepth + 1, fragmentBaseLine, nodeLine, alignment, baseStyle, linkTarget, listMarkerWidth: 0);
+                    break;
+
+                case HtmlTagKind.Figcaption:
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
+                    inlineFirstLine = null;
+                    ProjectNodes(elem.Children, fragmentBaseOffset, bqDepth, fragmentBaseLine, nodeLine, TextAlignment.Center, MarkdownStyles.ImageAlt, linkTarget, listMarkerWidth: 0);
                     break;
 
                 case HtmlTagKind.Div or HtmlTagKind.P or HtmlTagKind.Center or HtmlTagKind.Section or HtmlTagKind.Article
-                    or HtmlTagKind.Header or HtmlTagKind.Footer or HtmlTagKind.Figure or HtmlTagKind.Figcaption or HtmlTagKind.Main:
-                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, centered);
+                    or HtmlTagKind.Header or HtmlTagKind.Footer or HtmlTagKind.Figure or HtmlTagKind.Main:
+                    FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? nodeLine, alignment, listMarkerWidth);
                     inlineFirstLine = null;
-                    bool childCentered = centered || elem.TagKind == HtmlTagKind.Center || _attributes.IsAlignCenter(elem.Attributes);
-                    ProjectNodes(elem.Children, fragmentBaseOffset, bqDepth, fragmentBaseLine, nodeLine, childCentered, baseStyle, linkTarget);
+                    TextAlignment childAlign = elem.TagKind == HtmlTagKind.Center
+                        ? TextAlignment.Center
+                        : _attributes.ParseTextAlignment(elem.Attributes, alignment);
+                    ProjectNodes(elem.Children, fragmentBaseOffset, bqDepth, fragmentBaseLine, nodeLine, childAlign, baseStyle, linkTarget, listMarkerWidth: 0);
                     break;
 
                 case HtmlTagKind.A:
                 {
-                    bool hadInline = hasInlineContent;
                     string? href = _attributes.TryGet(elem.Attributes, "href", out string h) && !string.IsNullOrWhiteSpace(h)
                         ? h.Trim()
                         : linkTarget;
-                    AppendInlineNodes(elem.Children, fragmentBaseOffset, _styles.MergeStyle(baseStyle, MarkdownStyles.LinkUrl), href, ref mark, ref hasInlineContent, ref inlineFirstOffset);
+                    if (!hasInlineContent && TryExtractSingleLinkedMedia(elem, nodeOffset, bqDepth, nodeLine, alignment, href, out MarkdownBlock.Image? linkedImg) && linkedImg is not null)
+                    {
+                        EnsureBlankSpacing(bqDepth, nodeOffset);
+                        _blocks.Add(linkedImg);
+                        break;
+                    }
+
+                    bool hadInline = hasInlineContent;
+                    AppendInlineNodes(elem.Children, fragmentBaseOffset, _styles.MergeStyle(baseStyle, MarkdownStyles.LinkUrl), href, ref mark, ref hasInlineContent, ref inlineFirstOffset, inlineImages);
                     if (!hadInline && hasInlineContent)
                     {
                         inlineFirstLine ??= nodeLine;
@@ -280,7 +320,7 @@ internal sealed class HtmlBlockProjector
                     {
                         bool hadInline = hasInlineContent;
                         TextStyle childStyle = _styles.ApplyInlineStyle(elem.TagKind, baseStyle);
-                        AppendInlineNodes(elem.Children, fragmentBaseOffset, childStyle, linkTarget, ref mark, ref hasInlineContent, ref inlineFirstOffset);
+                        AppendInlineNodes(elem.Children, fragmentBaseOffset, childStyle, linkTarget, ref mark, ref hasInlineContent, ref inlineFirstOffset, inlineImages);
                         if (!hadInline && hasInlineContent)
                         {
                             inlineFirstLine ??= nodeLine;
@@ -291,35 +331,252 @@ internal sealed class HtmlBlockProjector
             }
         }
 
-        FlushInlineParagraph(ref mark, ref hasInlineContent, inlineFirstOffset, bqDepth, inlineFirstLine ?? containerLine, centered);
+        FlushInlineParagraph(ref mark, ref hasInlineContent, inlineImages, inlineFirstOffset, bqDepth, inlineFirstLine ?? containerLine, alignment, listMarkerWidth);
     }
 
-    private void EmitSummaryBlock(HtmlNode.Element summary, int fragmentBaseOffset, int sourceOffset, int bqDepth, int? sourceLine, bool centered)
+    private bool TryExtractSingleLinkedMedia(
+        HtmlNode.Element anchor,
+        int sourceOffset,
+        int bqDepth,
+        int? sourceLine,
+        TextAlignment alignment,
+        string? href,
+        out MarkdownBlock.Image? image)
     {
-        EnsureBlankSpacing(bqDepth, sourceOffset);
-        int mark = _arena.Begin();
-        _arena.Add(new StyledSpan("▾ ", _styles.DisclosureChevronStyle), ref mark);
-        bool hasContent = true;
-        int firstOff = sourceOffset;
-        AppendInlineNodes(summary.Children, fragmentBaseOffset, _styles.DisclosureTitleStyle, linkTarget: null, ref mark, ref hasContent, ref firstOff);
-        _blocks.Add(new MarkdownBlock.StyledText
+        image = null;
+        HtmlNode.Element? soleMedia = null;
+        for (int i = 0; i < anchor.Children.Count; i++)
         {
-            Spans = _arena.Commit(mark),
+            HtmlNode child = anchor.Children[i];
+            if (child is HtmlNode.Comment || (child is HtmlNode.Text t && t.RawText.Span.IsWhiteSpace()))
+            {
+                continue;
+            }
+
+            if (child is HtmlNode.Element elem && elem.TagKind is HtmlTagKind.Picture or HtmlTagKind.Img && soleMedia is null)
+            {
+                soleMedia = elem;
+                continue;
+            }
+
+            return false;
+        }
+
+        if (soleMedia is null)
+        {
+            return false;
+        }
+
+        image = soleMedia.TagKind == HtmlTagKind.Picture
+            ? _media.ProjectPicture(soleMedia, sourceOffset, bqDepth, sourceLine, alignment, href)
+            : _media.TryCreateStandaloneImage(soleMedia, sourceOffset, bqDepth, sourceLine, alignment, href, hasInlineContent: false);
+
+        if (image is not null && !string.IsNullOrWhiteSpace(href))
+        {
+            string label = !string.IsNullOrWhiteSpace(image.AltText) ? image.AltText : UrlHumanizer.Humanize(href);
+            _inlines.RegisterLink(label, href);
+        }
+
+        return image is not null;
+    }
+
+    private void EmitPreCodeBlock(HtmlNode.Element pre, int sourceOffset, int bqDepth, int? sourceLine)
+    {
+        string info = string.Empty;
+        StringBuilder sb = new();
+
+        for (int i = 0; i < pre.Children.Count; i++)
+        {
+            HtmlNode child = pre.Children[i];
+            if (child is HtmlNode.Element codeElem && codeElem.TagKind == HtmlTagKind.Code)
+            {
+                if (_attributes.TryGet(codeElem.Attributes, "class", out string cls))
+                {
+                    info = ExtractLanguageFromClass(cls);
+                }
+
+                CollectRawText(codeElem.Children, sb);
+            }
+            else if (child is HtmlNode.Text t)
+            {
+                sb.Append(_htmlParser.Entities.Decode(t.RawText.Span));
+            }
+            else if (child is HtmlNode.Element e)
+            {
+                CollectRawText(e.Children, sb);
+            }
+        }
+
+        string rawCode = sb.ToString().Trim('\r', '\n');
+        EnsureBlankSpacing(bqDepth, sourceOffset);
+
+        if (_codeBlocks is not null)
+        {
+            List<MarkdownBlockScanner.LineInfo> codeLines = MarkdownBlockScanner.SplitLineBounds(rawCode.AsSpan(), includeTrailingEmpty: false);
+            (int Start, int Length)[] slices = new (int, int)[codeLines.Count];
+            for (int i = 0; i < codeLines.Count; i++)
+            {
+                slices[i] = (codeLines[i].Start, codeLines[i].Length);
+            }
+
+            _blocks.Add(_codeBlocks.ParseFromSlices(rawCode, slices, info, _arena, bqDepth, sourceOffset, sourceLine ?? 1));
+            return;
+        }
+
+        _blocks.Add(new MarkdownBlock.CodeFence
+        {
+            LanguageLabel = info,
+            RawCode = rawCode,
+            Lines = ReadOnlyMemory<StyledTextRow>.Empty,
             BlockquoteDepth = bqDepth,
-            ListMarkerWidth = 2,
-            Centered = centered,
             SourceOffset = sourceOffset,
             SourceLine = sourceLine,
         });
     }
 
-    private void EmitHeadingBlock(HtmlNode.Element heading, int fragmentBaseOffset, int sourceOffset, byte level, int bqDepth, int? sourceLine, bool centered)
+    private void CollectRawText(IReadOnlyList<HtmlNode> nodes, StringBuilder sb)
+    {
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            if (nodes[i] is HtmlNode.Text t)
+            {
+                sb.Append(_htmlParser.Entities.Decode(t.RawText.Span));
+            }
+            else if (nodes[i] is HtmlNode.Element e)
+            {
+                if (e.TagKind == HtmlTagKind.Br)
+                {
+                    sb.Append('\n');
+                }
+                else
+                {
+                    CollectRawText(e.Children, sb);
+                }
+            }
+        }
+    }
+
+    private static string ExtractLanguageFromClass(string cls)
+    {
+        int idx = cls.IndexOf("language-", StringComparison.OrdinalIgnoreCase);
+        if (idx < 0)
+        {
+            idx = cls.IndexOf("lang-", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                return string.Empty;
+            }
+
+            idx += 5;
+        }
+        else
+        {
+            idx += 9;
+        }
+
+        int end = idx;
+        while (end < cls.Length && !char.IsWhiteSpace(cls[end]))
+        {
+            end++;
+        }
+
+        return end > idx ? cls[idx..end] : string.Empty;
+    }
+
+    private void EmitDetailsBlock(
+        HtmlNode.Element details,
+        int fragmentBaseOffset,
+        int sourceOffset,
+        int bqDepth,
+        int? fragmentBaseLine,
+        int? nodeLine,
+        TextAlignment alignment)
+    {
+        bool isOpen = _attributes.HasAttribute(details.Attributes, "open");
+        DetailsSectionId sectionId = _allocateDetailsId();
+
+        HtmlNode.Element? summaryElem = null;
+        List<HtmlNode> bodyNodes = new(details.Children.Count);
+        for (int i = 0; i < details.Children.Count; i++)
+        {
+            if (summaryElem is null && details.Children[i] is HtmlNode.Element elem && elem.TagKind == HtmlTagKind.Summary)
+            {
+                summaryElem = elem;
+                continue;
+            }
+
+            bodyNodes.Add(details.Children[i]);
+        }
+
+        int sumMark = _arena.Begin();
+        List<InlineImageEntry> sumImages = [];
+        if (summaryElem is not null)
+        {
+            bool hasSum = false;
+            int sumOffset = fragmentBaseOffset + summaryElem.SourceOffset;
+            AppendInlineNodes(summaryElem.Children, fragmentBaseOffset, _styles.DisclosureTitleStyle, linkTarget: null, ref sumMark, ref hasSum, ref sumOffset, sumImages);
+        }
+
+        ReadOnlyMemory<StyledSpan> summarySpans = _arena.Commit(sumMark);
+        if (summarySpans.IsEmpty)
+        {
+            summarySpans = _arena.Single(new StyledSpan("Details", _styles.DisclosureTitleStyle));
+        }
+
+        EnsureBlankSpacing(bqDepth, sourceOffset);
+        _blocks.Add(new MarkdownBlock.DetailsStart
+        {
+            Id = sectionId,
+            SummarySpans = summarySpans,
+            IsInitiallyOpen = isOpen,
+            Alignment = alignment,
+            InlineImages = sumImages.Count > 0 ? sumImages : [],
+            BlockquoteDepth = bqDepth,
+            SourceOffset = sourceOffset,
+            SourceLine = nodeLine,
+        });
+
+        ProjectNodes(bodyNodes, fragmentBaseOffset, bqDepth, fragmentBaseLine, nodeLine, alignment, MarkdownStyles.Plain, linkTarget: null, listMarkerWidth: 0);
+
+        _blocks.Add(new MarkdownBlock.DetailsEnd
+        {
+            Id = sectionId,
+            BlockquoteDepth = bqDepth,
+            SourceOffset = sourceOffset,
+            SourceLine = nodeLine,
+        });
+    }
+
+    private void EmitSummaryBlock(HtmlNode.Element summary, int fragmentBaseOffset, int sourceOffset, int bqDepth, int? sourceLine, TextAlignment alignment)
+    {
+        EnsureBlankSpacing(bqDepth, sourceOffset);
+        int mark = _arena.Begin();
+        _arena.Add(new StyledSpan("\u25BE ", _styles.DisclosureChevronStyle), ref mark);
+        bool hasContent = true;
+        int firstOff = sourceOffset;
+        List<InlineImageEntry> inlineImages = [];
+        AppendInlineNodes(summary.Children, fragmentBaseOffset, _styles.DisclosureTitleStyle, linkTarget: null, ref mark, ref hasContent, ref firstOff, inlineImages);
+        _blocks.Add(new MarkdownBlock.StyledText
+        {
+            Spans = _arena.Commit(mark),
+            BlockquoteDepth = bqDepth,
+            ListMarkerWidth = 2,
+            Centered = alignment == TextAlignment.Center,
+            Alignment = alignment,
+            InlineImages = inlineImages.Count > 0 ? inlineImages : [],
+            SourceOffset = sourceOffset,
+            SourceLine = sourceLine,
+        });
+    }
+
+    private void EmitHeadingBlock(HtmlNode.Element heading, int fragmentBaseOffset, int sourceOffset, byte level, int bqDepth, int? sourceLine, TextAlignment alignment)
     {
         EnsureBlankSpacing(bqDepth, sourceOffset);
         int mark = _arena.Begin();
         bool hasContent = false;
         int firstOff = sourceOffset;
-        AppendInlineNodes(heading.Children, fragmentBaseOffset, MarkdownStyles.ForHeadingLevel(level), linkTarget: null, ref mark, ref hasContent, ref firstOff);
+        List<InlineImageEntry> inlineImages = [];
+        AppendInlineNodes(heading.Children, fragmentBaseOffset, MarkdownStyles.ForHeadingLevel(level), linkTarget: null, ref mark, ref hasContent, ref firstOff, inlineImages);
         ReadOnlyMemory<StyledSpan> spans = _arena.Commit(mark);
         if (spans.IsEmpty)
         {
@@ -330,7 +587,9 @@ internal sealed class HtmlBlockProjector
         {
             Spans = spans,
             Level = level,
-            Centered = centered,
+            Centered = alignment == TextAlignment.Center,
+            Alignment = alignment,
+            InlineImages = inlineImages.Count > 0 ? inlineImages : [],
             BlockquoteDepth = bqDepth,
             SourceOffset = sourceOffset,
             SourceLine = sourceLine,
@@ -348,48 +607,112 @@ internal sealed class HtmlBlockProjector
                 continue;
             }
 
-            string bullet = isOrdered ? $"{ordinal++}. " : "• ";
+            string bullet = isOrdered ? $"{ordinal++}. " : "\u2022 ";
             int mark = _arena.Begin();
             _arena.Add(new StyledSpan(bullet, MarkdownStyles.ListMarker), ref mark);
             bool hasContent = false;
             int itemOffset = fragmentBaseOffset + item.SourceOffset;
             int? itemLine = fragmentBaseLine is { } baseLine ? baseLine + item.SourceLineOffset : null;
-            AppendInlineNodes(item.Children, fragmentBaseOffset, MarkdownStyles.Plain, linkTarget: null, ref mark, ref hasContent, ref itemOffset);
+            List<InlineImageEntry> inlineImages = [];
+            AppendInlineNodes(item.Children, fragmentBaseOffset, MarkdownStyles.Plain, linkTarget: null, ref mark, ref hasContent, ref itemOffset, inlineImages);
             _blocks.Add(new MarkdownBlock.StyledText
             {
                 Spans = _arena.Commit(mark),
                 BlockquoteDepth = bqDepth,
                 ListMarkerWidth = bullet.Length,
+                InlineImages = inlineImages.Count > 0 ? inlineImages : [],
                 SourceOffset = fragmentBaseOffset + item.SourceOffset,
                 SourceLine = itemLine,
             });
         }
     }
 
+    private void ProjectDefinitionList(HtmlNode.Element dl, int fragmentBaseOffset, int bqDepth, int? fragmentBaseLine)
+    {
+        for (int i = 0; i < dl.Children.Count; i++)
+        {
+            if (dl.Children[i] is not HtmlNode.Element elem)
+            {
+                continue;
+            }
+
+            int itemOffset = fragmentBaseOffset + elem.SourceOffset;
+            int? itemLine = fragmentBaseLine is { } baseLine ? baseLine + elem.SourceLineOffset : null;
+
+            if (elem.TagKind == HtmlTagKind.Dt)
+            {
+                EnsureBlankSpacing(bqDepth, itemOffset);
+                int mark = _arena.Begin();
+                bool hasContent = false;
+                List<InlineImageEntry> inlineImages = [];
+                AppendInlineNodes(elem.Children, fragmentBaseOffset, MarkdownStyles.Bold, linkTarget: null, ref mark, ref hasContent, ref itemOffset, inlineImages);
+                if (hasContent)
+                {
+                    _blocks.Add(new MarkdownBlock.StyledText
+                    {
+                        Spans = _arena.Commit(mark),
+                        BlockquoteDepth = bqDepth,
+                        ListMarkerWidth = 0,
+                        InlineImages = inlineImages.Count > 0 ? inlineImages : [],
+                        SourceOffset = itemOffset,
+                        SourceLine = itemLine,
+                    });
+                }
+            }
+            else if (elem.TagKind == HtmlTagKind.Dd)
+            {
+                int mark = _arena.Begin();
+                _arena.Add(new StyledSpan("  ", MarkdownStyles.NonSelectablePadding), ref mark);
+                bool hasContent = false;
+                List<InlineImageEntry> inlineImages = [];
+                AppendInlineNodes(elem.Children, fragmentBaseOffset, MarkdownStyles.Plain, linkTarget: null, ref mark, ref hasContent, ref itemOffset, inlineImages);
+                if (hasContent)
+                {
+                    _blocks.Add(new MarkdownBlock.StyledText
+                    {
+                        Spans = _arena.Commit(mark),
+                        BlockquoteDepth = bqDepth,
+                        ListMarkerWidth = 2,
+                        InlineImages = inlineImages.Count > 0 ? inlineImages : [],
+                        SourceOffset = itemOffset,
+                        SourceLine = itemLine,
+                    });
+                }
+            }
+        }
+    }
+
     private void FlushInlineParagraph(
         ref int mark,
         ref bool hasInlineContent,
+        List<InlineImageEntry> inlineImages,
         int sourceOffset,
         int bqDepth,
         int? sourceLine,
-        bool centered)
+        TextAlignment alignment,
+        int listMarkerWidth)
     {
         ReadOnlyMemory<StyledSpan> spans = _arena.Commit(mark);
         mark = _arena.Begin();
         if (!hasInlineContent || spans.IsEmpty)
         {
             hasInlineContent = false;
+            inlineImages.Clear();
             return;
         }
 
+        IReadOnlyList<InlineImageEntry> captured = inlineImages.Count > 0 ? [.. inlineImages] : [];
+        inlineImages.Clear();
         hasInlineContent = false;
         EnsureBlankSpacing(bqDepth, sourceOffset);
         _blocks.Add(new MarkdownBlock.StyledText
         {
             Spans = spans,
             BlockquoteDepth = bqDepth,
-            ListMarkerWidth = 0,
-            Centered = centered,
+            ListMarkerWidth = listMarkerWidth,
+            Centered = alignment == TextAlignment.Center,
+            Alignment = alignment,
+            InlineImages = captured,
             SourceOffset = sourceOffset,
             SourceLine = sourceLine,
         });

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.IO.Compression;
 using EscMark.Workbench.Abstractions.Platform;
 using Sdcb.SimdCodecs.Abstractions;
 using Sdcb.SimdCodecs.Bmp;
@@ -19,14 +20,67 @@ internal sealed class SimdImageDecoder
     public const int MaxDimensionPx = 16384;
 
     private const int FastHeaderProbeBytes = 64;
+    private const int SvgHeaderProbeBytes = 16 * 1024;
     private const int JpegHeaderProbeBytes = 64 * 1024;
     private const int MaxJpegHeaderScanBytes = 2 * 1024 * 1024;
+    private const int MaxSvgzDecompressedBytes = 4 * 1024 * 1024;
 
     /// <summary>Checks whether <paramref name="width"/> and <paramref name="height"/> are positive and within safety bounds.</summary>
     public bool IsValidDimension(int width, int height)
         => width > 0 && height > 0 && width <= MaxDimensionPx && height <= MaxDimensionPx;
 
-    /// <summary>Checks whether <paramref name="data"/> begins with a supported raster or SVG image signature.</summary>
+    /// <summary>Checks whether <paramref name="fullPath"/> has an SVG or gzip-compressed SVG extension.</summary>
+    public bool IsSvgFileExtension(string fullPath)
+        => fullPath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
+            || fullPath.EndsWith(".svgz", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Checks whether <paramref name="fullPath"/> appears to be an SVG or SVGZ file by extension or leading header bytes.</summary>
+    public bool IsSvgFile(string fullPath)
+    {
+        if (IsSvgFileExtension(fullPath))
+        {
+            return true;
+        }
+
+        try
+        {
+            using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Span<byte> header = stackalloc byte[FastHeaderProbeBytes];
+            int bytesRead = ReadUpTo(stream, header);
+            if (bytesRead < 4)
+            {
+                return false;
+            }
+
+            ReadOnlySpan<byte> probe = header[..bytesRead];
+            if (PngImageDecoder.CanDecode(probe)
+                || JpegImageDecoder.CanDecode(probe)
+                || WebpImageDecoder.CanDecode(probe)
+                || GifImageDecoder.CanDecode(probe)
+                || BmpImageDecoder.CanDecode(probe))
+            {
+                return false;
+            }
+
+            if (IsGzipData(probe))
+            {
+                return TryProbeGzipSvg(stream);
+            }
+
+            if (LooksLikeXmlOrText(probe))
+            {
+                return TryProbeXmlSvg(stream, probe);
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Checks whether <paramref name="data"/> begins with a supported raster, SVG, or gzip-compressed SVGZ signature.</summary>
     public bool CanDecodeBytes(ReadOnlySpan<byte> data)
     {
         if (data.Length < 10)
@@ -39,7 +93,7 @@ internal sealed class SimdImageDecoder
             || WebpImageDecoder.CanDecode(data)
             || GifImageDecoder.CanDecode(data)
             || BmpImageDecoder.CanDecode(data)
-            || (NativeSvgDecoder.IsAvailable && NativeSvgDecoder.IsSvgData(data));
+            || (NativeSvgDecoder.IsAvailable && (NativeSvgDecoder.IsSvgData(data) || IsGzipSvgData(data)));
     }
 
     /// <summary>Probes image dimensions from the leading file header bytes without decoding pixel payloads.</summary>
@@ -67,14 +121,22 @@ internal sealed class SimdImageDecoder
                 return TryReadJpegDimensions(stream, probe);
             }
 
-            if (NativeSvgDecoder.IsAvailable && NativeSvgDecoder.IsSvgData(probe))
+            if (NativeSvgDecoder.IsAvailable)
             {
-                return TryReadSvgDimensions(stream);
+                if (IsGzipData(probe))
+                {
+                    return TryReadSvgzDimensions(stream);
+                }
+
+                if (LooksLikeXmlOrText(probe) && TryProbeXmlSvg(stream, probe))
+                {
+                    return TryReadSvgDimensions(stream);
+                }
             }
 
             return null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException or ArgumentException or InvalidDataException)
         {
             return null;
         }
@@ -84,7 +146,16 @@ internal sealed class SimdImageDecoder
     /// <param name="fullPath">Absolute local path to the image file.</param>
     /// <param name="maxFileSizeBytes">Maximum allowed encoded file size in bytes.</param>
     /// <param name="maxDecodedBytes">Maximum allowed decoded RGBA8 byte size.</param>
-    public DecodedImageBuffer? TryDecodeRgba(string fullPath, long maxFileSizeBytes, long maxDecodedBytes)
+    /// <param name="targetWidthPx">Optional target raster width in physical pixels for vector SVG/SVGZ images.</param>
+    /// <param name="targetHeightPx">Optional target raster height in physical pixels for vector SVG/SVGZ images.</param>
+    /// <param name="isDarkTheme">Optional theme polarity hint used for <c>currentColor</c> SVG rendering.</param>
+    public DecodedImageBuffer? TryDecodeRgba(
+        string fullPath,
+        long maxFileSizeBytes,
+        long maxDecodedBytes,
+        int targetWidthPx = 0,
+        int targetHeightPx = 0,
+        bool? isDarkTheme = null)
     {
         byte[]? rentedFile = null;
         int fileLength;
@@ -104,7 +175,7 @@ internal sealed class SimdImageDecoder
                 return null;
             }
 
-            return TryDecodeRgbaBytes(rentedFile.AsSpan(0, fileLength), maxDecodedBytes);
+            return TryDecodeRgbaBytes(rentedFile.AsSpan(0, fileLength), maxDecodedBytes, targetWidthPx, targetHeightPx, isDarkTheme);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -119,7 +190,26 @@ internal sealed class SimdImageDecoder
         }
     }
 
-    private DecodedImageBuffer? TryDecodeRgbaBytes(ReadOnlySpan<byte> data, long maxDecodedBytes)
+    /// <summary>Decodes raw encoded image bytes (raster, SVG, or SVGZ) into a pooled RGBA8 pixel buffer.</summary>
+    /// <param name="data">Encoded image byte payload.</param>
+    /// <param name="maxDecodedBytes">Maximum allowed decoded RGBA8 byte size.</param>
+    /// <param name="targetWidthPx">Optional target raster width in physical pixels for vector SVG/SVGZ images.</param>
+    /// <param name="targetHeightPx">Optional target raster height in physical pixels for vector SVG/SVGZ images.</param>
+    /// <param name="isDarkTheme">Optional theme polarity hint used for <c>currentColor</c> SVG rendering.</param>
+    public DecodedImageBuffer? TryDecodeRgbaFromBytes(
+        ReadOnlySpan<byte> data,
+        long maxDecodedBytes,
+        int targetWidthPx = 0,
+        int targetHeightPx = 0,
+        bool? isDarkTheme = null)
+        => TryDecodeRgbaBytes(data, maxDecodedBytes, targetWidthPx, targetHeightPx, isDarkTheme);
+
+    private DecodedImageBuffer? TryDecodeRgbaBytes(
+        ReadOnlySpan<byte> data,
+        long maxDecodedBytes,
+        int targetWidthPx,
+        int targetHeightPx,
+        bool? isDarkTheme)
     {
         try
         {
@@ -152,9 +242,19 @@ internal sealed class SimdImageDecoder
                 return DecodeIntoPooled(data, BmpImageDecoder.TryReadInfo, static (src, dst, _) => BmpImageDecoder.TryDecodeIntoRgba8(src, dst), maxDecodedBytes);
             }
 
-            if (NativeSvgDecoder.IsAvailable && NativeSvgDecoder.IsSvgData(data))
+            if (NativeSvgDecoder.IsAvailable)
             {
-                return NativeSvgDecoder.TryDecodeRgba(data, maxDecodedBytes);
+                if (IsGzipData(data) && TryDecompressGzip(data, MaxSvgzDecompressedBytes, out byte[]? decompressed))
+                {
+                    return NativeSvgDecoder.IsSvgData(decompressed)
+                        ? NativeSvgDecoder.TryDecodeRgba(decompressed, maxDecodedBytes, targetWidthPx, targetHeightPx, isDarkTheme)
+                        : null;
+                }
+
+                if (NativeSvgDecoder.IsSvgData(data))
+                {
+                    return NativeSvgDecoder.TryDecodeRgba(data, maxDecodedBytes, targetWidthPx, targetHeightPx, isDarkTheme);
+                }
             }
 
             return null;
@@ -339,6 +439,176 @@ internal sealed class SimdImageDecoder
 
         dimensions = new ImageDimensions(width, height);
         return true;
+    }
+
+    private static bool IsGzipData(ReadOnlySpan<byte> data)
+        => data.Length >= 2 && data[0] == 0x1F && data[1] == 0x8B;
+
+    private static bool IsGzipSvgData(ReadOnlySpan<byte> data)
+    {
+        if (!IsGzipData(data))
+        {
+            return false;
+        }
+
+        return TryDecompressGzipPrefix(data, SvgHeaderProbeBytes, out byte[]? prefix)
+            && NativeSvgDecoder.IsSvgData(prefix);
+    }
+
+    private static bool LooksLikeXmlOrText(ReadOnlySpan<byte> probe)
+    {
+        int i = 0;
+        if (probe.Length >= 3 && probe[0] == 0xEF && probe[1] == 0xBB && probe[2] == 0xBF)
+        {
+            i = 3;
+        }
+
+        while (i < probe.Length && probe[i] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
+        {
+            i++;
+        }
+
+        return i < probe.Length && probe[i] == (byte)'<';
+    }
+
+    private static bool TryProbeXmlSvg(FileStream stream, ReadOnlySpan<byte> initialHeader)
+    {
+        if (NativeSvgDecoder.IsSvgData(initialHeader))
+        {
+            return true;
+        }
+
+        int probeLength = (int)Math.Min(stream.Length, SvgHeaderProbeBytes);
+        if (probeLength <= initialHeader.Length)
+        {
+            return false;
+        }
+
+        byte[] rented = ArrayPool<byte>.Shared.Rent(probeLength);
+        try
+        {
+            initialHeader.CopyTo(rented);
+            stream.Position = initialHeader.Length;
+            int additionalRead = ReadUpTo(stream, rented.AsSpan(initialHeader.Length, probeLength - initialHeader.Length));
+            return NativeSvgDecoder.IsSvgData(rented.AsSpan(0, initialHeader.Length + additionalRead));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static bool TryProbeGzipSvg(FileStream stream)
+    {
+        stream.Position = 0;
+        using var gzip = new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true);
+        byte[] rented = ArrayPool<byte>.Shared.Rent(SvgHeaderProbeBytes);
+        try
+        {
+            int read = ReadUpTo(gzip, rented.AsSpan(0, SvgHeaderProbeBytes));
+            return read > 0 && NativeSvgDecoder.IsSvgData(rented.AsSpan(0, read));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static ImageDimensions? TryReadSvgzDimensions(FileStream stream)
+    {
+        stream.Position = 0;
+        if (!TryDecompressGzipStream(stream, MaxSvgzDecompressedBytes, out byte[]? decompressed))
+        {
+            return null;
+        }
+
+        return NativeSvgDecoder.IsSvgData(decompressed)
+            ? NativeSvgDecoder.TryReadDimensions(decompressed)
+            : null;
+    }
+
+    private static bool TryDecompressGzip(ReadOnlySpan<byte> compressed, int maxDecompressedBytes, out byte[]? decompressed)
+    {
+        decompressed = null;
+        try
+        {
+            using var input = new MemoryStream(compressed.ToArray(), writable: false);
+            return TryDecompressGzipStream(input, maxDecompressedBytes, out decompressed);
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryDecompressGzipPrefix(ReadOnlySpan<byte> compressed, int maxPrefixBytes, out byte[]? prefix)
+    {
+        prefix = null;
+        try
+        {
+            using var input = new MemoryStream(compressed.ToArray(), writable: false);
+            using var gzip = new GZipStream(input, CompressionMode.Decompress);
+            byte[] buffer = new byte[maxPrefixBytes];
+            int read = ReadUpTo(gzip, buffer);
+            if (read <= 0)
+            {
+                return false;
+            }
+
+            prefix = read == buffer.Length ? buffer : buffer.AsSpan(0, read).ToArray();
+            return true;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryDecompressGzipStream(Stream compressedStream, int maxDecompressedBytes, out byte[]? decompressed)
+    {
+        decompressed = null;
+        try
+        {
+            using var gzip = new GZipStream(compressedStream, CompressionMode.Decompress, leaveOpen: true);
+            using var output = new MemoryStream();
+            byte[] chunk = ArrayPool<byte>.Shared.Rent(8192);
+            try
+            {
+                int total = 0;
+                while (true)
+                {
+                    int read = gzip.Read(chunk, 0, chunk.Length);
+                    if (read <= 0)
+                    {
+                        break;
+                    }
+
+                    total += read;
+                    if (total > maxDecompressedBytes)
+                    {
+                        return false;
+                    }
+
+                    output.Write(chunk, 0, read);
+                }
+
+                if (total == 0)
+                {
+                    return false;
+                }
+
+                decompressed = output.ToArray();
+                return true;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(chunk);
+            }
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
     }
 
     private static ImageDimensions? TryReadSvgDimensions(FileStream stream)

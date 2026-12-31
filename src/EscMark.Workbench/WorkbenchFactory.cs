@@ -136,13 +136,13 @@ public sealed class WorkbenchFactory : IWorkbenchFactory
     /// <summary>
     /// Opens a new <see cref="IWorkbench"/> aggregate root wired with the factory's injected markdown and platform services.
     /// </summary>
-    /// <param name="targetPath">Initial file or workspace directory path.</param>
+    /// <param name="targetPath">Optional initial file or workspace directory path. Pass <see langword="null"/> or empty to open the Start Page without scanning disk.</param>
     /// <param name="settings">Persisted workbench preferences.</param>
     /// <param name="initialThemeName">Optional initial active color theme name or path.</param>
     /// <param name="maxFileSizeBytes">Maximum allowed document size in bytes.</param>
     /// <param name="deferInitialLayout">When <see langword="true"/>, skips initial placeholder layout until the host dispatches <see cref="Abstractions.Input.InputEvent.ViewportResized"/>.</param>
     public IWorkbench Open(
-        string targetPath,
+        string? targetPath,
         WorkbenchSettings settings,
         string? initialThemeName = null,
         long maxFileSizeBytes = WorkbenchMetrics.DefaultMaxFileSizeBytes,

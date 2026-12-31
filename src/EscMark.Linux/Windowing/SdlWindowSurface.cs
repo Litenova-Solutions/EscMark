@@ -2,14 +2,18 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using EscMark.Diagrams.Abstractions;
 using EscMark.Linux.Abstractions;
 using EscMark.Linux.Abstractions.Rendering;
+using EscMark.Linux.Export;
 using EscMark.Linux.Imaging;
 using EscMark.Linux.Interop;
+using EscMark.Linux.Platform;
 using EscMark.Linux.Rendering;
 using EscMark.Linux.Typography;
 using EscMark.Workbench.Abstractions;
 using EscMark.Workbench.Abstractions.Input;
+using EscMark.Workbench.Abstractions.Platform;
 using EscMark.Workbench.Abstractions.Settings;
 using EscMark.Workbench.Abstractions.Theming;
 
@@ -25,11 +29,17 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
     private readonly ISettingsStore _settingsStore;
     private readonly ImageTextureCache _imageTextureCache;
     private readonly RemoteImageCache _remoteImageCache;
+    private readonly IDiagramRenderer _diagramRenderer;
+    private readonly IDiagnosticSink? _diagnosticSink;
+    private readonly NativeFileDialogHost _fileDialogs;
+    private readonly HtmlDocumentExporter _htmlExporter;
+    private readonly CairoPdfExporter _pdfExporter;
     private readonly string _fontFamily;
     private readonly int _defaultFontSizePoints;
     private readonly bool _persistOnChanges;
     private readonly SdlCursorHost _cursorManager;
 
+    private int _pendingSystemTheme = -1;
     private GCHandle _selfHandle;
     private nint _window;
     private nint _renderer;
@@ -86,7 +96,9 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         bool useNativeWindowFrame,
         bool hiddenForDump,
         bool persistOnChanges = true,
-        Task<PrebakedAtlas>? prebakedAtlasTask = null)
+        Task<PrebakedAtlas>? prebakedAtlasTask = null,
+        IDiagramRenderer? diagramRenderer = null,
+        IDiagnosticSink? diagnosticSink = null)
     {
         ArgumentNullException.ThrowIfNull(resolveWorkbench);
         ArgumentNullException.ThrowIfNull(createHitTest);
@@ -98,6 +110,11 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         _settingsStore = settingsStore;
         _imageTextureCache = imageTextureCache;
         _remoteImageCache = remoteImageCache;
+        _diagramRenderer = diagramRenderer ?? Diagrams.DiagramRendererFactory.CreateDefault();
+        _diagnosticSink = diagnosticSink;
+        _fileDialogs = new NativeFileDialogHost(NotifyImageDecoded, _diagnosticSink);
+        _htmlExporter = new HtmlDocumentExporter(_diagnosticSink);
+        _pdfExporter = new CairoPdfExporter(_diagnosticSink);
         _fontFamily = fontFamily;
         _defaultFontSizePoints = WorkbenchMetrics.ClampFontSizePoints(fontSizePoints);
         _fontSizePoints = _defaultFontSizePoints;
@@ -138,7 +155,12 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
     /// <summary>Registered SDL2 user event type pushed when a background image decode finishes.</summary>
     public uint ImageReadyEventType => _imageReadyEventType;
 
-    /// <summary>Uploads any completed background image decodes and applies completed remote fetches on the main thread.</summary>
+    /// <summary>Thread-safe notification queued when the OS light or dark theme preference changes.</summary>
+    /// <param name="isDark">Whether the OS prefers a dark appearance.</param>
+    public void NotifySystemThemeChanged(bool isDark)
+        => Interlocked.Exchange(ref _pendingSystemTheme, isDark ? 1 : 0);
+
+    /// <summary>Uploads any completed background image decodes and drains completed host events on the main thread.</summary>
     public bool DrainDecodedImages()
     {
         if (_disposed || _renderTarget is null)
@@ -147,6 +169,18 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
         }
 
         bool changed = false;
+        int pendingTheme = Interlocked.Exchange(ref _pendingSystemTheme, -1);
+        if (pendingTheme >= 0)
+        {
+            _workbench.Dispatch(new InputEvent.SystemThemeChanged { IsDark = pendingTheme == 1 });
+            changed = true;
+        }
+
+        if (_fileDialogs.DrainEvents(_workbench))
+        {
+            changed = true;
+        }
+
         if (_remoteImageCache.ConsumeCompletedUpdates())
         {
             _workbench.Dispatch(new InputEvent.RemoteImagesUpdated());
@@ -252,6 +286,7 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
             Heading1CellWidthPx = _fonts.GetHeadingMetrics(1).CellWidthPx,
             Heading2CellWidthPx = _fonts.GetHeadingMetrics(2).CellWidthPx,
             Heading3CellWidthPx = _fonts.GetHeadingMetrics(3).CellWidthPx,
+            DpiScale = _dpiScale,
         });
     }
 
@@ -363,6 +398,130 @@ internal sealed unsafe class SdlWindowSurface : IWindowHost, IDisposable
 
     /// <inheritdoc />
     public void DispatchPaste(string text) => _workbench.Dispatch(new InputEvent.PasteText { Text = text });
+
+    /// <inheritdoc />
+    public byte[]? GetClipboardPng()
+    {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+        {
+            byte[]? wlBytes = TryReadClipboardCommand("wl-paste", ["--type", "image/png"]);
+            if (wlBytes is not null)
+            {
+                return wlBytes;
+            }
+        }
+
+        return TryReadClipboardCommand("xclip", ["-selection", "clipboard", "-t", "image/png", "-o"]);
+    }
+
+    /// <inheritdoc />
+    public void DispatchImagePaste(byte[] pngBytes) => _workbench.Dispatch(new InputEvent.ImagePasted { PngBytes = pngBytes });
+
+    /// <inheritdoc />
+    public void RequestOpenFileDialog(string? initialDir) => _fileDialogs.RequestOpenFile(initialDir);
+
+    /// <inheritdoc />
+    public void RequestOpenFolderDialog(string? initialDir) => _fileDialogs.RequestOpenFolder(initialDir);
+
+    /// <inheritdoc />
+    public void RequestSaveFileDialog(string? initialDir, string suggestedName, ExportFormat? exportFormat)
+        => _fileDialogs.RequestSaveFile(initialDir, suggestedName, exportFormat);
+
+    /// <inheritdoc />
+    public void ExportDocument(ExportFormat format, string outputPath, string title, bool isDarkTheme)
+    {
+        bool ok;
+        string? error;
+        if (format == ExportFormat.Html)
+        {
+            ok = _htmlExporter.Export(
+                _workbench.Document.MarkdownDocument,
+                _diagramRenderer,
+                _workbench.Appearance.Palette,
+                title,
+                isDarkTheme,
+                outputPath,
+                out error);
+            SetStatus(ok ? $"Exported HTML: {outputPath}" : (error ?? "HTML export failed."));
+        }
+        else
+        {
+            ok = _pdfExporter.Export(
+                _workbench.Document.MarkdownDocument,
+                _diagramRenderer,
+                _workbench.Appearance.Palette,
+                isDarkTheme,
+                outputPath,
+                out error);
+            SetStatus(ok ? $"Exported PDF: {outputPath}" : (error ?? "PDF export failed."));
+        }
+
+        if (!ok && !string.IsNullOrEmpty(error))
+        {
+            _diagnosticSink?.ReportWarning(nameof(SdlWindowSurface), error);
+        }
+    }
+
+    private static byte[]? TryReadClipboardCommand(string command, string[] args)
+    {
+        try
+        {
+            var startInfo = new ProcessStartInfo(command)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            for (int i = 0; i < args.Length; i++)
+            {
+                startInfo.ArgumentList.Add(args[i]);
+            }
+
+            using Process? process = Process.Start(startInfo);
+            if (process is null)
+            {
+                return null;
+            }
+
+            using var ms = new MemoryStream();
+            Task copyTask = process.StandardOutput.BaseStream.CopyToAsync(ms);
+            if (!process.WaitForExit(500))
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
+                return null;
+            }
+
+            if (process.ExitCode != 0)
+            {
+                return null;
+            }
+
+            copyTask.GetAwaiter().GetResult();
+            byte[] bytes = ms.ToArray();
+            if (bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47)
+            {
+                return bytes;
+            }
+
+            return null;
+        }
+        catch (Win32Exception)
+        {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <inheritdoc />
     public void Dispose()

@@ -14,6 +14,7 @@ internal static class SurfaceStyleCatalog
         [UiStyle.Flat] = FlatSurfaceStyle.Instance,
         [UiStyle.ClassicTui] = ClassicTuiSurfaceStyle.Instance,
         [UiStyle.Islands] = IslandsSurfaceStyle.Instance,
+        [UiStyle.Shadcn] = ShadcnSurfaceStyle.Instance,
     }.ToFrozenDictionary();
 
     /// <summary>Returns the <see cref="ISurfaceStyle"/> strategy matching <paramref name="style"/>.</summary>

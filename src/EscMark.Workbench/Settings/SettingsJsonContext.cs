@@ -8,4 +8,6 @@ namespace EscMark.Workbench.Settings;
 /// </summary>
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNameCaseInsensitive = true, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(WorkbenchSettings))]
+[JsonSerializable(typeof(IReadOnlyList<string>))]
+[JsonSerializable(typeof(List<string>))]
 internal sealed partial class SettingsJsonContext : JsonSerializerContext;

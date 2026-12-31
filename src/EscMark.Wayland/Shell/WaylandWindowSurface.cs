@@ -39,7 +39,11 @@ internal sealed class WaylandWindowSurface : IWindowSurface, IPointerWindowHost
             _seat = new WaylandSeat(_globals, _events, this);
             if (_globals.Seat != 0 && _globals.DataDeviceManager != 0)
             {
-                _clipboard = new WaylandClipboard(_connection.Display, _globals.DataDeviceManager, _globals.Seat);
+                _clipboard = new WaylandClipboard(
+                    _connection.Display,
+                    _globals.DataDeviceManager,
+                    _globals.Seat,
+                    paths => _events.Enqueue(new WindowEvent.FilesDropped { Paths = paths }));
             }
 
             _shellWindow.CommitInitialEmptySurface();
@@ -152,6 +156,9 @@ internal sealed class WaylandWindowSurface : IWindowSurface, IPointerWindowHost
 
     public string? GetClipboardText()
         => !_disposed ? _clipboard?.GetText() : null;
+
+    public byte[]? GetClipboardPng()
+        => !_disposed ? _clipboard?.GetImagePng() : null;
 
     void IPointerWindowHost.StartInteractiveMove(uint serial)
         => _shellWindow.StartInteractiveMove(serial);

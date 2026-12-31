@@ -65,6 +65,11 @@ internal sealed class CodeBlockPainter
                 break;
             }
 
+            if (preview.IsLineHiddenByCollapsedDetails(block.Frame.HeaderLineIndex))
+            {
+                continue;
+            }
+
             if (preview.ComputeCodeBlockBounds(block) is not { } bounds)
             {
                 continue;

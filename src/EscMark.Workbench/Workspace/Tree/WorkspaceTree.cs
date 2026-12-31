@@ -11,6 +11,10 @@ namespace EscMark.Workbench.Workspace.Tree;
 /// </summary>
 internal sealed class WorkspaceTree
 {
+    private const int MaxScanDepth = 12;
+    private const int MaxScannedDirectories = 4000;
+    private const int MaxMarkdownFiles = 15000;
+
     private readonly IFileSystem _fileSystem;
     private readonly FuzzyPathMatcher _fuzzyMatcher;
     private readonly IDiagnosticSink _diagnosticSink;
@@ -19,19 +23,18 @@ internal sealed class WorkspaceTree
     private readonly List<FileEntryId> _allMarkdownFiles;
 
     /// <summary>Creates a workspace tree using the local filesystem and default collaborators.</summary>
-    public WorkspaceTree(string rootDirectory)
+    public WorkspaceTree(string? rootDirectory)
         : this(rootDirectory, LocalFileSystem.Default, new FuzzyPathMatcher(), NullDiagnosticSink.Instance)
     {
     }
 
     /// <summary>Creates a workspace tree with explicit filesystem, matcher, and diagnostic collaborators.</summary>
     public WorkspaceTree(
-        string rootDirectory,
+        string? rootDirectory,
         IFileSystem fileSystem,
         FuzzyPathMatcher fuzzyMatcher,
         IDiagnosticSink diagnosticSink)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
         ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentNullException.ThrowIfNull(fuzzyMatcher);
         ArgumentNullException.ThrowIfNull(diagnosticSink);
@@ -39,17 +42,32 @@ internal sealed class WorkspaceTree
         _fileSystem = fileSystem;
         _fuzzyMatcher = fuzzyMatcher;
         _diagnosticSink = diagnosticSink;
-        RootDirectory = Path.GetFullPath(rootDirectory);
-        _expandedDirs = new HashSet<string>(StringComparer.Ordinal) { RootDirectory };
+        _expandedDirs = new HashSet<string>(StringComparer.Ordinal);
         _visibleNodes = [];
         _allMarkdownFiles = [];
         SelectedIndex = 0;
         FilterQuery = string.Empty;
-        Refresh();
+
+        if (!string.IsNullOrWhiteSpace(rootDirectory))
+        {
+            RootDirectory = Path.GetFullPath(rootDirectory);
+            _expandedDirs.Add(RootDirectory);
+            Refresh();
+        }
+        else
+        {
+            RootDirectory = string.Empty;
+        }
     }
 
     /// <inheritdoc/>
-    public string RootDirectory { get; }
+    public string RootDirectory { get; private set; }
+
+    /// <summary>Whether a workspace directory is currently open.</summary>
+    public bool HasWorkspace => !string.IsNullOrEmpty(RootDirectory);
+
+    /// <summary>Whether the last directory scan hit depth, directory, or file count limits and was truncated.</summary>
+    public bool IsScanTruncated { get; private set; }
 
     /// <inheritdoc/>
     public IReadOnlyList<FileTreeNode> VisibleNodes => _visibleNodes;
@@ -67,16 +85,42 @@ internal sealed class WorkspaceTree
     public FileTreeNode? SelectedNode =>
         SelectedIndex >= 0 && SelectedIndex < _visibleNodes.Count ? _visibleNodes[SelectedIndex] : null;
 
+    /// <summary>Switches the workspace root directory at runtime and refreshes the tree.</summary>
+    public void SetRootDirectory(string? directoryPath)
+    {
+        _expandedDirs.Clear();
+        _visibleNodes.Clear();
+        _allMarkdownFiles.Clear();
+        FilterQuery = string.Empty;
+        SelectedIndex = 0;
+        IsScanTruncated = false;
+
+        if (string.IsNullOrWhiteSpace(directoryPath))
+        {
+            RootDirectory = string.Empty;
+            return;
+        }
+
+        RootDirectory = Path.GetFullPath(directoryPath);
+        _expandedDirs.Add(RootDirectory);
+        Refresh();
+    }
+
     /// <inheritdoc/>
     public void Refresh()
     {
         string? previousPath = SelectedNode?.Id.FullPath;
         _visibleNodes.Clear();
         _allMarkdownFiles.Clear();
+        IsScanTruncated = false;
 
-        if (_fileSystem.DirectoryExists(RootDirectory))
+        if (HasWorkspace && _fileSystem.DirectoryExists(RootDirectory))
         {
-            ScanDirectory(RootDirectory, depth: 0, includeInVisible: true);
+            HashSet<string> visitedDirs = new(StringComparer.Ordinal);
+            string canonicalRoot = ResolveCanonicalDirectoryPath(RootDirectory);
+            visitedDirs.Add(canonicalRoot);
+            int scannedDirectories = 1;
+            ScanDirectory(RootDirectory, depth: 0, includeInVisible: true, visitedDirs, ref scannedDirectories);
         }
 
         int restored = previousPath is null
@@ -102,6 +146,11 @@ internal sealed class WorkspaceTree
     /// <inheritdoc/>
     public void RevealFile(FileEntryId id)
     {
+        if (!HasWorkspace)
+        {
+            return;
+        }
+
         string? dir = Path.GetDirectoryName(id.FullPath);
         while (!string.IsNullOrEmpty(dir) && PathContainment.IsInsideRoot(RootDirectory, dir))
         {
@@ -204,19 +253,32 @@ internal sealed class WorkspaceTree
 
     /// <inheritdoc/>
     public string GetRelativePath(FileEntryId id)
-        => Path.GetRelativePath(RootDirectory, id.FullPath).Replace('\\', '/');
+        => HasWorkspace
+            ? Path.GetRelativePath(RootDirectory, id.FullPath).Replace('\\', '/')
+            : id.FullPath.Replace('\\', '/');
 
     internal void ExpandDirectory(string directoryPath) => _expandedDirs.Add(directoryPath);
 
-    private bool ScanDirectory(string directory, int depth, bool includeInVisible)
+    private bool ScanDirectory(
+        string directory,
+        int depth,
+        bool includeInVisible,
+        HashSet<string> visitedDirs,
+        ref int scannedDirectories)
     {
+        if (depth > MaxScanDepth)
+        {
+            IsScanTruncated = true;
+            return false;
+        }
+
         if (!TryReadDirectoryEntries(directory, out string[] subDirs, out string[] files))
         {
             return false;
         }
 
         bool hasFilter = !string.IsNullOrWhiteSpace(FilterQuery);
-        bool foundAny = ScanSubdirectories(subDirs, depth, includeInVisible, hasFilter);
+        bool foundAny = ScanSubdirectories(subDirs, depth, includeInVisible, hasFilter, visitedDirs, ref scannedDirectories);
         foundAny |= ScanFiles(files, depth, includeInVisible, hasFilter);
         return foundAny;
     }
@@ -245,17 +307,35 @@ internal sealed class WorkspaceTree
         return false;
     }
 
-    private bool ScanSubdirectories(string[] subDirs, int depth, bool includeInVisible, bool hasFilter)
+    private bool ScanSubdirectories(
+        string[] subDirs,
+        int depth,
+        bool includeInVisible,
+        bool hasFilter,
+        HashSet<string> visitedDirs,
+        ref int scannedDirectories)
     {
         bool foundAny = false;
         foreach (string subDir in subDirs)
         {
+            if (scannedDirectories >= MaxScannedDirectories || _allMarkdownFiles.Count >= MaxMarkdownFiles)
+            {
+                IsScanTruncated = true;
+                break;
+            }
+
             string name = Path.GetFileName(subDir);
             if (_fuzzyMatcher.IsIgnoredDirectory(name))
             {
                 continue;
             }
 
+            if (ShouldSkipSymlinkOrCycle(subDir, visitedDirs))
+            {
+                continue;
+            }
+
+            scannedDirectories++;
             bool expanded = hasFilter || _expandedDirs.Contains(subDir);
             int dirInsertIndex = _visibleNodes.Count;
             if (includeInVisible)
@@ -271,7 +351,7 @@ internal sealed class WorkspaceTree
             }
 
             int beforeChildren = _visibleNodes.Count;
-            bool subHasMarkdown = ScanDirectory(subDir, depth + 1, includeInVisible && expanded);
+            bool subHasMarkdown = ScanDirectory(subDir, depth + 1, includeInVisible && expanded, visitedDirs, ref scannedDirectories);
             if (!subHasMarkdown)
             {
                 if (includeInVisible)
@@ -297,6 +377,12 @@ internal sealed class WorkspaceTree
         bool foundAny = false;
         foreach (string file in files)
         {
+            if (_allMarkdownFiles.Count >= MaxMarkdownFiles)
+            {
+                IsScanTruncated = true;
+                break;
+            }
+
             if (!_fuzzyMatcher.IsMarkdownFile(file))
             {
                 continue;
@@ -320,5 +406,52 @@ internal sealed class WorkspaceTree
         }
 
         return foundAny;
+    }
+
+    private bool ShouldSkipSymlinkOrCycle(string subDir, HashSet<string> visitedDirs)
+    {
+        try
+        {
+            FileAttributes attrs = File.GetAttributes(subDir);
+            if ((attrs & FileAttributes.ReparsePoint) != 0)
+            {
+                string target = ResolveCanonicalDirectoryPath(subDir);
+                if (!PathContainment.IsInsideRoot(RootDirectory, target) || !visitedDirs.Add(target))
+                {
+                    return true;
+                }
+
+                return false;
+            }
+
+            string canonical = Path.GetFullPath(subDir);
+            return !visitedDirs.Add(canonical);
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static string ResolveCanonicalDirectoryPath(string directoryPath)
+    {
+        try
+        {
+            DirectoryInfo info = new(directoryPath);
+            FileSystemInfo? target = info.ResolveLinkTarget(returnFinalTarget: true);
+            return Path.GetFullPath(target?.FullName ?? directoryPath);
+        }
+        catch (IOException)
+        {
+            return Path.GetFullPath(directoryPath);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Path.GetFullPath(directoryPath);
+        }
     }
 }

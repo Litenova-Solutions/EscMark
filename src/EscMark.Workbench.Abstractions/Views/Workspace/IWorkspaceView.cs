@@ -1,4 +1,6 @@
+using EscMark.Workbench.Abstractions.Views.Layout;
 using EscMark.Workbench.Abstractions.Views.Preview;
+using EscMark.Workbench.Abstractions.Views.StartPage;
 
 namespace EscMark.Workbench.Abstractions.Views.Workspace;
 
@@ -9,6 +11,36 @@ public interface IWorkspaceView
 {
     /// <summary>Canonical root directory path of the open workspace.</summary>
     string RootDirectory { get; }
+
+    /// <summary>Whether a workspace directory is currently open.</summary>
+    bool HasWorkspace { get; }
+
+    /// <summary>Whether scanning the workspace directory hit the entry limit and was truncated.</summary>
+    bool IsScanTruncated { get; }
+
+    /// <summary>Currently active left sidebar tab.</summary>
+    SidebarTab ActiveSidebarTab { get; }
+
+    /// <summary>Recently opened file paths ordered from most recent to oldest.</summary>
+    IReadOnlyList<string> RecentFiles { get; }
+
+    /// <summary>Recently opened workspace folder paths ordered from most recent to oldest.</summary>
+    IReadOnlyList<string> RecentFolders { get; }
+
+    /// <summary>Zero-based index of the heading currently active in the outline panel, or <c>-1</c> if none.</summary>
+    int ActiveOutlineHeadingIndex { get; }
+
+    /// <summary>Current vertical scroll offset of the outline panel in physical pixels.</summary>
+    int OutlineScrollOffsetPx { get; }
+
+    /// <summary>Computed Start Page layout displayed when no workspace or document is active.</summary>
+    StartPageLayout StartPage { get; }
+
+    /// <summary>Physical-pixel bounding rectangle of the Files tab header in the sidebar.</summary>
+    PaneRect FilesTabBounds { get; }
+
+    /// <summary>Physical-pixel bounding rectangle of the Outline tab header in the sidebar.</summary>
+    PaneRect OutlineTabBounds { get; }
 
     /// <summary>Active file tree filter query, or empty when unfiltered.</summary>
     string FilterQuery { get; }

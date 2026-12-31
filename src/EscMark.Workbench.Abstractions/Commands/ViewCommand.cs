@@ -1,4 +1,5 @@
 using EscMark.Workbench.Abstractions.Views.Layout;
+using EscMark.Workbench.Abstractions.Views.Workspace;
 using EscMark.Workbench.Abstractions.Settings;
 
 namespace EscMark.Workbench.Abstractions.Commands;
@@ -65,4 +66,23 @@ public abstract class ViewCommand : WorkbenchCommand
 
     /// <summary>Toggle asynchronous loading of remote HTTP/HTTPS images in Preview.</summary>
     public sealed class ToggleLoadRemoteImages : ViewCommand;
+
+    /// <summary>Open the Find Bar with the replace row expanded.</summary>
+    public sealed class FindAndReplace : ViewCommand;
+
+    /// <summary>Open the workspace-wide text search modal.</summary>
+    public sealed class SearchWorkspace : ViewCommand;
+
+    /// <summary>Toggle visibility of the heading outline panel in the sidebar.</summary>
+    public sealed class ToggleOutline : ViewCommand;
+
+    /// <summary>Toggle automatic light/dark theme switching based on the OS preference.</summary>
+    public sealed class ToggleFollowSystemTheme : ViewCommand;
+
+    /// <summary>Switch the active left sidebar tab.</summary>
+    public sealed class SetSidebarTab : ViewCommand
+    {
+        /// <summary>Target sidebar tab to activate.</summary>
+        public required SidebarTab Tab { get; init; }
+    }
 }

@@ -1,4 +1,5 @@
 using EscMark.Linux.Abstractions;
+using EscMark.Linux.Abstractions.Styling;
 using EscMark.Linux.Graphics;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Workbench.Abstractions.Settings;
@@ -18,6 +19,9 @@ internal sealed class IslandsSurfaceStyle : ISurfaceStyle
 
     /// <inheritdoc />
     public UiStyle Style => UiStyle.Islands;
+
+    /// <inheritdoc />
+    public SurfaceAccentSlots AccentSlots => SurfaceAccentSlots.Default;
 
     /// <inheritdoc />
     public bool HeavyBoxDrawing => false;
@@ -92,6 +96,12 @@ internal sealed class IslandsSurfaceStyle : ISurfaceStyle
         RgbaColor segBg = ctx.Palette[ColorSlot.Background].Blend(ctx.Palette[ColorSlot.Surface], 0.35f);
         ctx.Batch.AddRoundedRect(rect.X, rect.Y, rect.Width, rect.Height, CornerRadiusKind.Pill, segBg);
         ctx.Batch.AddRoundedBorder(rect.X, rect.Y, rect.Width, rect.Height, CornerRadiusKind.Pill, ctx.Palette[ColorSlot.Border]);
+    }
+
+    /// <inheritdoc />
+    public void DrawSegmentedControlItem(PaintContext ctx, PaneRect rect, bool isActive, bool isHovered, bool isLastSegment)
+    {
+        FlatSurfaceStyle.DrawStandardSegmentedControlItem(ctx, rect, isActive, isHovered, isLastSegment);
     }
 
     /// <inheritdoc />

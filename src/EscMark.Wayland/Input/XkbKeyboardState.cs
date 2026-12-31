@@ -15,6 +15,8 @@ internal sealed unsafe class XkbKeyboardState : IDisposable
     private nint _context;
     private nint _keymap;
     private nint _state;
+    private nint _composeTable;
+    private nint _composeState;
     private bool _disposed;
 
     public XkbKeyboardState()
@@ -22,6 +24,10 @@ internal sealed unsafe class XkbKeyboardState : IDisposable
         if (XkbBindings.TryEnsureLoaded())
         {
             _context = XkbBindings.ContextNew(XkbBindings.ContextNoFlags);
+            if (_context != 0)
+            {
+                InitializeCompose();
+            }
         }
     }
 
@@ -73,6 +79,11 @@ internal sealed unsafe class XkbKeyboardState : IDisposable
 
                 _keymap = newKeymap;
                 _state = newState;
+                if (_composeState != 0)
+                {
+                    XkbBindings.ComposeStateReset(_composeState);
+                }
+
                 CurrentModifiers = WindowKeyModifiers.None;
             }
             finally
@@ -143,6 +154,45 @@ internal sealed unsafe class XkbKeyboardState : IDisposable
             return;
         }
 
+        if (!isModifier && _composeState != 0)
+        {
+            XkbBindings.ComposeStateFeed(_composeState, keysym);
+            int status = XkbBindings.ComposeStateGetStatus(_composeState);
+            if (status == XkbBindings.ComposeComposing)
+            {
+                return;
+            }
+
+            if (status == XkbBindings.ComposeCancelled)
+            {
+                XkbBindings.ComposeStateReset(_composeState);
+                return;
+            }
+
+            if (status == XkbBindings.ComposeComposed)
+            {
+                Span<byte> composeBuffer = stackalloc byte[64];
+                fixed (byte* composePtr = composeBuffer)
+                {
+                    int written = XkbBindings.ComposeStateGetUtf8(_composeState, composePtr, (nuint)composeBuffer.Length);
+                    XkbBindings.ComposeStateReset(_composeState);
+                    if (written <= 0)
+                    {
+                        return;
+                    }
+
+                    int count = Math.Min(written, composeBuffer.Length);
+                    string text = Encoding.UTF8.GetString(composeBuffer.Slice(0, count));
+                    if (IsPrintableText(text))
+                    {
+                        utf8Text = text;
+                    }
+                }
+
+                return;
+            }
+        }
+
         Span<byte> buffer = stackalloc byte[64];
         fixed (byte* bufferPtr = buffer)
         {
@@ -154,20 +204,10 @@ internal sealed unsafe class XkbKeyboardState : IDisposable
 
             int count = Math.Min(written, buffer.Length);
             string text = Encoding.UTF8.GetString(buffer.Slice(0, count));
-            if (text.Length == 0)
+            if (IsPrintableText(text))
             {
-                return;
+                utf8Text = text;
             }
-
-            foreach (char character in text)
-            {
-                if (character < 0x20 || character == 0x7F)
-                {
-                    return;
-                }
-            }
-
-            utf8Text = text;
         }
     }
 
@@ -180,6 +220,18 @@ internal sealed unsafe class XkbKeyboardState : IDisposable
 
         _disposed = true;
         CurrentModifiers = WindowKeyModifiers.None;
+
+        if (_composeState != 0)
+        {
+            XkbBindings.ComposeStateUnref(_composeState);
+            _composeState = 0;
+        }
+
+        if (_composeTable != 0)
+        {
+            XkbBindings.ComposeTableUnref(_composeTable);
+            _composeTable = 0;
+        }
 
         if (_state != 0)
         {
@@ -198,5 +250,64 @@ internal sealed unsafe class XkbKeyboardState : IDisposable
             XkbBindings.ContextUnref(_context);
             _context = 0;
         }
+    }
+
+    private void InitializeCompose()
+    {
+        if (!XkbBindings.ComposeAvailable)
+        {
+            return;
+        }
+
+        string locale = Environment.GetEnvironmentVariable("LC_ALL")
+            ?? Environment.GetEnvironmentVariable("LC_CTYPE")
+            ?? Environment.GetEnvironmentVariable("LANG")
+            ?? "C";
+        if (string.IsNullOrWhiteSpace(locale))
+        {
+            locale = "C";
+        }
+
+        _composeTable = TryCreateComposeTable(locale);
+        if (_composeTable == 0 && !string.Equals(locale, "C", StringComparison.Ordinal))
+        {
+            _composeTable = TryCreateComposeTable("C");
+        }
+
+        if (_composeTable != 0)
+        {
+            _composeState = XkbBindings.ComposeStateNew(_composeTable, XkbBindings.ComposeStateNoFlags);
+        }
+    }
+
+    private nint TryCreateComposeTable(string locale)
+    {
+        byte* localePtr = Utf8Marshaler.AllocNullTerminated(locale);
+        try
+        {
+            return XkbBindings.ComposeTableNewFromLocale(_context, localePtr, XkbBindings.ComposeCompileNoFlags);
+        }
+        finally
+        {
+            Utf8Marshaler.Free(localePtr);
+        }
+    }
+
+    private static bool IsPrintableText(string text)
+    {
+        if (text.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (char character in text)
+        {
+            if (character < 0x20 || character == 0x7F)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

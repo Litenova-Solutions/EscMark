@@ -16,4 +16,7 @@ public enum HtmlInlineMatchKind : byte
 
     /// <summary>An unpaired or unrecognized raw HTML open or close tag.</summary>
     RawTag = 3,
+
+    /// <summary>An inline image element (<c>&lt;img&gt;</c>) with parsed source and sizing attributes.</summary>
+    InlineImage = 4,
 }

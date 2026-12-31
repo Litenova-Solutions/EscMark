@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>EscMark.Diagrams.Abstractions</RootNamespace>
+    <AssemblyName>EscMark.Diagrams.Abstractions</AssemblyName>
+    <Description>Zero-dependency diagram and display math SVG rendering contracts for Native AOT .NET applications.</Description>
+  </PropertyGroup>
+</Project>

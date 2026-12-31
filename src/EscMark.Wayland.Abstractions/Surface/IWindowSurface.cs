@@ -79,4 +79,7 @@ public interface IWindowSurface : IDisposable
 
     /// <summary>Reads UTF-8 text from the system clipboard, or returns <see langword="null"/> when unavailable.</summary>
     string? GetClipboardText();
+
+    /// <summary>Reads PNG image bytes (<c>image/png</c>) from the system clipboard, or returns <see langword="null"/> when unavailable.</summary>
+    byte[]? GetClipboardPng();
 }

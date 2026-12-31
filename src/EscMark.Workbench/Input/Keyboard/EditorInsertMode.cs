@@ -2,6 +2,7 @@ using EscMark.Workbench.Abstractions.Input;
 using EscMark.Workbench.Abstractions.Views.Document;
 using EscMark.Workbench.Abstractions.Views.Layout;
 using EscMark.Workbench.Documents;
+using EscMark.Workbench.Input.Keyboard.Editing;
 
 namespace EscMark.Workbench.Input.Keyboard;
 
@@ -9,11 +10,14 @@ namespace EscMark.Workbench.Input.Keyboard;
 internal sealed class EditorInsertMode : IInputMode
 {
     private readonly Workbench _workbench;
+    private readonly MarkdownEditingHelper _editingHelper;
 
-    public EditorInsertMode(Workbench workbench)
+    public EditorInsertMode(Workbench workbench, MarkdownEditingHelper editingHelper)
     {
         ArgumentNullException.ThrowIfNull(workbench);
+        ArgumentNullException.ThrowIfNull(editingHelper);
         _workbench = workbench;
+        _editingHelper = editingHelper;
     }
 
     public void HandleKey(InputEvent.KeyPressed key)
@@ -32,18 +36,25 @@ internal sealed class EditorInsertMode : IInputMode
                 return;
 
             case KeyCode.Enter:
-                buffer.Insert("\n");
+                if (!_editingHelper.TryHandleSmartEnter(buffer))
+                {
+                    buffer.Insert("\n");
+                }
+
                 _workbench.OnEditorMutated();
                 return;
 
             case KeyCode.Tab:
-                if (shift)
+                if (!_editingHelper.TryNavigateTableCell(buffer, backward: shift))
                 {
-                    buffer.UnindentSelection();
-                }
-                else
-                {
-                    buffer.Insert("  ");
+                    if (shift)
+                    {
+                        buffer.UnindentSelection();
+                    }
+                    else
+                    {
+                        buffer.Insert("  ");
+                    }
                 }
 
                 _workbench.OnEditorMutated();

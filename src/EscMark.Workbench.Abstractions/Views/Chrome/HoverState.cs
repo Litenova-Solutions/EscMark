@@ -1,9 +1,12 @@
 using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Tables;
 using EscMark.Workbench.Abstractions.Views.Chrome;
 using EscMark.Workbench.Abstractions.Views.Dialogs;
 using EscMark.Workbench.Abstractions.Views.Finding;
 using EscMark.Workbench.Abstractions.Views.Layout;
+using EscMark.Workbench.Abstractions.Views.StartPage;
+using EscMark.Workbench.Abstractions.Views.Workspace;
 
 namespace EscMark.Workbench.Abstractions.Views.Chrome;
 
@@ -78,6 +81,39 @@ public sealed class HoverState : IEquatable<HoverState>
     /// <summary>Hovered toolbar button inside the preview Image Viewer modal.</summary>
     public ImageViewerButton? ImageViewerButton { get; init; }
 
+    /// <summary>Hovered primary action button on the Start Page.</summary>
+    public StartPageAction? StartPageAction { get; init; }
+
+    /// <summary>Hovered recent file entry index on the Start Page.</summary>
+    public int? StartPageRecentFileIndex { get; init; }
+
+    /// <summary>Hovered recent folder entry index on the Start Page.</summary>
+    public int? StartPageRecentFolderIndex { get; init; }
+
+    /// <summary>Hovered document tab index in the tab strip.</summary>
+    public int? TabIndex { get; init; }
+
+    /// <summary>Hovered document tab close button index in the tab strip.</summary>
+    public int? TabCloseIndex { get; init; }
+
+    /// <summary>Whether the new-tab button in the tab strip is hovered.</summary>
+    public bool NewTabButton { get; init; }
+
+    /// <summary>Hovered heading row index in the sidebar outline panel.</summary>
+    public int? OutlineIndex { get; init; }
+
+    /// <summary>Hovered sidebar tab header.</summary>
+    public SidebarTab? SidebarTab { get; init; }
+
+    /// <summary>Hovered collapsible details summary identifier in the preview pane.</summary>
+    public DetailsSectionId? DetailsSummaryId { get; init; }
+
+    /// <summary>Hovered source toggle button identifier on a rendered diagram block.</summary>
+    public DiagramId? DiagramToggleId { get; init; }
+
+    /// <summary>Hovered task list checkbox index in the preview pane.</summary>
+    public int? TaskCheckboxIndex { get; init; }
+
     /// <summary>Returns <see langword="true"/> when all hover target properties match <paramref name="other"/>.</summary>
     /// <param name="other">Other hover state to compare.</param>
     public bool IsEquivalentTo(HoverState? other) => Equals(other);
@@ -115,7 +151,18 @@ public sealed class HoverState : IEquatable<HoverState>
             && UnsavedChoice == other.UnsavedChoice
             && FindBarControl == other.FindBarControl
             && AboutButton == other.AboutButton
-            && ImageViewerButton == other.ImageViewerButton;
+            && ImageViewerButton == other.ImageViewerButton
+            && StartPageAction == other.StartPageAction
+            && StartPageRecentFileIndex == other.StartPageRecentFileIndex
+            && StartPageRecentFolderIndex == other.StartPageRecentFolderIndex
+            && TabIndex == other.TabIndex
+            && TabCloseIndex == other.TabCloseIndex
+            && NewTabButton == other.NewTabButton
+            && OutlineIndex == other.OutlineIndex
+            && SidebarTab == other.SidebarTab
+            && DetailsSummaryId == other.DetailsSummaryId
+            && DiagramToggleId == other.DiagramToggleId
+            && TaskCheckboxIndex == other.TaskCheckboxIndex;
     }
 
     /// <inheritdoc />
@@ -146,6 +193,17 @@ public sealed class HoverState : IEquatable<HoverState>
         hash.Add(FindBarControl);
         hash.Add(AboutButton);
         hash.Add(ImageViewerButton);
+        hash.Add(StartPageAction);
+        hash.Add(StartPageRecentFileIndex);
+        hash.Add(StartPageRecentFolderIndex);
+        hash.Add(TabIndex);
+        hash.Add(TabCloseIndex);
+        hash.Add(NewTabButton);
+        hash.Add(OutlineIndex);
+        hash.Add(SidebarTab);
+        hash.Add(DetailsSummaryId);
+        hash.Add(DiagramToggleId);
+        hash.Add(TaskCheckboxIndex);
         return hash.ToHashCode();
     }
 }

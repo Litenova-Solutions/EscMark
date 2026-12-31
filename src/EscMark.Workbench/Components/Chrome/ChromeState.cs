@@ -16,6 +16,8 @@ internal sealed class ChromeState
     public required string ActiveThemeName { get; init; }
     public required bool IsLightTheme { get; init; }
     public required bool ShowFileTree { get; init; }
+    public required bool ShowOutline { get; init; }
+    public required bool FollowSystemTheme { get; init; }
     public required bool ShowLineNumbers { get; init; }
     public required bool WordWrapEditor { get; init; }
     public required bool ScrollEditorTables { get; init; }
@@ -28,6 +30,7 @@ internal sealed class ChromeState
     public required bool IsHelpOpen { get; init; }
     public required bool IsLinkPickerOpen { get; init; }
     public required bool IsFindBarOpen { get; init; }
+    public IReadOnlyList<string> RecentFiles { get; init; } = [];
     public MenuId? OpenMenuId { get; init; }
     public int? OpenSubmenuParentIndex { get; init; }
     public required bool IsPreviewWidthPopupOpen { get; init; }

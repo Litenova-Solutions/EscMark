@@ -56,6 +56,38 @@ internal sealed class HtmlInlineScanner : IHtmlInlineScanner
                 return true;
             }
 
+            if (token.Kind == HtmlTagTokenKind.SelfClosing && token.TagKind == HtmlTagKind.Img)
+            {
+                if (_attributes.TryGetAttribute(token.Attributes, "src", out string src)
+                    && !string.IsNullOrWhiteSpace(src))
+                {
+                    _attributes.TryGetAttribute(token.Attributes, "alt", out string alt);
+                    int? widthPx = null;
+                    int? widthPercent = null;
+                    if (_attributes.TryGetAttribute(token.Attributes, "width", out string rawWidth))
+                    {
+                        ParseWidth(rawWidth, out widthPx, out widthPercent);
+                    }
+
+                    int? heightPx = null;
+                    if (_attributes.TryGetAttribute(token.Attributes, "height", out string rawHeight))
+                    {
+                        heightPx = ParsePixels(rawHeight);
+                    }
+
+                    HtmlInlineImageData image = new()
+                    {
+                        Source = src.Trim(),
+                        AltText = alt,
+                        WidthPx = widthPx,
+                        HeightPx = heightPx,
+                        WidthPercent = widthPercent,
+                    };
+                    match = new HtmlInlineMatch(HtmlInlineMatchKind.InlineImage, HtmlTagKind.Img, position, 0, afterTag, null, image);
+                    return true;
+                }
+            }
+
             if (token.Kind == HtmlTagTokenKind.Open
                 && _registry.IsInlineFormattedTag(token.TagKind)
                 && _lexer.FindMatchingCloseTag(buffer, afterTag, token.Name, out int innerEnd, out int afterClose))
@@ -124,5 +156,46 @@ internal sealed class HtmlInlineScanner : IHtmlInlineScanner
         }
 
         return i == inner.Length;
+    }
+
+    private static void ParseWidth(string rawValue, out int? widthPx, out int? widthPercent)
+    {
+        widthPx = null;
+        widthPercent = null;
+        ReadOnlySpan<char> span = rawValue.AsSpan().Trim();
+        if (span.IsEmpty)
+        {
+            return;
+        }
+
+        if (span[^1] == '%')
+        {
+            if (int.TryParse(span[..^1].Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int pct)
+                && pct > 0)
+            {
+                widthPercent = pct;
+            }
+
+            return;
+        }
+
+        widthPx = ParsePixels(span);
+    }
+
+    private static int? ParsePixels(ReadOnlySpan<char> span)
+    {
+        ReadOnlySpan<char> trimmed = span.Trim();
+        if (trimmed.EndsWith("px", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[..^2].Trim();
+        }
+
+        if (int.TryParse(trimmed, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int px)
+            && px > 0)
+        {
+            return px;
+        }
+
+        return null;
     }
 }

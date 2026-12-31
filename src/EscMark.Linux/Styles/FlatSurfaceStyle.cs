@@ -1,4 +1,5 @@
 using EscMark.Linux.Abstractions;
+using EscMark.Linux.Abstractions.Styling;
 using EscMark.Linux.Graphics;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Workbench.Abstractions.Settings;
@@ -18,6 +19,9 @@ internal sealed class FlatSurfaceStyle : ISurfaceStyle
 
     /// <inheritdoc />
     public UiStyle Style => UiStyle.Flat;
+
+    /// <inheritdoc />
+    public SurfaceAccentSlots AccentSlots => SurfaceAccentSlots.Default;
 
     /// <inheritdoc />
     public bool HeavyBoxDrawing => false;
@@ -79,6 +83,12 @@ internal sealed class FlatSurfaceStyle : ISurfaceStyle
         RgbaColor segBg = ctx.Palette[ColorSlot.Background].Blend(ctx.Palette[ColorSlot.Surface], 0.35f);
         ctx.Batch.AddRect(rect, segBg);
         DrawSharpOutline(ctx.Batch, rect, 1, ctx.Palette[ColorSlot.Border]);
+    }
+
+    /// <inheritdoc />
+    public void DrawSegmentedControlItem(PaintContext ctx, PaneRect rect, bool isActive, bool isHovered, bool isLastSegment)
+    {
+        DrawStandardSegmentedControlItem(ctx, rect, isActive, isHovered, isLastSegment);
     }
 
     /// <inheritdoc />
@@ -204,6 +214,30 @@ internal sealed class FlatSurfaceStyle : ISurfaceStyle
         {
             float tagX = rect.Right - ((rightTag.Length + 1) * cellW) - 6;
             ctx.Batch.DrawTextRun(rightTag, tagX, textY, new TextStyle(ColorSlot.ForegroundMuted), ctx.Palette);
+        }
+    }
+
+    internal static void DrawStandardSegmentedControlItem(
+        PaintContext ctx,
+        PaneRect rect,
+        bool isActive,
+        bool isHovered,
+        bool isLastSegment)
+    {
+        if (isActive)
+        {
+            RgbaColor segBg = isHovered ? ctx.Palette[ColorSlot.SelectionBackground] : ctx.Palette[ColorSlot.Surface];
+            ctx.Batch.AddRect(rect, segBg);
+            ctx.Batch.AddRect(rect.X + 1, rect.Bottom - 2, Math.Max(1, rect.Width - 2), 2, ctx.Palette[ColorSlot.AccentBlue]);
+        }
+        else if (isHovered)
+        {
+            ctx.Batch.AddRect(rect, ctx.Palette[ColorSlot.Surface]);
+        }
+
+        if (!isLastSegment)
+        {
+            ctx.Batch.AddRect(rect.Right, rect.Y + 3, 1, Math.Max(1, rect.Height - 6), ctx.Palette[ColorSlot.Border].WithAlpha(180));
         }
     }
 

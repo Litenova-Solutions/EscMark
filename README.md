@@ -26,11 +26,19 @@
 
 <br>
 
-EscMark ships as a 5.9 MiB standalone binary that opens in ~20 ms on Wayland (and under 50 ms even on 1 MB Markdown files) using ~27 MiB RAM, pairing a live side-by-side editor and preview with syntax highlighting, local and remote image viewing, SVG and badge rendering, formatted tables, and keyboard-first navigation.
+EscMark ships as a 7.6 MiB standalone binary that opens in ~20-26 ms on Wayland (and under 50 ms even on 1 MB Markdown files) using ~27 MiB RAM, pairing a live side-by-side editor and preview with syntax highlighting, native Mermaid diagrams and LaTeX math, GitHub alerts and HTML rendering, local and remote SVG/image viewing, formatted tables, multi-tab navigation, and HTML/PDF export.
 
 ![EscMark in Split Horizontal mode with Rider Dark Islands style, scaled headings, inline formatting, and live Markdown syntax highlighting](docs/screenshots/escmark-islands-dark.png)
 
 ## Screenshots
+
+### Native Mermaid Diagrams, LaTeX Math, Alerts, and Document Outline
+
+![EscMark showing Document Outline sidebar, GitHub Alerts, native Mermaid architecture flowchart, and LaTeX display and inline math](docs/screenshots/escmark-diagrams-and-alerts.png)
+
+### Shadcn Light and YAML Frontmatter
+
+![EscMark in Shadcn Light style with YAML frontmatter table and GitHub alert](docs/screenshots/escmark-shadcn-light.png)
 
 ### Rider Light (Islands)
 
@@ -48,11 +56,15 @@ EscMark ships as a 5.9 MiB standalone binary that opens in ~20 ms on Wayland (an
 
 ![EscMark Image Viewer displaying an architecture diagram with zoom, Fit and 1:1 controls, and panning](docs/screenshots/escmark-image-viewer.png)
 
+### Start Page
+
+![EscMark zero-argument Start Page with Open File, Open Folder, New Document, and drag-and-drop hints](docs/screenshots/escmark-start-page.png)
+
 ## Features
 
 - **Flexible Layouts:** Switch between Preview, Split Horizontal, Split Vertical, and Editor views from the bottom status bar, `View` menu, or keyboard shortcuts, with draggable pane dividers and double-click 50/50 reset.
 - **Direct Wayland SHM + SIMD Compositor (with X11 SDL2 Fallback):** Renders directly through `EscMark.Wayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `wl_surface.frame` VSync pacing, and a hardware SIMD 2D compositor) for ~20 ms cold startup and ~27 MiB RAM on Wayland without flicker, falling back automatically to SDL2 on X11.
-- **Native Ahead-of-Time HTML Preview:** Renders common GitHub and Markdown HTML natively with zero browser engine and zero reflection via `EscMark.Html`, including `<div align="center">`, `<picture>` with dark/light `<source media="(prefers-color-scheme: ...)">` logo switching, `<img>` with `width`/`height`, horizontal badge strips (`<a href><img ...></a>` and multi-badge Markdown lines) rendered as real SVG/PNG badges with offline text-pill fallback, `<details>`/`<summary>`, `<table>`, headings, lists, blockquotes, `<hr>`, `<br>`, hidden `<!-- -->` comments, and inline `<strong>`, `<em>`, `<code>`, `<kbd>`, `<del>`, `<u>`, `<mark>`, `<sup>`, and `<sub>`.
+- **Native Ahead-of-Time HTML, Mermaid, and Math Preview:** Renders GitHub-style Markdown and HTML natively with zero browser engine and zero reflection via `EscMark.Html` and `EscMark.Diagrams`, including Mermaid diagrams (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `pie`), LaTeX display (`$$...$$`) and inline (`$...$`) math, GitHub Alerts (`[!NOTE]` through `[!CAUTION]`), YAML frontmatter tables, GFM footnotes, clickable task checkboxes, interactive `<details>`/`<summary>` sections with nested Markdown, `<picture>` dark/light switching, `#gh-dark-mode-only`/`#gh-light-mode-only`, inline images inside headings/paragraphs/tables, 50%/50% HTML screenshot grids, `data:image/` URIs, and `<pre><code>`, `<dl>`, `<figure>`, and `<table>` blocks.
 - **Bidirectional Scroll and Selection Sync:** Scrolling in either pane keeps the opposite pane aligned with proportional viewport anchoring (toggleable), and clicking, moving the caret, or selecting text in Editor or Preview highlights and reveals the matching text live in the opposite pane.
 - **Clean Content-Only Selection and Copy:** Dragging inside wrapped table cells stays scoped to the active cell; dragging across multiple cells or rows highlights only cell text and copies clean tab-separated values without box-drawing borders. Preview decorative chrome (code block frames, blockquote bars, horizontal rules, list bullets, task checkboxes, and alignment padding) is never highlighted or copied.
 - **Local, Remote, and SVG Image Preview with Image Viewer:** Renders local PNG, JPEG, WebP, GIF, BMP, and SVG images plus asynchronous remote HTTP/HTTPS images (via runtime-bound `libcurl.so.4` with a 128 MiB disk LRU cache under `$XDG_CACHE_HOME/escmark/images`, toggleable via `View` -> `Remote Images` or `--remote-images` / `--no-remote-images`) and optional native SVG rasterization (via runtime-bound `librsvg-2.so.2` and `libcairo.so.2` with 2x supersampling for small badges and icons). Left-clicking any block image card opens the Image Viewer with parallel SIMD/fixed-point cursor-anchored wheel zoom (`10%` to `1600%`), smooth click-and-drag panning, Fit and `1:1` toggles, Prev/Next navigation, and an `Open Link` header button on linked images (alongside a top-right `Open Link` pill on linked cards).
@@ -61,8 +73,8 @@ EscMark ships as a 5.9 MiB standalone binary that opens in ~20 ms on Wayland (an
 - **Syntax Highlighting:** Live zero-allocation highlighting in both Preview code blocks and the raw Markdown editor for 16 built-in languages: C#, TypeScript, JavaScript, Rust, Go, Python, SQL, Bash, CSS, Diff, JSON, YAML, TOML, HTML, XML, and Markdown.
 - **Scrollable Editor Blocks and Smart Table Formatting:** Preview sizes table columns proportionally so narrow columns stay readable beside wide prose. Editor renders both Markdown pipe tables and fenced code blocks as non-wrapping, horizontally scrollable framed boxes (toggleable via `View`, `Scrollable Blocks`) with O(1) incremental editing. The hover `Format` pill appears only on unaligned pipe tables and formats in place without losing scroll position (`Ctrl+Alt+L` aligns all tables).
 - **Fenced Code Blocks:** Bordered code blocks in Preview with subtle language labels, one-click Copy buttons with visual confirmation, and horizontal scrolling for wide lines.
-- **Themes and UI Styles:** Built-in JetBrains Rider Dark, Rider Light, Terminal Dark, and Terminal Light palettes, plus KDE Konsole `.colorscheme` and Windows Terminal `.json` support. Switch between `Flat`, `Classic TUI`, and `Islands` styles from the `View` menu or the bottom-left Theme/Style button.
-- **Workspace File Explorer and Search:** Sidebar with file count, open-file indicator, inline filter (`/`), fuzzy Quick File Finder (`Ctrl+P`), Link Picker (`o`), Find Bar (`Ctrl+F`) with Match Case (`Aa`), and workspace-scoped file creation, rename, move, and delete.
+- **Themes and UI Styles:** Built-in JetBrains Rider Dark, Rider Light, Terminal Dark, Terminal Light, Shadcn Dark, and Shadcn Light palettes, KDE Konsole `.colorscheme` and Windows Terminal `.json` import, optional XDG Desktop Portal system dark/light auto-follow, and `Flat`, `Classic TUI`, `Islands`, and `Shadcn` UI styles.
+- **Start Page, Multi-Tab Workspace, Outline, Search, and Export:** Zero-argument interactive Start Page with Recent Files/Folders and native Linux Open/Save dialogs (`kdialog`/`zenity`), multi-tab bar (`Ctrl+T`, `Ctrl+W`, `Alt+1..9`), Document Outline sidebar tab (`Ctrl+Shift+M`), Find and Replace (`Ctrl+H`) with Regex (`.*`), Workspace-Wide Search (`Ctrl+Shift+F`), drag-and-drop, clipboard PNG paste, smart list/table editing, standalone HTML5 export (`--export-html`), and Cairo vector PDF export (`--export-pdf`).
 - **Safe Editing:** Full undo/redo history, Vim Normal and Insert modes, `Alt+Drag` box selection, automatic reload on external disk changes, persisted preferences in `~/.config/escmark/settings.json`, and an Unsaved Changes prompt when closing or switching files.
 
 To try every feature and edge case interactively in one file (all 16 syntax highlighters, aligned vs. unaligned vs. wide tables, scrollable code fences, native HTML and dark/light `<picture>` switching, local, remote, and SVG images, badge strips, navigation history, non-selectable chrome, selection sync, and scroll anchoring), open `samples/kitchen-sink.md` in EscMark.
@@ -162,13 +174,15 @@ dotnet build -c Release
 
 EscMark is written in C# on `.NET 11` with Native AOT (`PublishAot=true`). Markdown and embedded HTML parsing use custom zero-allocation, SIMD-accelerated parsers with zero NuGet dependencies, image decoding uses pure-C# SIMD codecs (`Sdcb.SimdCodecs`) alongside optional runtime-bound `libwebp.so.7`, `libcurl.so.4`, and `librsvg-2.so.2` / `libcairo.so.2` paths (zero extra ELF library dependencies), and the Linux desktop host renders directly via `EscMark.Wayland` (`libwayland-client`, `xdg-shell`, `wl_shm`, `libxkbcommon`, and a hardware SIMD 2D compositor) with automatic SDL2 fallback on X11, plus FreeType and Fontconfig without a browser engine or managed UI toolkit.
 
-The solution separates HTML subset parsing, pure Markdown processing, UI-agnostic workbench state, Wayland windowing/rendering, and the Linux desktop host across nine projects with strict inward dependencies:
+The solution separates HTML subset parsing, native diagram/math SVG generation, pure Markdown processing, UI-agnostic workbench state, Wayland windowing/rendering, and the Linux desktop host across eleven projects with strict inward dependencies:
 
 | Project | Responsibility | Public Entry Point |
 |---|---|---|
 | `EscMark.Html.Abstractions` | Zero-dependency HTML5 subset fragment node models (`HtmlFragment`, `HtmlNode`, `HtmlTagKind`), block/inline scanning contracts, and entity decoding contracts | `IHtmlParser`, `IHtmlEntityDecoder` |
 | `EscMark.Html` | Ahead-of-time span-based HTML tag lexer, attribute reader, entity decoder, CommonMark HTML block/inline scanners, and fragment tree builder (zero NuGet dependencies) | `HtmlParserFactory` |
-| `EscMark.Markdown.Abstractions` | Pure Markdown contracts, `IMarkdownDocument` aggregate root, `DocumentLayout`, `DocumentHighlight`, blocks, styling, and table models (zero NuGet dependencies) | `IMarkdownDocumentFactory`, `IMarkdownDocument` |
+| `EscMark.Diagrams.Abstractions` | Zero-dependency diagram and LaTeX display math SVG rendering contracts (`IDiagramRenderer`, `DiagramKind`, `DiagramThemeColors`, `DiagramRenderResult`) | `IDiagramRenderer` |
+| `EscMark.Diagrams` | Pure C# Native AOT Mermaid (`flowchart`, `sequence`, `state`, `class`, `er`, `pie`) and LaTeX display math (`$$...$$`) layout and SVG renderers (zero NuGet dependencies) | `DiagramRendererFactory` |
+| `EscMark.Markdown.Abstractions` | Pure Markdown contracts, `IMarkdownDocument` aggregate root, `DocumentLayout`, `DocumentHighlight`, blocks, styling, HTML export options, and table models (zero NuGet dependencies) | `IMarkdownDocumentFactory`, `IMarkdownDocument` |
 | `EscMark.Markdown` | Custom SIMD CommonMark/GFM parser, HTML-to-Markdown projectors, slab-allocated parallel layout strategies, `ILanguageTokenizer` syntax highlighters, O(1) incremental line highlighting, and GFM table formatting (zero NuGet dependencies) | `MarkdownDocumentFactory` |
 | `EscMark.Workbench.Abstractions` | Host-facing workbench contracts, scoped `WorkbenchCommand` unions, `InputEvent`/`HostEffect`, settings/theme ports, and 9 read-only `I*View` pane contracts | `IWorkbenchFactory`, `IWorkbench` |
 | `EscMark.Workbench` | Domain aggregates (`Workspace`, `OpenDocument`, `EditorPane`, `PreviewPane`, `FindBar`, `DialogOverlay`, `WorkbenchChrome`, `WorkbenchAppearance`, `WorkspaceLayout`), command handlers, and keyboard/pointer routers | `WorkbenchFactory` |
@@ -182,17 +196,19 @@ The solution separates HTML subset parsing, pure Markdown processing, UI-agnosti
 Usage: escmark [path] [options]
 
 Options:
-  --style <flat|classic|islands>  UI style (default: saved setting or flat)
-  --view <mode>                   Startup layout: preview, split-h, split-v, or editor
-  --max-file-size <bytes>         Maximum markdown file size in bytes (default: 5242880)
-  --theme <name|path>             Built-in palette (rider, rider-light, terminal, terminal-light), Konsole .colorscheme, or WT .json
-  --font <family>                 Monospace font family resolved via fontconfig
-  --font-size <pt>                Base font size in points (8..36)
-  --backend <mode>                Display backend: auto, wayland, sdl2, or offscreen
-  --remote-images                 Enable remote HTTP/HTTPS image loading
-  --no-remote-images              Disable remote HTTP/HTTPS image loading
-  -v, --version                   Show application version
-  -h, --help                      Show this help text
+  --style <flat|classic|islands|shadcn>  UI style (default: saved setting or flat)
+  --view <mode>                          Startup layout: preview, split-h, split-v, or editor
+  --max-file-size <bytes>                Maximum markdown file size in bytes (default: 5242880)
+  --theme <name|path>                    Built-in palette (rider, rider-light, terminal, terminal-light, shadcn, shadcn-light), Konsole .colorscheme, or WT .json
+  --font <family>                        Monospace font family resolved via fontconfig
+  --font-size <pt>                       Base font size in points (8..36)
+  --backend <mode>                       Display backend: auto, wayland, sdl2, or offscreen
+  --remote-images                        Enable remote HTTP/HTTPS image loading
+  --no-remote-images                     Disable remote HTTP/HTTPS image loading
+  --export-html <path>                   Export the target document to standalone HTML5 and exit
+  --export-pdf <path>                    Export the target document to vector PDF and exit
+  -v, --version                          Show application version
+  -h, --help                             Show this help text
 ```
 
 Examples:
@@ -207,15 +223,21 @@ escmark samples/kitchen-sink.md --style classic --theme terminal-dark
 
 | Shortcut | Action |
 |---|---|
+| `Ctrl+O` / `Ctrl+Shift+O` | Open Markdown file or workspace folder via native file dialog |
+| `Ctrl+N` / `Ctrl+T` | Create a new untitled document tab |
+| `Ctrl+W` / `Ctrl+Tab` / `Alt+1..9` | Close active tab, cycle open tabs, or jump directly to tab 1-9 |
 | `Ctrl+S` | Save active document |
-| `Ctrl+F` | Open Find Bar (matches highlighted in Editor and Preview) |
+| `Ctrl+F` / `Ctrl+H` | Open Find Bar or Find and Replace (with Match Case `Aa` and Regex `.*`) |
+| `Ctrl+Shift+F` | Open Workspace-Wide Search across all Markdown files |
 | `Ctrl+P` / `f f` | Open fuzzy Quick File Finder |
 | `Ctrl+B` / `Space e` | Toggle workspace File Explorer sidebar |
+| `Ctrl+Shift+M` | Toggle Document Outline / Table of Contents sidebar tab |
 | `Ctrl+Alt+L` | Format and align all Markdown pipe tables in the active document |
 | `Ctrl+Shift+T` | Toggle between Dark and Light themes |
 | `Ctrl+Q` | Quit (prompts when unsaved edits exist) |
 | `Space p` / `Space s` | Toggle Split Horizontal or switch between Split H and Split V |
 | `i` / `Escape` | Enter Insert mode / return to Vim Normal mode |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+E` / `Ctrl+K` | Toggle bold, italic, inline code, or Markdown link while in Insert mode |
 | `o` | Open document Link Picker (when browsing Preview) |
 | `Alt+Left` / `Alt+Right` | Navigate back / forward in document history (also mouse Back/Forward buttons) |
 | `Ctrl+Click` / `Middle-click` | Open local Markdown link or linked image in a new EscMark window |

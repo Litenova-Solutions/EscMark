@@ -157,6 +157,11 @@ internal sealed class WorkspaceFileOperations
 
     private FileOperationResult ExecuteGuarded(string actionName, Func<FileOperationResult> action)
     {
+        if (!_tree.HasWorkspace)
+        {
+            return Fail("No workspace folder is open.");
+        }
+
         try
         {
             return action();

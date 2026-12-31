@@ -150,8 +150,8 @@ internal sealed class StatusBarPainter
         if (button.IsActive)
         {
             return isHovered
-                ? ctx.Palette[ColorSlot.SelectionForeground]
-                : ctx.Palette[ColorSlot.AccentBlue];
+                ? ctx.Palette[ctx.Style.AccentSlots.ActiveControlHoverForeground]
+                : ctx.Palette[ctx.Style.AccentSlots.ActiveControlForeground];
         }
 
         return isHovered
@@ -196,22 +196,7 @@ internal sealed class StatusBarPainter
 
         if (isViewSegment)
         {
-            if (button.IsActive)
-            {
-                RgbaColor segBg = isHovered ? ctx.Palette[ColorSlot.SelectionBackground] : ctx.Palette[ColorSlot.Surface];
-                ctx.Batch.AddRect(r, segBg);
-                ctx.Batch.AddRect(r.X + 1, r.Bottom - 2, Math.Max(1, r.Width - 2), 2, ctx.Palette[ColorSlot.AccentBlue]);
-            }
-            else if (isHovered)
-            {
-                ctx.Batch.AddRect(r, ctx.Palette[ColorSlot.Surface]);
-            }
-
-            if (!isLastViewSegment)
-            {
-                ctx.Batch.AddRect(r.Right, r.Y + 3, 1, Math.Max(1, r.Height - 6), ctx.Palette[ColorSlot.Border].WithAlpha(180));
-            }
-
+            ctx.Style.DrawSegmentedControlItem(ctx, r, button.IsActive, isHovered, isLastViewSegment);
             return;
         }
 
@@ -238,9 +223,9 @@ internal sealed class StatusBarPainter
             ColorSlot fgSlot = button.IsAccent
                 ? ColorSlot.Background
                 : button.IsActive && !isHovered
-                    ? ColorSlot.AccentBlue
+                    ? ctx.Style.AccentSlots.ActiveControlForeground
                     : isHovered && button.IsActive
-                        ? ColorSlot.SelectionForeground
+                        ? ctx.Style.AccentSlots.ActiveControlHoverForeground
                         : isHovered
                             ? ColorSlot.ForegroundBright
                             : ColorSlot.ForegroundSecondary;

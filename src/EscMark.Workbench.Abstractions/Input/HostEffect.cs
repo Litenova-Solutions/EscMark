@@ -75,4 +75,47 @@ public abstract class HostEffect
 
     /// <summary>Persist updated user settings and live window geometry to disk.</summary>
     public sealed class PersistSettings : HostEffect;
+
+    /// <summary>Request that the host display a native open file dialog.</summary>
+    public sealed class RequestOpenFileDialog : HostEffect
+    {
+        /// <summary>Optional initial directory shown when the dialog opens.</summary>
+        public string? InitialDirectory { get; init; }
+    }
+
+    /// <summary>Request that the host display a native open folder dialog.</summary>
+    public sealed class RequestOpenFolderDialog : HostEffect
+    {
+        /// <summary>Optional initial directory shown when the dialog opens.</summary>
+        public string? InitialDirectory { get; init; }
+    }
+
+    /// <summary>Request that the host display a native save file dialog.</summary>
+    public sealed class RequestSaveFileDialog : HostEffect
+    {
+        /// <summary>Optional initial directory shown when the dialog opens.</summary>
+        public string? InitialDirectory { get; init; }
+
+        /// <summary>Suggested default filename shown in the dialog.</summary>
+        public required string SuggestedFileName { get; init; }
+
+        /// <summary>Export format when saving an exported output, or <see langword="null"/> for Save As.</summary>
+        public ExportFormat? ExportFormat { get; init; }
+    }
+
+    /// <summary>Export the active document to an external output format.</summary>
+    public sealed class ExportDocument : HostEffect
+    {
+        /// <summary>Target export format.</summary>
+        public required ExportFormat Format { get; init; }
+
+        /// <summary>Absolute destination path for the exported file.</summary>
+        public required string OutputPath { get; init; }
+
+        /// <summary>Document title included in the exported output.</summary>
+        public required string Title { get; init; }
+
+        /// <summary>Whether the exported output should use dark theme styling.</summary>
+        public required bool IsDarkTheme { get; init; }
+    }
 }

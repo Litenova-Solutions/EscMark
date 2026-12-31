@@ -6,8 +6,8 @@ using EscMark.Workbench.Abstractions.Platform;
 namespace EscMark.Linux.Imaging;
 
 /// <summary>
-/// Asynchronous bounded LRU cache of decoded local image textures owned by an <see cref="IRenderTarget"/>.
-/// Image files are decoded off the UI thread with <see cref="SimdImageDecoder"/> and uploaded on the main thread.
+/// Asynchronous bounded LRU cache of decoded local and inline SVG image textures owned by an <see cref="IRenderTarget"/>.
+/// Image files and inline SVGs are decoded off the UI thread with <see cref="SimdImageDecoder"/> and uploaded on the main thread.
 /// </summary>
 internal sealed class ImageTextureCache : IDisposable
 {
@@ -21,6 +21,7 @@ internal sealed class ImageTextureCache : IDisposable
     private readonly Dictionary<string, CacheEntry> _entries = new(StringComparer.Ordinal);
     private readonly LinkedList<string> _lru = new();
     private readonly Dictionary<string, long> _failedUntilMs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> _svgPathFlags = new(StringComparer.Ordinal);
     private readonly HashSet<string> _inFlight = new(StringComparer.Ordinal);
     private readonly Channel<DecodeJob> _jobs;
     private readonly ConcurrentQueue<CompletedDecode> _completed = new();
@@ -59,7 +60,7 @@ internal sealed class ImageTextureCache : IDisposable
     }
 
     /// <summary>
-    /// Enqueues an off-thread RGBA decode before an SDL renderer exists so images upload immediately on frame 1.
+    /// Enqueues an off-thread RGBA decode before a renderer exists so images upload immediately on frame 1.
     /// </summary>
     /// <param name="fullPath">Absolute local image file path.</param>
     public void Predecode(string fullPath)
@@ -77,7 +78,7 @@ internal sealed class ImageTextureCache : IDisposable
 
         if (added)
         {
-            EnqueueJob(new DecodeJob(fullPath, null));
+            EnqueueJob(new DecodeJob(fullPath, fullPath, null, 0, 0, null, null));
         }
     }
 
@@ -92,15 +93,24 @@ internal sealed class ImageTextureCache : IDisposable
     /// </summary>
     /// <param name="renderTarget">Render target owning uploaded textures.</param>
     /// <param name="fullPath">Absolute local image file path.</param>
-    public ImageTextureLookup GetOrRequestTexture(IRenderTarget renderTarget, string fullPath)
+    /// <param name="targetWidthPx">Optional target raster width in physical pixels for SVG/SVGZ images.</param>
+    /// <param name="targetHeightPx">Optional target raster height in physical pixels for SVG/SVGZ images.</param>
+    /// <param name="isDarkTheme">Optional theme polarity hint for <c>currentColor</c> SVG rendering.</param>
+    public ImageTextureLookup GetOrRequestTexture(
+        IRenderTarget renderTarget,
+        string fullPath,
+        int targetWidthPx = 0,
+        int targetHeightPx = 0,
+        bool? isDarkTheme = null)
     {
         if (_disposed || renderTarget is null || string.IsNullOrWhiteSpace(fullPath))
         {
             return ImageTextureLookup.Unavailable;
         }
 
+        string cacheKey = BuildFileCacheKey(fullPath, targetWidthPx, targetHeightPx, isDarkTheme);
         long nowMs = Environment.TickCount64;
-        if (_entries.TryGetValue(fullPath, out CacheEntry? existing))
+        if (_entries.TryGetValue(cacheKey, out CacheEntry? existing))
         {
             if (ReferenceEquals(existing.RenderTarget, renderTarget))
             {
@@ -110,59 +120,127 @@ internal sealed class ImageTextureCache : IDisposable
                     existing.LastVerifiedMs = nowMs;
                     if (!TryGetFileStamp(fullPath, out DateTime lastWriteUtc, out long fileLength))
                     {
-                        RemoveEntry(fullPath);
-                        _failedUntilMs[fullPath] = nowMs + FailedRetryIntervalMs;
+                        RemoveEntry(cacheKey);
+                        _failedUntilMs[cacheKey] = nowMs + FailedRetryIntervalMs;
                         return ImageTextureLookup.Unavailable;
                     }
 
                     bool enqueueStale = false;
                     if (existing.LastWriteTimeUtc != lastWriteUtc || existing.FileLength != fileLength)
                     {
+                        _svgPathFlags.Remove(fullPath);
                         lock (_enqueueLock)
                         {
-                            enqueueStale = _inFlight.Add(fullPath);
+                            enqueueStale = _inFlight.Add(cacheKey);
                         }
                     }
 
                     if (enqueueStale)
                     {
-                        EnqueueJob(new DecodeJob(fullPath, renderTarget));
+                        EnqueueJob(new DecodeJob(cacheKey, fullPath, null, targetWidthPx, targetHeightPx, isDarkTheme, renderTarget));
                     }
                 }
 
                 return ImageTextureLookup.Ready(existing.Texture, existing.Dimensions);
             }
 
-            RemoveEntry(fullPath);
+            RemoveEntry(cacheKey);
         }
 
         lock (_enqueueLock)
         {
-            if (_inFlight.Contains(fullPath))
+            if (_inFlight.Contains(cacheKey))
             {
                 return ImageTextureLookup.Loading;
             }
         }
 
-        if (_failedUntilMs.TryGetValue(fullPath, out long retryAfterMs))
+        if (_failedUntilMs.TryGetValue(cacheKey, out long retryAfterMs))
         {
             if (nowMs < retryAfterMs)
             {
                 return ImageTextureLookup.Unavailable;
             }
 
-            _failedUntilMs.Remove(fullPath);
+            _failedUntilMs.Remove(cacheKey);
         }
 
         bool started;
         lock (_enqueueLock)
         {
-            started = _inFlight.Add(fullPath);
+            started = _inFlight.Add(cacheKey);
         }
 
         if (started)
         {
-            EnqueueJob(new DecodeJob(fullPath, renderTarget));
+            EnqueueJob(new DecodeJob(cacheKey, fullPath, null, targetWidthPx, targetHeightPx, isDarkTheme, renderTarget));
+        }
+
+        return ImageTextureLookup.Loading;
+    }
+
+    /// <summary>
+    /// Returns the cached texture state for an in-memory SVG document (such as a rendered diagram or math formula)
+    /// without blocking the UI thread, enqueueing an asynchronous rasterization when not yet loaded.
+    /// </summary>
+    /// <param name="renderTarget">Render target owning uploaded textures.</param>
+    /// <param name="cacheKey">Unique cache key identifying the inline SVG content and size.</param>
+    /// <param name="svgXml">Raw SVG XML document text.</param>
+    /// <param name="targetWidthPx">Target raster width in physical pixels.</param>
+    /// <param name="targetHeightPx">Target raster height in physical pixels.</param>
+    /// <param name="isDarkTheme">Optional theme polarity hint for <c>currentColor</c> SVG rendering.</param>
+    public ImageTextureLookup GetOrRequestInlineSvgTexture(
+        IRenderTarget renderTarget,
+        string cacheKey,
+        string svgXml,
+        int targetWidthPx,
+        int targetHeightPx,
+        bool? isDarkTheme = null)
+    {
+        if (_disposed || renderTarget is null || string.IsNullOrWhiteSpace(cacheKey) || string.IsNullOrWhiteSpace(svgXml))
+        {
+            return ImageTextureLookup.Unavailable;
+        }
+
+        long nowMs = Environment.TickCount64;
+        if (_entries.TryGetValue(cacheKey, out CacheEntry? existing))
+        {
+            if (ReferenceEquals(existing.RenderTarget, renderTarget))
+            {
+                TouchLru(existing);
+                return ImageTextureLookup.Ready(existing.Texture, existing.Dimensions);
+            }
+
+            RemoveEntry(cacheKey);
+        }
+
+        lock (_enqueueLock)
+        {
+            if (_inFlight.Contains(cacheKey))
+            {
+                return ImageTextureLookup.Loading;
+            }
+        }
+
+        if (_failedUntilMs.TryGetValue(cacheKey, out long retryAfterMs))
+        {
+            if (nowMs < retryAfterMs)
+            {
+                return ImageTextureLookup.Unavailable;
+            }
+
+            _failedUntilMs.Remove(cacheKey);
+        }
+
+        bool started;
+        lock (_enqueueLock)
+        {
+            started = _inFlight.Add(cacheKey);
+        }
+
+        if (started)
+        {
+            EnqueueJob(new DecodeJob(cacheKey, null, svgXml, targetWidthPx, targetHeightPx, isDarkTheme, renderTarget));
         }
 
         return ImageTextureLookup.Loading;
@@ -188,12 +266,12 @@ internal sealed class ImageTextureCache : IDisposable
             using DecodedImageBuffer? buffer = item.Buffer;
             lock (_enqueueLock)
             {
-                _inFlight.Remove(item.FullPath);
+                _inFlight.Remove(item.CacheKey);
             }
 
             if ((item.RenderTarget is not null && !ReferenceEquals(item.RenderTarget, renderTarget)) || buffer is null || !buffer.Dimensions.IsValid)
             {
-                _failedUntilMs[item.FullPath] = nowMs + FailedRetryIntervalMs;
+                _failedUntilMs[item.CacheKey] = nowMs + FailedRetryIntervalMs;
                 changed = true;
                 continue;
             }
@@ -201,7 +279,7 @@ internal sealed class ImageTextureCache : IDisposable
             nint texture = renderTarget.CreateRgbaImage(buffer.Dimensions.WidthPx, buffer.Dimensions.HeightPx, buffer.Pixels);
             if (texture == nint.Zero)
             {
-                _failedUntilMs[item.FullPath] = nowMs + FailedRetryIntervalMs;
+                _failedUntilMs[item.CacheKey] = nowMs + FailedRetryIntervalMs;
                 changed = true;
                 continue;
             }
@@ -210,13 +288,13 @@ internal sealed class ImageTextureCache : IDisposable
             if (byteSize > MaxCacheBytes)
             {
                 renderTarget.DestroyTexture(texture);
-                _failedUntilMs[item.FullPath] = nowMs + FailedRetryIntervalMs;
+                _failedUntilMs[item.CacheKey] = nowMs + FailedRetryIntervalMs;
                 changed = true;
                 continue;
             }
 
-            _failedUntilMs.Remove(item.FullPath);
-            StoreEntry(item.FullPath, renderTarget, texture, buffer.Dimensions, item.LastWriteTimeUtc, item.FileLength, byteSize, nowMs);
+            _failedUntilMs.Remove(item.CacheKey);
+            StoreEntry(item.CacheKey, renderTarget, texture, buffer.Dimensions, item.LastWriteTimeUtc, item.FileLength, byteSize, nowMs);
             changed = true;
         }
 
@@ -309,10 +387,49 @@ internal sealed class ImageTextureCache : IDisposable
         _entries.Clear();
         _lru.Clear();
         _failedUntilMs.Clear();
+        _svgPathFlags.Clear();
         _inFlight.Clear();
         _totalBytes = 0;
         _completionWaiter.Dispose();
         _disposeCts.Dispose();
+    }
+
+    private string BuildFileCacheKey(string fullPath, int targetWidthPx, int targetHeightPx, bool? isDarkTheme)
+    {
+        if ((targetWidthPx <= 0 || targetHeightPx <= 0) && !isDarkTheme.HasValue)
+        {
+            return fullPath;
+        }
+
+        if (!IsSvgPathCached(fullPath))
+        {
+            return fullPath;
+        }
+
+        char themeTag = isDarkTheme switch
+        {
+            true => 'D',
+            false => 'L',
+            null => 'N',
+        };
+        return $"{fullPath}\0{Math.Max(0, targetWidthPx)}x{Math.Max(0, targetHeightPx)}\0{themeTag}";
+    }
+
+    private bool IsSvgPathCached(string fullPath)
+    {
+        if (_decoder.IsSvgFileExtension(fullPath))
+        {
+            return true;
+        }
+
+        if (_svgPathFlags.TryGetValue(fullPath, out bool isSvg))
+        {
+            return isSvg;
+        }
+
+        isSvg = _decoder.IsSvgFile(fullPath);
+        _svgPathFlags[fullPath] = isSvg;
+        return isSvg;
     }
 
     private void EnqueueJob(DecodeJob job)
@@ -380,19 +497,37 @@ internal sealed class ImageTextureCache : IDisposable
 
     private CompletedDecode DecodeJobOnWorker(DecodeJob job)
     {
-        if (!TryGetFileStamp(job.FullPath, out DateTime lastWriteUtc, out long fileLength)
+        if (job.InlineSvgXml is not null)
+        {
+            DecodedImageBuffer? svgBuffer = NativeSvgDecoder.TryDecodeSvgTextRgba(
+                job.InlineSvgXml,
+                MaxCacheBytes,
+                job.TargetWidthPx,
+                job.TargetHeightPx,
+                job.IsDarkTheme);
+            return new CompletedDecode(job.CacheKey, job.RenderTarget, default, 0, svgBuffer);
+        }
+
+        if (job.FullPath is null
+            || !TryGetFileStamp(job.FullPath, out DateTime lastWriteUtc, out long fileLength)
             || fileLength <= 0
             || fileLength > MaxFileSizeBytes)
         {
-            return new CompletedDecode(job.FullPath, job.RenderTarget, default, 0, null);
+            return new CompletedDecode(job.CacheKey, job.RenderTarget, default, 0, null);
         }
 
-        DecodedImageBuffer? buffer = _decoder.TryDecodeRgba(job.FullPath, MaxFileSizeBytes, MaxCacheBytes);
-        return new CompletedDecode(job.FullPath, job.RenderTarget, lastWriteUtc, fileLength, buffer);
+        DecodedImageBuffer? buffer = _decoder.TryDecodeRgba(
+            job.FullPath,
+            MaxFileSizeBytes,
+            MaxCacheBytes,
+            job.TargetWidthPx,
+            job.TargetHeightPx,
+            job.IsDarkTheme);
+        return new CompletedDecode(job.CacheKey, job.RenderTarget, lastWriteUtc, fileLength, buffer);
     }
 
     private void StoreEntry(
-        string fullPath,
+        string cacheKey,
         IRenderTarget renderTarget,
         nint texture,
         ImageDimensions dimensions,
@@ -401,15 +536,15 @@ internal sealed class ImageTextureCache : IDisposable
         long byteSize,
         long nowMs)
     {
-        RemoveEntry(fullPath);
+        RemoveEntry(cacheKey);
 
         while (_totalBytes + byteSize > MaxCacheBytes && _lru.Last is { } oldest)
         {
             RemoveEntry(oldest.Value);
         }
 
-        LinkedListNode<string> node = _lru.AddFirst(fullPath);
-        _entries[fullPath] = new CacheEntry
+        LinkedListNode<string> node = _lru.AddFirst(cacheKey);
+        _entries[cacheKey] = new CacheEntry
         {
             Node = node,
             RenderTarget = renderTarget,
@@ -432,9 +567,9 @@ internal sealed class ImageTextureCache : IDisposable
         }
     }
 
-    private void RemoveEntry(string fullPath)
+    private void RemoveEntry(string cacheKey)
     {
-        if (!_entries.Remove(fullPath, out CacheEntry? removed))
+        if (!_entries.Remove(cacheKey, out CacheEntry? removed))
         {
             return;
         }
@@ -473,10 +608,17 @@ internal sealed class ImageTextureCache : IDisposable
         }
     }
 
-    private readonly record struct DecodeJob(string FullPath, IRenderTarget? RenderTarget);
+    private readonly record struct DecodeJob(
+        string CacheKey,
+        string? FullPath,
+        string? InlineSvgXml,
+        int TargetWidthPx,
+        int TargetHeightPx,
+        bool? IsDarkTheme,
+        IRenderTarget? RenderTarget);
 
     private readonly record struct CompletedDecode(
-        string FullPath,
+        string CacheKey,
         IRenderTarget? RenderTarget,
         DateTime LastWriteTimeUtc,
         long FileLength,

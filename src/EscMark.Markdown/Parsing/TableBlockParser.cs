@@ -1,4 +1,5 @@
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Markdown.Styling;
 using EscMark.Markdown.Tables;
@@ -182,17 +183,27 @@ internal sealed class TableBlockParser
 
         int absStart = start + trimStart;
         int mark = arena.Begin();
+        List<InlineImageEntry>? inlineImages = null;
         ReadOnlySpan<char> trimmed = source.AsSpan(absStart, trimmedLen);
+        if (trimmed.Contains("![", StringComparison.Ordinal) || trimmed.Contains("<img", StringComparison.OrdinalIgnoreCase))
+        {
+            inlineImages = [];
+        }
+
         if (trimmed.Contains("\\|", StringComparison.Ordinal))
         {
             string unescaped = trimmed.ToString().Replace("\\|", "|", StringComparison.Ordinal);
-            inlines.ParseMemory(unescaped.AsMemory(), sourceBaseOffset: -1, cellBase, linkTarget: null, arena, ref mark);
+            inlines.ParseMemory(unescaped.AsMemory(), sourceBaseOffset: -1, cellBase, linkTarget: null, arena, ref mark, inlineImages);
         }
         else
         {
-            inlines.ParseSlice(absStart, trimmedLen, cellBase, linkTarget: null, arena, ref mark);
+            inlines.ParseSlice(absStart, trimmedLen, cellBase, linkTarget: null, arena, ref mark, inlineImages);
         }
 
-        return new TableCell { Spans = arena.Commit(mark) };
+        return new TableCell
+        {
+            Spans = arena.Commit(mark),
+            InlineImages = inlineImages is { Count: > 0 } ? inlineImages : [],
+        };
     }
 }

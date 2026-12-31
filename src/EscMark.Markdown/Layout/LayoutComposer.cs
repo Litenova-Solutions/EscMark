@@ -1,7 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Layout.Blocks;
 using EscMark.Markdown.Layout.Tables;
 using EscMark.Markdown.Parsing;
 using EscMark.Markdown.Styling;
@@ -24,6 +26,8 @@ internal sealed class LayoutComposer
     private readonly ThematicBreakLayout _thematicBreakLayout = new();
     private readonly TableBlockLayout _tableLayout = new();
     private readonly ImageBlockLayout _imageLayout = new();
+    private readonly DiagramBlockLayout _diagramLayout = new();
+    private readonly DetailsAndCalloutLayout _detailsAndCalloutLayout = new();
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public DocumentLayout Compose(ParsedMarkdown document, int maxColumns, bool useScaledHeadings)
@@ -45,15 +49,34 @@ internal sealed class LayoutComposer
                 CodeBlocks = [],
                 Images = [],
                 ImageStrips = [],
+                InlineImages = [],
+                Diagrams = [],
+                DetailsSections = [],
+                Callouts = [],
+                TaskCheckboxes = [],
+                Headings = [],
             };
         }
 
-        if (blockCount < ParallelBlockThreshold || Environment.ProcessorCount <= 1)
+        if (blockCount < ParallelBlockThreshold || Environment.ProcessorCount <= 1 || ContainsPairedRegions(blocks))
         {
             return ComposeSingleThreaded(blocks, width, useScaledHeadings);
         }
 
         return ComposeParallel(blocks, width, useScaledHeadings);
+    }
+
+    private static bool ContainsPairedRegions(IReadOnlyList<MarkdownBlock> blocks)
+    {
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            if (blocks[i] is MarkdownBlock.DetailsStart or MarkdownBlock.CalloutStart)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private DocumentLayout ComposeSingleThreaded(IReadOnlyList<MarkdownBlock> blocks, int width, bool useScaledHeadings)
@@ -65,8 +88,29 @@ internal sealed class LayoutComposer
         List<CodeBlockRegion> codeBlocks = [];
         List<ImageRegion> images = [];
         List<ImageStripRegion> imageStrips = [];
+        List<InlineImageRegion> inlineImages = [];
+        List<DiagramRegion> diagrams = [];
+        List<DetailsRegion> detailsSections = [];
+        List<CalloutRegion> callouts = [];
+        List<TaskCheckboxRegion> taskCheckboxes = [];
+        List<DocumentHeading> headings = [];
         SpanSlabArena arena = new(Math.Min(4096, Math.Max(256, blockCount * 2)));
-        LayoutContext context = new(width, useScaledHeadings, _wrapper, _spaces, arena, headingIndices, codeBlocks, images, imageStrips);
+        LayoutContext context = new(
+            width,
+            useScaledHeadings,
+            _wrapper,
+            _spaces,
+            arena,
+            headingIndices,
+            codeBlocks,
+            images,
+            imageStrips,
+            inlineImages,
+            diagrams,
+            detailsSections,
+            callouts,
+            taskCheckboxes,
+            headings);
 
         for (int i = 0; i < blockCount; i++)
         {
@@ -85,6 +129,12 @@ internal sealed class LayoutComposer
             CodeBlocks = codeBlocks,
             Images = images,
             ImageStrips = imageStrips,
+            InlineImages = inlineImages,
+            Diagrams = diagrams,
+            DetailsSections = detailsSections,
+            Callouts = callouts,
+            TaskCheckboxes = taskCheckboxes,
+            Headings = headings,
         };
     }
 
@@ -108,8 +158,29 @@ internal sealed class LayoutComposer
             List<CodeBlockRegion> localCodeBlocks = [];
             List<ImageRegion> localImages = [];
             List<ImageStripRegion> localImageStrips = [];
+            List<InlineImageRegion> localInlineImages = [];
+            List<DiagramRegion> localDiagrams = [];
+            List<DetailsRegion> localDetails = [];
+            List<CalloutRegion> localCallouts = [];
+            List<TaskCheckboxRegion> localCheckboxes = [];
+            List<DocumentHeading> localDocHeadings = [];
             SpanSlabArena arena = new(Math.Min(8192, Math.Max(512, count * 2)));
-            LayoutContext ctx = new(width, useScaledHeadings, _wrapper, _spaces, arena, localHeadings, localCodeBlocks, localImages, localImageStrips);
+            LayoutContext ctx = new(
+                width,
+                useScaledHeadings,
+                _wrapper,
+                _spaces,
+                arena,
+                localHeadings,
+                localCodeBlocks,
+                localImages,
+                localImageStrips,
+                localInlineImages,
+                localDiagrams,
+                localDetails,
+                localCallouts,
+                localCheckboxes,
+                localDocHeadings);
 
             for (int i = 0; i < count; i++)
             {
@@ -117,7 +188,17 @@ internal sealed class LayoutComposer
                 DispatchBlock(blocks[start + i], ctx, localLines);
             }
 
-            chunks[chunkIdx] = new ChunkResult(localLines, localStarts, localHeadings, localCodeBlocks, localImages, localImageStrips);
+            chunks[chunkIdx] = new ChunkResult(
+                localLines,
+                localStarts,
+                localHeadings,
+                localCodeBlocks,
+                localImages,
+                localImageStrips,
+                localInlineImages,
+                localDiagrams,
+                localCheckboxes,
+                localDocHeadings);
         });
 
         int totalLines = 0;
@@ -125,6 +206,9 @@ internal sealed class LayoutComposer
         int totalCodeBlocks = 0;
         int totalImages = 0;
         int totalImageStrips = 0;
+        int totalInlineImages = 0;
+        int totalDiagrams = 0;
+        int totalCheckboxes = 0;
         for (int c = 0; c < chunkCount; c++)
         {
             totalLines += chunks[c].Lines.Count;
@@ -132,6 +216,9 @@ internal sealed class LayoutComposer
             totalCodeBlocks += chunks[c].CodeBlocks.Count;
             totalImages += chunks[c].Images.Count;
             totalImageStrips += chunks[c].ImageStrips.Count;
+            totalInlineImages += chunks[c].InlineImages.Count;
+            totalDiagrams += chunks[c].Diagrams.Count;
+            totalCheckboxes += chunks[c].TaskCheckboxes.Count;
         }
 
         StyledLine[] finalLines = new StyledLine[totalLines];
@@ -140,6 +227,10 @@ internal sealed class LayoutComposer
         CodeBlockRegion[] codeBlocks = new CodeBlockRegion[totalCodeBlocks];
         ImageRegion[] images = new ImageRegion[totalImages];
         ImageStripRegion[] imageStrips = new ImageStripRegion[totalImageStrips];
+        InlineImageRegion[] inlineImages = new InlineImageRegion[totalInlineImages];
+        DiagramRegion[] diagrams = new DiagramRegion[totalDiagrams];
+        TaskCheckboxRegion[] taskCheckboxes = new TaskCheckboxRegion[totalCheckboxes];
+        DocumentHeading[] docHeadings = new DocumentHeading[totalHeadings];
 
         int lineOffset = 0;
         int blockOffset = 0;
@@ -147,12 +238,15 @@ internal sealed class LayoutComposer
         int codeOffset = 0;
         int imageOffset = 0;
         int stripOffset = 0;
+        int inlineImageOffset = 0;
+        int diagramOffset = 0;
+        int checkboxOffset = 0;
 
         for (int c = 0; c < chunkCount; c++)
         {
             ChunkResult chunk = chunks[c];
             ReadOnlySpan<StyledLine> srcLines = CollectionsMarshal.AsSpan(chunk.Lines);
-            if (codeOffset == 0 && imageOffset == 0 && stripOffset == 0)
+            if (codeOffset == 0 && imageOffset == 0 && stripOffset == 0 && diagramOffset == 0)
             {
                 srcLines.CopyTo(finalLines.AsSpan(lineOffset, srcLines.Length));
             }
@@ -198,6 +292,20 @@ internal sealed class LayoutComposer
                             ln.IsCodeFrameLine,
                             new ImageStripId(stripId.Value + stripOffset));
                     }
+                    else if (ln.DiagramId is { } diagId)
+                    {
+                        ln = new StyledLine(
+                            ln.Spans,
+                            ln.SourceOffset,
+                            ln.HeadingLevel,
+                            ln.SourceLineNumber,
+                            ln.HasBottomRule,
+                            codeBlockId: null,
+                            imageId: null,
+                            ln.IsCodeFrameLine,
+                            imageStripId: null,
+                            new DiagramId(diagId.Value + diagramOffset));
+                    }
 
                     finalLines[lineOffset + i] = ln;
                 }
@@ -213,6 +321,20 @@ internal sealed class LayoutComposer
             for (int i = 0; i < srcHeadings.Count; i++)
             {
                 headingIndices[headingOffset + i] = srcHeadings[i] + lineOffset;
+            }
+
+            List<DocumentHeading> srcDocHeadings = chunk.DocHeadings;
+            for (int i = 0; i < srcDocHeadings.Count; i++)
+            {
+                DocumentHeading h = srcDocHeadings[i];
+                docHeadings[headingOffset + i] = new DocumentHeading
+                {
+                    Level = h.Level,
+                    Title = h.Title,
+                    VisualLineIndex = h.VisualLineIndex + lineOffset,
+                    SourceLineNumber = h.SourceLineNumber,
+                    AnchorSlug = h.AnchorSlug,
+                };
             }
 
             List<CodeBlockRegion> srcCode = chunk.CodeBlocks;
@@ -254,7 +376,10 @@ internal sealed class LayoutComposer
                     LightSource = img.LightSource,
                     PreferredWidthPx = img.PreferredWidthPx,
                     PreferredHeightPx = img.PreferredHeightPx,
+                    WidthPercent = img.WidthPercent,
+                    ThemeVisibility = img.ThemeVisibility,
                     Centered = img.Centered,
+                    Alignment = img.Alignment,
                 };
             }
 
@@ -274,12 +399,71 @@ internal sealed class LayoutComposer
                 };
             }
 
+            List<InlineImageRegion> srcInline = chunk.InlineImages;
+            for (int i = 0; i < srcInline.Count; i++)
+            {
+                InlineImageRegion im = srcInline[i];
+                inlineImages[inlineImageOffset + i] = new InlineImageRegion
+                {
+                    Id = new InlineImageId(im.Id.Value + inlineImageOffset),
+                    VisualLineIndex = im.VisualLineIndex + lineOffset,
+                    StartColumn = im.StartColumn,
+                    ColumnSpan = im.ColumnSpan,
+                    Source = im.Source,
+                    DarkSource = im.DarkSource,
+                    LightSource = im.LightSource,
+                    AltText = im.AltText,
+                    LinkTarget = im.LinkTarget,
+                    PreferredWidthPx = im.PreferredWidthPx,
+                    PreferredHeightPx = im.PreferredHeightPx,
+                    WidthPercent = im.WidthPercent,
+                    ThemeVisibility = im.ThemeVisibility,
+                    SourceOffset = im.SourceOffset,
+                };
+            }
+
+            List<DiagramRegion> srcDiag = chunk.Diagrams;
+            for (int i = 0; i < srcDiag.Count; i++)
+            {
+                DiagramRegion d = srcDiag[i];
+                diagrams[diagramOffset + i] = new DiagramRegion
+                {
+                    Id = new DiagramId(d.Id.Value + diagramOffset),
+                    Kind = d.Kind,
+                    LanguageLabel = d.LanguageLabel,
+                    RawSource = d.RawSource,
+                    VisualLineIndex = d.VisualLineIndex + lineOffset,
+                    SourceLineNumber = d.SourceLineNumber,
+                    BlockquoteColumns = d.BlockquoteColumns,
+                    SourceOffset = d.SourceOffset,
+                    FallbackLines = d.FallbackLines,
+                };
+            }
+
+            List<TaskCheckboxRegion> srcCb = chunk.TaskCheckboxes;
+            for (int i = 0; i < srcCb.Count; i++)
+            {
+                TaskCheckboxRegion cb = srcCb[i];
+                taskCheckboxes[checkboxOffset + i] = new TaskCheckboxRegion
+                {
+                    VisualLineIndex = cb.VisualLineIndex + lineOffset,
+                    StartColumn = cb.StartColumn,
+                    EndColumnExclusive = cb.EndColumnExclusive,
+                    SourceLine = cb.SourceLine,
+                    BracketContentOffset = cb.BracketContentOffset,
+                    IsChecked = cb.IsChecked,
+                };
+            }
+
             lineOffset += srcLines.Length;
             blockOffset += srcStarts.Length;
             headingOffset += srcHeadings.Count;
             codeOffset += srcCode.Count;
             imageOffset += srcImg.Count;
             stripOffset += srcStrips.Count;
+            inlineImageOffset += srcInline.Count;
+            diagramOffset += srcDiag.Count;
+            checkboxOffset += srcCb.Count;
         }
 
         return new DocumentLayout
@@ -292,6 +476,12 @@ internal sealed class LayoutComposer
             CodeBlocks = codeBlocks,
             Images = images,
             ImageStrips = imageStrips,
+            InlineImages = inlineImages,
+            Diagrams = diagrams,
+            DetailsSections = [],
+            Callouts = [],
+            TaskCheckboxes = taskCheckboxes,
+            Headings = docHeadings,
         };
     }
 
@@ -318,6 +508,12 @@ internal sealed class LayoutComposer
             case MarkdownBlock.Image or MarkdownBlock.ImageStrip:
                 _imageLayout.LayoutBlock(block, context, lines);
                 break;
+            case MarkdownBlock.Diagram:
+                _diagramLayout.LayoutBlock(block, context, lines);
+                break;
+            case MarkdownBlock.DetailsStart or MarkdownBlock.DetailsEnd or MarkdownBlock.CalloutStart or MarkdownBlock.CalloutEnd:
+                _detailsAndCalloutLayout.LayoutBlock(block, context, lines);
+                break;
         }
     }
 
@@ -329,7 +525,11 @@ internal sealed class LayoutComposer
             List<int> headings,
             List<CodeBlockRegion> codeBlocks,
             List<ImageRegion> images,
-            List<ImageStripRegion> imageStrips)
+            List<ImageStripRegion> imageStrips,
+            List<InlineImageRegion> inlineImages,
+            List<DiagramRegion> diagrams,
+            List<TaskCheckboxRegion> taskCheckboxes,
+            List<DocumentHeading> docHeadings)
         {
             Lines = lines;
             BlockStarts = blockStarts;
@@ -337,6 +537,10 @@ internal sealed class LayoutComposer
             CodeBlocks = codeBlocks;
             Images = images;
             ImageStrips = imageStrips;
+            InlineImages = inlineImages;
+            Diagrams = diagrams;
+            TaskCheckboxes = taskCheckboxes;
+            DocHeadings = docHeadings;
         }
 
         public List<StyledLine> Lines { get; }
@@ -345,5 +549,9 @@ internal sealed class LayoutComposer
         public List<CodeBlockRegion> CodeBlocks { get; }
         public List<ImageRegion> Images { get; }
         public List<ImageStripRegion> ImageStrips { get; }
+        public List<InlineImageRegion> InlineImages { get; }
+        public List<DiagramRegion> Diagrams { get; }
+        public List<TaskCheckboxRegion> TaskCheckboxes { get; }
+        public List<DocumentHeading> DocHeadings { get; }
     }
 }

@@ -1,13 +1,18 @@
 using System.Diagnostics;
+using EscMark.Diagrams;
+using EscMark.Diagrams.Abstractions;
 using EscMark.Html;
 using EscMark.Html.Abstractions;
 using EscMark.Linux.Abstractions;
 using EscMark.Linux.Chrome;
+using EscMark.Linux.Diagnostics;
 using EscMark.Linux.Dialogs;
+using EscMark.Linux.Export;
 using EscMark.Linux.Finding;
 using EscMark.Linux.Graphics;
 using EscMark.Linux.Imaging;
 using EscMark.Linux.Panes;
+using EscMark.Linux.Platform;
 using EscMark.Linux.Rendering;
 using EscMark.Linux.Theming;
 using EscMark.Linux.Windowing;
@@ -39,18 +44,21 @@ internal static class Program
     public static int Main(string[] args)
     {
         long startTimestamp = Stopwatch.GetTimestamp();
+        var diagnosticSink = new FileDiagnosticSink();
         IFileSystem fileSystem = WorkbenchFactory.CreateDefaultFileSystem();
         IEnvironment environment = WorkbenchFactory.CreateDefaultEnvironment();
-        var konsoleReader = new KonsoleThemeReader(fileSystem);
+        var konsoleReader = new KonsoleThemeReader(fileSystem, diagnosticSink);
         IHtmlParser htmlParser = HtmlParserFactory.CreateDefault();
         IMarkdownDocumentFactory markdownDocuments = MarkdownDocumentFactory.CreateDefault(htmlParser);
+        IDiagramRenderer diagramRenderer = DiagramRendererFactory.CreateDefault();
         var imageDecoder = new SimdImageDecoder();
         var imageSizeReader = new ImageSizeReader(imageDecoder);
-        using var remoteImageCache = new RemoteImageCache(imageDecoder);
+        using var remoteImageCache = new RemoteImageCache(imageDecoder, diagnosticSink: diagnosticSink);
 
         IWorkbenchFactory bootstrapFactory = WorkbenchFactory.CreateDefault(
             markdownDocuments,
             extraThemeReaders: [konsoleReader],
+            diagnosticSink: diagnosticSink,
             imageSizeReader: imageSizeReader,
             remoteImageStore: remoteImageCache);
 
@@ -75,7 +83,7 @@ internal static class Program
 
         KonsoleProfileSettings konsole = options.IgnoreSavedSettings
             ? new KonsoleProfileSettings()
-            : new KonsoleProfileDiscovery(fileSystem, environment).Discover();
+            : new KonsoleProfileDiscovery(fileSystem, environment, diagnosticSink).Discover();
         ThemeId? defaultHostTheme = !string.IsNullOrWhiteSpace(konsole.ColorSchemePath)
             ? new ThemeId.ExternalFile { FilePath = konsole.ColorSchemePath }
             : null;
@@ -86,6 +94,7 @@ internal static class Program
                 markdownDocuments,
                 extraThemeReaders: [konsoleReader],
                 defaultHostTheme: defaultHostTheme,
+                diagnosticSink: diagnosticSink,
                 imageSizeReader: imageSizeReader,
                 remoteImageStore: remoteImageCache);
 
@@ -119,6 +128,11 @@ internal static class Program
         }
 
         string? initialTheme = options.Theme ?? saved.Theme;
+        if (options.ExportHtmlPath is not null || options.ExportPdfPath is not null)
+        {
+            return RunHeadlessExport(options, workbenchFactory, diagramRenderer, diagnosticSink, saved, initialTheme);
+        }
+
         string fontFamily = options.FontFamily ?? konsole.FontFamily ?? "monospace";
         int fontSize = WorkbenchMetrics.ClampFontSizePoints(options.FontSizePoints ?? konsole.FontSizePoints ?? saved.FontSizePoints);
 
@@ -162,9 +176,10 @@ internal static class Program
         Task<Typography.PrebakedAtlas> prebakedAtlasTask = Task.Run(
             () => Typography.PrebakedAtlas.Bake(fontFamily, predictedPixelSize, new Typography.SdfIconRasterizer()));
 
-        SurfacePainter painter = CreateSurfacePainter(imageTextureCache);
+        SurfacePainter painter = CreateSurfacePainter(imageTextureCache, diagramRenderer);
         var effectExecutor = new HostEffectExecutor();
         var dumpWriter = new FrameDumpWriter();
+        bool isInteractive = options.DumpFramePath is null && !options.BenchmarkFirstFrame;
 
         IWorkbench? workbench = null;
         try
@@ -216,7 +231,13 @@ internal static class Program
                         fontSize,
                         isOffscreen: selectedBackend == "offscreen",
                         persistOnChanges: !options.IgnoreSavedSettings && !options.BenchmarkFirstFrame,
-                        prebakedAtlasTask: prebakedAtlasTask);
+                        prebakedAtlasTask: prebakedAtlasTask,
+                        diagramRenderer: diagramRenderer,
+                        diagnosticSink: diagnosticSink);
+
+                    using SystemThemeMonitor? themeMonitor = isInteractive
+                        ? new SystemThemeMonitor(hostSurface.NotifySystemThemeChanged, nativeSurface.Wake, diagnosticSink)
+                        : null;
 
                     IWorkbench activeWorkbench = workbench ?? workbenchTask.GetAwaiter().GetResult();
                     var eventLoop = new WaylandEventLoop(activeWorkbench, hostSurface, painter, waylandKeyMapper, effectExecutor, dumpWriter);
@@ -255,7 +276,13 @@ internal static class Program
                 saved.UseNativeWindowFrame,
                 hiddenForDump: options.DumpFramePath is not null,
                 persistOnChanges: !options.IgnoreSavedSettings && !options.BenchmarkFirstFrame,
-                prebakedAtlasTask: prebakedAtlasTask);
+                prebakedAtlasTask: prebakedAtlasTask,
+                diagramRenderer: diagramRenderer,
+                diagnosticSink: diagnosticSink);
+
+            using SystemThemeMonitor? sdlThemeMonitor = isInteractive
+                ? new SystemThemeMonitor(surface.NotifySystemThemeChanged, () => { }, diagnosticSink)
+                : null;
 
             IWorkbench sdlWorkbench = workbench ?? workbenchTask.GetAwaiter().GetResult();
             var sdlEventLoop = new SdlEventLoop(sdlWorkbench, surface, painter, keyMapper, effectExecutor, dumpWriter);
@@ -307,7 +334,7 @@ internal static class Program
         return surfaceFactory.IsWaylandAvailable ? "wayland" : "sdl2";
     }
 
-    private static SurfacePainter CreateSurfacePainter(ImageTextureCache imageTextureCache)
+    private static SurfacePainter CreateSurfacePainter(ImageTextureCache imageTextureCache, IDiagramRenderer diagramRenderer)
     {
         var batch = new GpuFrameBatch(new RoundedBoxGeometry(), new TextRunRenderer(new BoxDrawingGeometry()));
         var lineRenderer = new StyledLineRenderer();
@@ -320,7 +347,17 @@ internal static class Program
             new HelpDialogPainter(modalChrome),
             new FilterListDialogPainter(modalChrome),
             new FileActionDialogPainter(modalChrome),
+            new WorkspaceSearchDialogPainter(modalChrome),
         ];
+
+        var previewPainter = new PreviewPanePainter(
+            lineRenderer,
+            new WelcomeScreenPainter(),
+            new CodeBlockPainter(lineRenderer),
+            new ImageBlockPainter(imageTextureCache),
+            new DiagramBlockPainter(diagramRenderer, imageTextureCache),
+            new CalloutPainter());
+        var editorPainter = new EditorPanePainter(new TableFormatButtonPainter(), new EditorTableBlockPainter());
 
         return new SurfacePainter(
             batch,
@@ -331,8 +368,9 @@ internal static class Program
             new FindBarPainter(),
             new OverlayHostPainter(modalPainters),
             new FileTreePainter(),
-            new PreviewPanePainter(lineRenderer, new WelcomeScreenPainter(), new CodeBlockPainter(lineRenderer), new ImageBlockPainter(imageTextureCache)),
-            new EditorPanePainter(new TableFormatButtonPainter(), new EditorTableBlockPainter()));
+            previewPainter,
+            editorPainter,
+            new TabStripPainter());
     }
 
     private static void PredecodeLeadingLocalImages(
@@ -495,5 +533,78 @@ internal static class Program
                 }
             }
         }
+        else if (string.Equals(scenario, "outline", StringComparison.OrdinalIgnoreCase))
+        {
+            workbench.Execute(new ViewCommand.SetSidebarTab { Tab = EscMark.Workbench.Abstractions.Views.Workspace.SidebarTab.Outline });
+        }
+        else if (string.Equals(scenario, "find-replace", StringComparison.OrdinalIgnoreCase))
+        {
+            workbench.Execute(new ViewCommand.SetViewMode { Mode = ViewMode.SplitHorizontal });
+            workbench.Execute(new ViewCommand.FindAndReplace());
+            workbench.Dispatch(new InputEvent.TextEntered { Text = "EscMark" });
+        }
+        else if (string.Equals(scenario, "workspace-search", StringComparison.OrdinalIgnoreCase))
+        {
+            workbench.Execute(new ViewCommand.SearchWorkspace());
+            workbench.Dispatch(new InputEvent.TextEntered { Text = "Mermaid" });
+        }
+    }
+
+    private static int RunHeadlessExport(
+        CliOptions options,
+        IWorkbenchFactory workbenchFactory,
+        IDiagramRenderer diagramRenderer,
+        IDiagnosticSink diagnosticSink,
+        WorkbenchSettings settings,
+        string? initialTheme)
+    {
+        if (string.IsNullOrWhiteSpace(options.TargetPath))
+        {
+            Console.Error.WriteLine("Export requires a target Markdown file path.");
+            return 2;
+        }
+
+        using IWorkbench workbench = workbenchFactory.Open(
+            options.TargetPath,
+            settings,
+            initialTheme,
+            options.MaxFileSizeBytes,
+            deferInitialLayout: true);
+
+        if (!workbench.Document.HasOpenDocument)
+        {
+            Console.Error.WriteLine($"Could not open Markdown document '{options.TargetPath}'.");
+            return 1;
+        }
+
+        IMarkdownDocument doc = workbench.Document.MarkdownDocument;
+        ColorPalette palette = workbench.Appearance.Palette;
+        RgbaColor bg = palette[ColorSlot.Background];
+        bool isDark = ((bg.Red * 299) + (bg.Green * 587) + (bg.Blue * 114)) < 128_000;
+        string title = workbench.Document.ActiveFile is { } activeFile
+            ? Path.GetFileNameWithoutExtension(activeFile.FullPath)
+            : "Untitled";
+
+        if (options.ExportHtmlPath is { } htmlPath)
+        {
+            var htmlExporter = new HtmlDocumentExporter(diagnosticSink);
+            if (!htmlExporter.Export(doc, diagramRenderer, palette, title, isDark, htmlPath, out string? error))
+            {
+                Console.Error.WriteLine(error ?? "HTML export failed.");
+                return 1;
+            }
+        }
+
+        if (options.ExportPdfPath is { } pdfPath)
+        {
+            var pdfExporter = new CairoPdfExporter(diagnosticSink);
+            if (!pdfExporter.Export(doc, diagramRenderer, palette, isDarkTheme: false, pdfPath, out string? error))
+            {
+                Console.Error.WriteLine(error ?? "PDF export failed.");
+                return 1;
+            }
+        }
+
+        return 0;
     }
 }

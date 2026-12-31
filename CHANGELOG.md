@@ -6,6 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
+### Added
+
+- Zero-argument startup opens an interactive Start Page instead of scanning the current working directory. The Start Page provides `Open File...` (`Ctrl+O`), `Open Folder` (`Ctrl+Shift+O`), `New Document` (`Ctrl+N`), persisted Recent Files and Recent Folders lists, native Linux Open and Save dialogs via `kdialog` or `zenity`, and Wayland (`wl_data_device` `text/uri-list`) and SDL2 (`SDL_DROPFILE`) drag-and-drop.
+- Pure Native AOT diagram and math rendering in `EscMark.Diagrams.Abstractions` and `EscMark.Diagrams` (zero NuGet dependencies, zero reflection). Fenced `mermaid` blocks render `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, and `pie` diagrams, and display math blocks (`$$...$$`) render LaTeX fractions, radicals, scripts, limits, matrices, and Greek operators as theme-aware SVGs with a `Source` / `Diagram` toggle button and a labeled fallback card for unsupported diagram types.
+- GitHub-compatible Markdown and HTML rendering in `EscMark.Html` and `EscMark.Markdown`: inline images inside headings, paragraphs, lists, and Markdown or HTML tables; 50%/50% HTML table screenshot grids; multi-line `<a href><picture>` blocks; `#gh-dark-mode-only` and `#gh-light-mode-only` theme image filtering; `data:image/` URI decoding; interactive `<details>` and `<summary>` disclosure sections with nested Markdown; GitHub Alerts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`); YAML frontmatter summary tables; inline `$...$` math; GFM footnotes; clickable Preview task checkboxes; and `<pre><code>`, `<br>`, `<dl>`/`<dt>`/`<dd>`, `<figure>`/`<figcaption>`, `align="right"`, percentage widths, `colspan`, and `<caption>`.
+- Multi-tab document bar (`Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Tab` cycle tabs, `Alt+1` through `Alt+9` jump to tab) preserving per-tab undo history, scroll offsets, and dirty state.
+- Document Outline sidebar tab (`Ctrl+Shift+M`) synchronized with Preview scroll position, Find and Replace (`Ctrl+H`) with timeout-guarded Regex mode (`.*`), and Workspace-Wide Search (`Ctrl+Shift+F`) across all Markdown files in the active workspace.
+- Markdown editor helpers: automatic list and blockquote continuation on `Enter`, `Tab` and `Shift+Tab` cell navigation inside pipe tables, `Ctrl+B`, `Ctrl+I`, `Ctrl+E`, and `Ctrl+K` inline formatting shortcuts in Insert mode, and Wayland clipboard PNG image paste (`image/png`).
+- Standalone HTML5 export (`File` -> `Export HTML...` or `--export-html <path>`) with embedded Mermaid and math SVGs, and runtime-bound vector PDF export (`File` -> `Export PDF...` or `--export-pdf <path>`) using `libcairo.so.2` and `librsvg-2.so.2` while keeping direct ELF links restricted to `libc.so.6` and `libm.so.6`.
+- `Shadcn` UI style with `shadcn-dark` and `shadcn-light` themes (`--style shadcn`, `--theme shadcn-dark`, `--theme shadcn-light`), XDG Desktop Portal system dark and light theme auto-follow (`View` -> `Follow System Theme`), `xkb_compose` dead-key input on Wayland, and rotating file-backed diagnostic logging to `~/.local/state/escmark/escmark.log`.
+
+### Changed
+
+- Image and badge layout now scales from the real compositor `DpiScale` instead of the synthetic `cellH / 18f` multiplier, rasterizes SVGs at exact physical target pixels via `rsvg_handle_get_intrinsic_dimensions` and `rsvg_handle_render_document` with `currentColor` theme CSS injection, uses `4 * dpiScale` badge spacing, and fits tall SVGs and diagrams at full reading width rather than capping height at `560 px`.
+- `EscMark.Wayland` now blits scaled images with premultiplied-alpha bilinear filtering and box/area downsampling for reductions greater than 2x, eliminating dark alpha edge halos and downscale aliasing.
+- Remote image fetching in `NativeCurlClient` and `RemoteImageCache` raises the redirect limit from 3 to 10, rewrites GitHub `/blob/` image URLs to `raw.githubusercontent.com`, raises the pending request queue cap to 512, decodes `data:image/` URIs and gzip `.svgz` payloads, and prints the specific failure reason on broken image placeholder cards.
+- Updated the package maintainer address in `packaging/nfpm.yaml` to `info@litenova.solutions` and expanded `samples/kitchen-sink.md` alongside a companion `samples/frontmatter-demo.md`.
+
+### Fixed
+
+- When launching `escmark` with no path argument from `$HOME`, `WorkspaceTree` previously scanned the entire home directory synchronously until the window manager terminated the unresponsive process with `SIGABRT`. Zero-argument launches now open the Start Page without scanning `$HOME`, `LocalDirectoryWatcherFactory` rejects unsafe watch roots (`/`, `$HOME`, `/home`, `/usr`, `/var`, `/etc`, `/proc`, `/sys`, `/tmp`), and `WorkspaceTree` bounds recursive scans to depth 12, 4,000 directories, and 15,000 files with symlink-cycle protection.
+- When probing local or remote SVGs with XML prologs, comments, or DOCTYPE declarations longer than 64 bytes, `SimdImageDecoder` and `NativeSvgDecoder` previously failed to recognize the SVG header. Probing now scans up to 16 KiB and recognizes `<svg:svg>` namespaces and gzip `.svgz` streams.
+- When a formatted span or inline code span ended right before punctuation such as `,` or `.`, `SpanWordWrapper` previously wrapped the punctuation onto a new orphan line. Trailing punctuation now stays attached to the preceding token across soft wraps.
+- When a local image path contained `#fragment` or `?query` suffixes, Preview previously failed to locate the file on disk and labeled missing local files as remote image failures. Local resolution now strips fragments and queries before probing disk and reports local failure messages for local paths.
+
 ## [0.3.1] - 2026-12-26
 
 ### Added

@@ -25,6 +25,8 @@
     <ProjectReference Include="..\EscMark.Workbench\EscMark.Workbench.csproj" />
     <ProjectReference Include="..\EscMark.Wayland.Abstractions\EscMark.Wayland.Abstractions.csproj" />
     <ProjectReference Include="..\EscMark.Wayland\EscMark.Wayland.csproj" />
+    <ProjectReference Include="..\EscMark.Diagrams.Abstractions\EscMark.Diagrams.Abstractions.csproj" />
+    <ProjectReference Include="..\EscMark.Diagrams\EscMark.Diagrams.csproj" />
   </ItemGroup>
 
   <ItemGroup>

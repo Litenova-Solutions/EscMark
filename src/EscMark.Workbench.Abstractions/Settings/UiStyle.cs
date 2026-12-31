@@ -13,4 +13,7 @@ public enum UiStyle : byte
 
     /// <summary>Classic terminal UI with thick box-drawing pane frames, embedded border titles, and heavy borders.</summary>
     ClassicTui = 2,
+
+    /// <summary>Monochrome shadcn/ui-inspired surface style with crisp bordered cards, badge headers, pill tabs, and high-contrast primary actions.</summary>
+    Shadcn = 3,
 }

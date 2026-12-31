@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using EscMark.Linux.Imaging.Remote;
 
 namespace EscMark.Linux.Imaging;
 
@@ -25,10 +26,20 @@ internal static unsafe class NativeCurlClient
     private const int CurlOptConnectTimeoutMs = 156;
     private const int CurlOptProtocols = 181;
     private const int CurlOptRedirProtocols = 182;
+    private const int CurlInfoResponseCode = 0x200002;
+
+    private const int CurlErrCouldntResolveHost = 6;
+    private const int CurlErrCouldntConnect = 7;
+    private const int CurlErrHttpReturnedError = 22;
+    private const int CurlErrWriteError = 23;
+    private const int CurlErrOperationTimedOut = 28;
+    private const int CurlErrTooManyRedirects = 47;
+    private const int CurlErrSslConnectError = 35;
+    private const int CurlErrPeerFailedVerification = 60;
 
     private static readonly byte[] UserAgentUtf8 = Encoding.UTF8.GetBytes("EscMark/0.3 (+https://github.com/Litenova-Solutions/EscMark)\0");
     private static readonly byte[] EmptyEncodingUtf8 = [0];
-    private static readonly byte[] AcceptHeaderUtf8 = Encoding.UTF8.GetBytes("Accept: image/webp,image/png,image/jpeg,image/gif,image/svg+xml,image/*;q=0.8\0");
+    private static readonly byte[] AcceptHeaderUtf8 = Encoding.UTF8.GetBytes("Accept: image/webp,image/avif,image/png,image/jpeg,image/gif,image/svg+xml,image/*;q=0.8,*/*;q=0.5\0");
 
     private static readonly Lock InitLock = new();
     private static CurlApi? _api;
@@ -36,22 +47,63 @@ internal static unsafe class NativeCurlClient
 
     public static bool IsAvailable => EnsureLoaded() is not null;
 
-    public static byte[]? TryDownloadBytes(string url, int maxBytes, int timeoutMs, CancellationToken cancellationToken)
+    /// <summary>
+    /// Rewrites GitHub <c>/blob/</c> image URLs to <c>raw.githubusercontent.com</c> unless <c>raw=true</c> is already present.
+    /// </summary>
+    public static string NormalizeImageUrl(string url)
     {
-        if (cancellationToken.IsCancellationRequested || string.IsNullOrWhiteSpace(url) || maxBytes <= 0)
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+            || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase))
         {
-            return null;
+            return url;
+        }
+
+        if (uri.Query.Contains("raw=true", StringComparison.OrdinalIgnoreCase))
+        {
+            return url;
+        }
+
+        string path = uri.AbsolutePath;
+        int blobIndex = path.IndexOf("/blob/", StringComparison.Ordinal);
+        if (blobIndex <= 1)
+        {
+            return url;
+        }
+
+        string prefix = path[..blobIndex];
+        string rest = path[(blobIndex + "/blob/".Length)..];
+        if (string.IsNullOrEmpty(rest))
+        {
+            return url;
+        }
+
+        return $"https://raw.githubusercontent.com{prefix}/{rest}{uri.Query}";
+    }
+
+    public static byte[]? TryDownloadBytes(string url, int maxBytes, int timeoutMs, CancellationToken cancellationToken)
+        => Download(url, maxBytes, timeoutMs, cancellationToken).Bytes;
+
+    public static CurlDownloadResult Download(string url, int maxBytes, int timeoutMs, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new CurlDownloadResult { ErrorDetail = "Cancelled" };
+        }
+
+        if (string.IsNullOrWhiteSpace(url) || maxBytes <= 0)
+        {
+            return new CurlDownloadResult { ErrorDetail = "Invalid URL" };
         }
 
         if (EnsureLoaded() is not { } api)
         {
-            return null;
+            return new CurlDownloadResult { ErrorDetail = "libcurl unavailable" };
         }
 
         nint easy = api.EasyInit();
         if (easy == 0)
         {
-            return null;
+            return new CurlDownloadResult { ErrorDetail = "Failed to initialize curl" };
         }
 
         var sink = new DownloadSink(maxBytes, cancellationToken);
@@ -60,7 +112,8 @@ internal static unsafe class NativeCurlClient
 
         try
         {
-            byte[] urlBytes = Encoding.UTF8.GetBytes(url + "\0");
+            string fetchUrl = NormalizeImageUrl(url);
+            byte[] urlBytes = Encoding.UTF8.GetBytes(fetchUrl + "\0");
             fixed (byte* urlPtr = urlBytes)
             fixed (byte* uaPtr = UserAgentUtf8)
             fixed (byte* encPtr = EmptyEncodingUtf8)
@@ -77,7 +130,7 @@ internal static unsafe class NativeCurlClient
                 }
 
                 _ = api.EasySetOptLong(easy, CurlOptFollowLocation, 1L);
-                _ = api.EasySetOptLong(easy, CurlOptMaxRedirs, 3L);
+                _ = api.EasySetOptLong(easy, CurlOptMaxRedirs, 10L);
                 _ = api.EasySetOptLong(easy, CurlOptProtocols, CurlProtoHttpHttps);
                 _ = api.EasySetOptLong(easy, CurlOptRedirProtocols, CurlProtoHttpHttps);
                 _ = api.EasySetOptLong(easy, CurlOptNoSignal, 1L);
@@ -90,12 +143,29 @@ internal static unsafe class NativeCurlClient
                 _ = api.EasySetOptPtr(easy, CurlOptWriteData, GCHandle.ToIntPtr(sinkHandle));
 
                 int code = api.EasyPerform(easy);
-                if (code != 0 || sink.Aborted || sink.Stream.Length == 0)
+                long httpStatus = 0;
+                if (api.EasyGetInfoLong is not null)
                 {
-                    return null;
+                    _ = api.EasyGetInfoLong(easy, CurlInfoResponseCode, &httpStatus);
                 }
 
-                return sink.Stream.ToArray();
+                if (code == 0 && !sink.Aborted && sink.Stream.Length > 0)
+                {
+                    return new CurlDownloadResult
+                    {
+                        Bytes = sink.Stream.ToArray(),
+                        CurlErrorCode = 0,
+                        HttpStatusCode = httpStatus,
+                    };
+                }
+
+                string errorDetail = DescribeFailure(code, httpStatus, sink.ExceededSize, sink.Aborted, sink.Stream.Length);
+                return new CurlDownloadResult
+                {
+                    CurlErrorCode = code,
+                    HttpStatusCode = httpStatus,
+                    ErrorDetail = errorDetail,
+                };
             }
         }
         finally
@@ -109,6 +179,32 @@ internal static unsafe class NativeCurlClient
             sinkHandle.Free();
             sink.Stream.Dispose();
         }
+    }
+
+    private static string DescribeFailure(int curlCode, long httpStatus, bool exceededSize, bool aborted, long receivedBytes)
+    {
+        if (exceededSize)
+        {
+            return "Response too large";
+        }
+
+        if (httpStatus >= 400)
+        {
+            return $"HTTP {httpStatus}";
+        }
+
+        return curlCode switch
+        {
+            CurlErrOperationTimedOut => "Timed out",
+            CurlErrTooManyRedirects => "Too many redirects",
+            CurlErrCouldntResolveHost => "DNS lookup failed",
+            CurlErrCouldntConnect => "Connection failed",
+            CurlErrSslConnectError or CurlErrPeerFailedVerification => "TLS error",
+            CurlErrHttpReturnedError => httpStatus > 0 ? $"HTTP {httpStatus}" : "HTTP error",
+            CurlErrWriteError => aborted ? "Download aborted" : "Write error",
+            0 when receivedBytes == 0 => "Empty response",
+            _ => $"curl error {curlCode}",
+        };
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -139,6 +235,7 @@ internal static unsafe class NativeCurlClient
 
         if (totalUlong > (ulong)sink.MaxBytes || sink.Stream.Length + (long)totalUlong > sink.MaxBytes)
         {
+            sink.ExceededSize = true;
             sink.Aborted = true;
             return 0;
         }
@@ -188,6 +285,8 @@ internal static unsafe class NativeCurlClient
             return null;
         }
 
+        NativeLibrary.TryGetExport(handle, "curl_easy_getinfo", out nint easyGetInfo);
+
         var globalInitFn = (delegate* unmanaged[Cdecl]<long, int>)globalInit;
         if (globalInitFn(CurlGlobalDefault) != 0)
         {
@@ -199,6 +298,7 @@ internal static unsafe class NativeCurlClient
             EasyInit = (delegate* unmanaged[Cdecl]<nint>)easyInit,
             EasySetOptPtr = (delegate* unmanaged[Cdecl]<nint, int, nint, int>)easySetOpt,
             EasySetOptLong = (delegate* unmanaged[Cdecl]<nint, int, long, int>)easySetOpt,
+            EasyGetInfoLong = easyGetInfo != 0 ? (delegate* unmanaged[Cdecl]<nint, int, long*, int>)easyGetInfo : null,
             EasyPerform = (delegate* unmanaged[Cdecl]<nint, int>)easyPerform,
             EasyCleanup = (delegate* unmanaged[Cdecl]<nint, void>)easyCleanup,
             SlistAppend = (delegate* unmanaged[Cdecl]<nint, byte*, nint>)slistAppend,
@@ -221,6 +321,8 @@ internal static unsafe class NativeCurlClient
         public MemoryStream Stream { get; } = new();
 
         public bool Aborted { get; set; }
+
+        public bool ExceededSize { get; set; }
     }
 
     private sealed class CurlApi
@@ -228,6 +330,7 @@ internal static unsafe class NativeCurlClient
         public required delegate* unmanaged[Cdecl]<nint> EasyInit;
         public required delegate* unmanaged[Cdecl]<nint, int, nint, int> EasySetOptPtr;
         public required delegate* unmanaged[Cdecl]<nint, int, long, int> EasySetOptLong;
+        public delegate* unmanaged[Cdecl]<nint, int, long*, int> EasyGetInfoLong;
         public required delegate* unmanaged[Cdecl]<nint, int> EasyPerform;
         public required delegate* unmanaged[Cdecl]<nint, void> EasyCleanup;
         public required delegate* unmanaged[Cdecl]<nint, byte*, nint> SlistAppend;

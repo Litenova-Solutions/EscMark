@@ -32,6 +32,7 @@ internal sealed class SurfacePainter : ISurfacePainter
     private readonly FileTreePainter _fileTreePainter;
     private readonly PreviewPanePainter _previewPainter;
     private readonly EditorPanePainter _editorPainter;
+    private readonly TabStripPainter _tabStripPainter;
     private int _cachedVisibleNodeCount = -1;
     private int _cachedMarkdownFileCount = -1;
     private string _cachedFileCountText = "0 files";
@@ -49,7 +50,8 @@ internal sealed class SurfacePainter : ISurfacePainter
         OverlayHostPainter overlayHostPainter,
         FileTreePainter fileTreePainter,
         PreviewPanePainter previewPainter,
-        EditorPanePainter editorPainter)
+        EditorPanePainter editorPainter,
+        TabStripPainter tabStripPainter)
     {
         ArgumentNullException.ThrowIfNull(batch);
         ArgumentNullException.ThrowIfNull(topMenuBarPainter);
@@ -61,6 +63,7 @@ internal sealed class SurfacePainter : ISurfacePainter
         ArgumentNullException.ThrowIfNull(fileTreePainter);
         ArgumentNullException.ThrowIfNull(previewPainter);
         ArgumentNullException.ThrowIfNull(editorPainter);
+        ArgumentNullException.ThrowIfNull(tabStripPainter);
 
         _batch = batch;
         _topMenuBarPainter = topMenuBarPainter;
@@ -72,6 +75,7 @@ internal sealed class SurfacePainter : ISurfacePainter
         _fileTreePainter = fileTreePainter;
         _previewPainter = previewPainter;
         _editorPainter = editorPainter;
+        _tabStripPainter = tabStripPainter;
     }
 
     /// <inheritdoc />
@@ -113,7 +117,7 @@ internal sealed class SurfacePainter : ISurfacePainter
             _cachedVisibleNodeCount = -1;
         }
 
-        string workspaceTitle = _cachedWorkspaceTitle;
+        string workspaceTitle = workbench.Workspace.HasWorkspace ? _cachedWorkspaceTitle : "No Folder";
         IReadOnlyList<FileTreeNode> visibleNodes = workbench.Workspace.VisibleNodes;
         if (visibleNodes.Count != _cachedVisibleNodeCount)
         {
@@ -134,7 +138,7 @@ internal sealed class SurfacePainter : ISurfacePainter
             }
         }
 
-        string fileCountText = _cachedFileCountText;
+        string fileCountText = workbench.Workspace.HasWorkspace ? _cachedFileCountText : string.Empty;
 
         PaintPane(ctx, _fileTreePainter, layout.FileTreeRect, workspaceTitle, fileCountText, layout.PaneHeaderHeightPx, visiblePanes > 1 && chrome.Focus == PaneFocus.FileTree);
         PaintPane(ctx, _editorPainter, layout.EditorRect, docTitle, "Markdown", docHeaderH, visiblePanes > 1 && chrome.Focus == PaneFocus.Editor);
@@ -142,10 +146,12 @@ internal sealed class SurfacePainter : ISurfacePainter
             ctx,
             _previewPainter,
             layout.PreviewRect,
-            workbench.Document.ActiveFile is not null ? docTitle : AppMetadata.Current.Name,
-            workbench.Document.ActiveFile is not null ? "Preview" : string.Empty,
+            workbench.Document.HasOpenDocument ? docTitle : AppMetadata.Current.Name,
+            workbench.Document.HasOpenDocument ? "Preview" : string.Empty,
             Math.Max(layout.PaneHeaderHeightPx, docHeaderH),
             visiblePanes > 1 && chrome.Focus == PaneFocus.Preview);
+
+        _tabStripPainter.Paint(ctx);
 
         _batch.Reset();
         _topMenuBarPainter.Paint(ctx);
