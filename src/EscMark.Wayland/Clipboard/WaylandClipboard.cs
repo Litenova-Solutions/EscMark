@@ -12,11 +12,17 @@ internal sealed unsafe class WaylandClipboard : IDisposable
 {
     private const string MimeUtf8 = "text/plain;charset=utf-8";
     private const string MimePlain = "text/plain";
+    private const string MimePng = "image/png";
+    private const string MimeUriList = "text/uri-list";
     private const int MaxTextBytes = 8 * 1024 * 1024;
+    private const int MaxPngBytes = 16 * 1024 * 1024;
+    private const int MaxUriListBytes = 1024 * 1024;
     private const int ReadBudgetMs = 500;
+    private const uint DndActionCopy = 1u;
 
     private readonly nint _display;
     private readonly nint _dataDeviceManager;
+    private readonly Action<IReadOnlyList<string>>? _onFilesDropped;
     private readonly PosixPipeTransfer _pipeTransfer = new();
     private readonly Dictionary<nint, List<string>> _offerMimes = [];
     private readonly GCHandle _selfHandle;
@@ -24,15 +30,19 @@ internal sealed unsafe class WaylandClipboard : IDisposable
     private nint _dataDevice;
     private nint _ownedSource;
     private nint _currentSelectionOffer;
+    private nint _activeDndOffer;
+    private uint _activeDndSerial;
+    private bool _activeDndAccepted;
     private string? _ownedText;
     private byte[]? _ownedUtf8Bytes;
     private string? _currentSelectionMime;
     private bool _disposed;
 
-    public WaylandClipboard(nint display, nint dataDeviceManager, nint seat)
+    public WaylandClipboard(nint display, nint dataDeviceManager, nint seat, Action<IReadOnlyList<string>>? onFilesDropped = null)
     {
         _display = display;
         _dataDeviceManager = dataDeviceManager;
+        _onFilesDropped = onFilesDropped;
         _selfHandle = GCHandle.Alloc(this);
 
         if (_dataDeviceManager == 0 || seat == 0)
@@ -144,6 +154,29 @@ internal sealed unsafe class WaylandClipboard : IDisposable
             return null;
         }
 
+        byte[]? bytes = ReadOfferBytes(_currentSelectionOffer, mime, MaxTextBytes);
+        return bytes is null ? string.Empty : Encoding.UTF8.GetString(bytes);
+    }
+
+    public byte[]? GetImagePng()
+    {
+        if (_disposed || _currentSelectionOffer == 0)
+        {
+            return null;
+        }
+
+        if (!_offerMimes.TryGetValue(_currentSelectionOffer, out List<string>? mimes)
+            || mimes is null
+            || !mimes.Contains(MimePng))
+        {
+            return null;
+        }
+
+        return ReadOfferBytes(_currentSelectionOffer, MimePng, MaxPngBytes);
+    }
+
+    private byte[]? ReadOfferBytes(nint offer, string mime, int maxBytes)
+    {
         if (!_pipeTransfer.TryCreatePipe(out int readFd, out int writeFd))
         {
             return null;
@@ -158,10 +191,10 @@ internal sealed unsafe class WaylandClipboard : IDisposable
                 args[0].S = mimePtr;
                 args[1].H = writeFd;
                 WaylandBindings.MarshalArgs(
-                    _currentSelectionOffer,
+                    offer,
                     1,
                     null,
-                    WaylandBindings.ProxyGetVersion(_currentSelectionOffer),
+                    WaylandBindings.ProxyGetVersion(offer),
                     0,
                     args);
             }
@@ -178,7 +211,7 @@ internal sealed unsafe class WaylandClipboard : IDisposable
                 WaylandBindings.DisplayFlush(_display);
             }
 
-            return _pipeTransfer.ReadUtf8Text(readFd, MaxTextBytes, ReadBudgetMs);
+            return _pipeTransfer.ReadBytes(readFd, maxBytes, ReadBudgetMs);
         }
         finally
         {
@@ -211,6 +244,11 @@ internal sealed unsafe class WaylandClipboard : IDisposable
             offersToDestroy.Add(_currentSelectionOffer);
         }
 
+        if (_activeDndOffer != 0 && !offersToDestroy.Contains(_activeDndOffer))
+        {
+            offersToDestroy.Add(_activeDndOffer);
+        }
+
         foreach (nint offer in offersToDestroy)
         {
             if (offer != 0)
@@ -221,6 +259,9 @@ internal sealed unsafe class WaylandClipboard : IDisposable
 
         _currentSelectionOffer = 0;
         _currentSelectionMime = null;
+        _activeDndOffer = 0;
+        _activeDndSerial = 0;
+        _activeDndAccepted = false;
 
         if (_ownedSource != 0)
         {
@@ -302,6 +343,89 @@ internal sealed unsafe class WaylandClipboard : IDisposable
         return self is not null && !self._disposed;
     }
 
+    private void AcceptDndOffer(nint offer, uint serial)
+    {
+        if (offer == 0)
+        {
+            return;
+        }
+
+        byte* mimePtr = Utf8Marshaler.AllocNullTerminated(MimeUriList);
+        try
+        {
+            Span<WaylandBindings.WlArgument> acceptArgs = stackalloc WaylandBindings.WlArgument[2];
+            acceptArgs[0].U = serial;
+            acceptArgs[1].S = mimePtr;
+            WaylandBindings.MarshalArgs(offer, 0, null, WaylandBindings.ProxyGetVersion(offer), 0, acceptArgs);
+        }
+        finally
+        {
+            Utf8Marshaler.Free(mimePtr);
+        }
+
+        if (WaylandBindings.ProxyGetVersion(offer) >= 3u)
+        {
+            Span<WaylandBindings.WlArgument> actionArgs = stackalloc WaylandBindings.WlArgument[2];
+            actionArgs[0].U = DndActionCopy;
+            actionArgs[1].U = DndActionCopy;
+            WaylandBindings.MarshalArgs(offer, 4, null, WaylandBindings.ProxyGetVersion(offer), 0, actionArgs);
+        }
+
+        _activeDndAccepted = true;
+    }
+
+    private void ClearActiveDndOffer(bool destroyProxy)
+    {
+        nint offer = _activeDndOffer;
+        _activeDndOffer = 0;
+        _activeDndSerial = 0;
+        _activeDndAccepted = false;
+
+        if (destroyProxy && offer != 0 && offer != _currentSelectionOffer)
+        {
+            WaylandBindings.MarshalVoid(offer, 2, WaylandBindings.MarshalFlagDestroy);
+            _offerMimes.Remove(offer);
+        }
+    }
+
+    private static List<string> ParseUriList(byte[]? bytes)
+    {
+        List<string> paths = [];
+        if (bytes is null || bytes.Length == 0)
+        {
+            return paths;
+        }
+
+        string text = Encoding.UTF8.GetString(bytes);
+        string[] lines = text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        foreach (string rawLine in lines)
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line[0] == '#')
+            {
+                continue;
+            }
+
+            if (Uri.TryCreate(line, UriKind.Absolute, out Uri? uri) && uri.IsFile)
+            {
+                string localPath = uri.LocalPath;
+                if (!string.IsNullOrWhiteSpace(localPath))
+                {
+                    paths.Add(localPath);
+                }
+            }
+        }
+
+        return paths;
+    }
+
+    private bool OfferAdvertisesMime(nint offer, string mime)
+    {
+        return _offerMimes.TryGetValue(offer, out List<string>? mimes)
+            && mimes is not null
+            && mimes.Contains(mime);
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int DataDeviceDispatcher(
         void* implementation,
@@ -315,27 +439,111 @@ internal sealed unsafe class WaylandClipboard : IDisposable
             return 0;
         }
 
-        if (opcode == 0)
+        switch (opcode)
         {
-            nint offer = args[0].O;
-            if (offer != 0)
+            case 0: // data_offer(id)
             {
-                self._offerMimes[offer] = [];
-                WaylandBindings.ProxyAddDispatcher(offer, &DataOfferDispatcher, (void*)offer, (void*)GCHandle.ToIntPtr(self._selfHandle));
-            }
-        }
-        else if (opcode == 5)
-        {
-            nint newOffer = args[0].O;
-            if (self._currentSelectionOffer != 0 && self._currentSelectionOffer != newOffer)
-            {
-                nint previous = self._currentSelectionOffer;
-                WaylandBindings.MarshalVoid(previous, 2, WaylandBindings.MarshalFlagDestroy);
-                self._offerMimes.Remove(previous);
+                nint offer = args[0].O;
+                if (offer != 0)
+                {
+                    self._offerMimes[offer] = [];
+                    WaylandBindings.ProxyAddDispatcher(offer, &DataOfferDispatcher, (void*)offer, (void*)GCHandle.ToIntPtr(self._selfHandle));
+                }
+
+                break;
             }
 
-            self._currentSelectionOffer = newOffer;
-            self._currentSelectionMime = newOffer != 0 ? self.GetPreferredMime(newOffer) : null;
+            case 1: // enter(serial, surface, x, y, id)
+            {
+                uint serial = args[0].U;
+                nint newOffer = args[4].O;
+                if (self._activeDndOffer != 0 && self._activeDndOffer != newOffer)
+                {
+                    self.ClearActiveDndOffer(destroyProxy: true);
+                }
+
+                self._activeDndOffer = newOffer;
+                self._activeDndSerial = serial;
+                self._activeDndAccepted = false;
+
+                if (newOffer != 0 && self.OfferAdvertisesMime(newOffer, MimeUriList))
+                {
+                    self.AcceptDndOffer(newOffer, serial);
+                }
+
+                break;
+            }
+
+            case 2: // leave()
+            {
+                self.ClearActiveDndOffer(destroyProxy: true);
+                break;
+            }
+
+            case 3: // motion(time, x, y)
+            {
+                if (self._activeDndOffer != 0
+                    && !self._activeDndAccepted
+                    && self.OfferAdvertisesMime(self._activeDndOffer, MimeUriList))
+                {
+                    self.AcceptDndOffer(self._activeDndOffer, self._activeDndSerial);
+                }
+
+                break;
+            }
+
+            case 4: // drop()
+            {
+                nint offer = self._activeDndOffer;
+                self._activeDndOffer = 0;
+                self._activeDndSerial = 0;
+                self._activeDndAccepted = false;
+
+                if (offer == 0)
+                {
+                    break;
+                }
+
+                byte[]? uriBytes = self.OfferAdvertisesMime(offer, MimeUriList)
+                    ? self.ReadOfferBytes(offer, MimeUriList, MaxUriListBytes)
+                    : null;
+
+                if (WaylandBindings.ProxyGetVersion(offer) >= 3u)
+                {
+                    WaylandBindings.MarshalVoid(offer, 3);
+                }
+
+                if (offer != self._currentSelectionOffer)
+                {
+                    WaylandBindings.MarshalVoid(offer, 2, WaylandBindings.MarshalFlagDestroy);
+                    self._offerMimes.Remove(offer);
+                }
+
+                List<string> paths = ParseUriList(uriBytes);
+                if (paths.Count > 0)
+                {
+                    self._onFilesDropped?.Invoke(paths);
+                }
+
+                break;
+            }
+
+            case 5: // selection(id)
+            {
+                nint newOffer = args[0].O;
+                if (self._currentSelectionOffer != 0
+                    && self._currentSelectionOffer != newOffer
+                    && self._currentSelectionOffer != self._activeDndOffer)
+                {
+                    nint previous = self._currentSelectionOffer;
+                    WaylandBindings.MarshalVoid(previous, 2, WaylandBindings.MarshalFlagDestroy);
+                    self._offerMimes.Remove(previous);
+                }
+
+                self._currentSelectionOffer = newOffer;
+                self._currentSelectionMime = newOffer != 0 ? self.GetPreferredMime(newOffer) : null;
+                break;
+            }
         }
 
         return 0;
@@ -380,6 +588,13 @@ internal sealed unsafe class WaylandClipboard : IDisposable
         if (offer == self._currentSelectionOffer)
         {
             self._currentSelectionMime = self.GetPreferredMime(offer);
+        }
+
+        if (offer == self._activeDndOffer
+            && !self._activeDndAccepted
+            && string.Equals(mime, MimeUriList, StringComparison.Ordinal))
+        {
+            self.AcceptDndOffer(offer, self._activeDndSerial);
         }
 
         return 0;

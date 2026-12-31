@@ -165,6 +165,9 @@ internal sealed class OffscreenWindowSurface : IWindowSurface
     public string? GetClipboardText()
         => _clipboardText;
 
+    public byte[]? GetClipboardPng()
+        => null;
+
     public void Dispose()
     {
         if (_disposed)

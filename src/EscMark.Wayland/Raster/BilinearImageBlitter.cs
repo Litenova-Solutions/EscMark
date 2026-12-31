@@ -73,6 +73,12 @@ internal sealed unsafe class BilinearImageBlitter
             return;
         }
 
+        if ((long)srcRect.Width > (long)dstRect.Width * 2 || (long)srcRect.Height > (long)dstRect.Height * 2)
+        {
+            AreaImageDownsampler.Blit(basePtr, stridePixels, image, srcRect, dstRect, validSrc, clippedDst);
+            return;
+        }
+
         int dstW = clippedDst.Width;
         int dstH = clippedDst.Height;
         int[] x0Off = ArrayPool<int>.Shared.Rent(dstW);
@@ -303,18 +309,61 @@ internal sealed unsafe class BilinearImageBlitter
                 int w01 = invWx * wy;
                 int w11 = wx * wy;
 
-                int sr = (((int)(p00 & 0xFFu) * w00) + ((int)(p10 & 0xFFu) * w10) + ((int)(p01 & 0xFFu) * w01) + ((int)(p11 & 0xFFu) * w11) + 32768) >> 16;
-                int sg = (((int)((p00 >> 8) & 0xFFu) * w00) + ((int)((p10 >> 8) & 0xFFu) * w10) + ((int)((p01 >> 8) & 0xFFu) * w01) + ((int)((p11 >> 8) & 0xFFu) * w11) + 32768) >> 16;
-                int sb = (((int)((p00 >> 16) & 0xFFu) * w00) + ((int)((p10 >> 16) & 0xFFu) * w10) + ((int)((p01 >> 16) & 0xFFu) * w01) + ((int)((p11 >> 16) & 0xFFu) * w11) + 32768) >> 16;
-
                 if (((p00 & p10 & p01 & p11) & 0xFF000000u) == 0xFF000000u)
                 {
+                    int sr = (((int)(p00 & 0xFFu) * w00) + ((int)(p10 & 0xFFu) * w10) + ((int)(p01 & 0xFFu) * w01) + ((int)(p11 & 0xFFu) * w11) + 32768) >> 16;
+                    int sg = (((int)((p00 >> 8) & 0xFFu) * w00) + ((int)((p10 >> 8) & 0xFFu) * w10) + ((int)((p01 >> 8) & 0xFFu) * w01) + ((int)((p11 >> 8) & 0xFFu) * w11) + 32768) >> 16;
+                    int sb = (((int)((p00 >> 16) & 0xFFu) * w00) + ((int)((p10 >> 16) & 0xFFu) * w10) + ((int)((p01 >> 16) & 0xFFu) * w01) + ((int)((p11 >> 16) & 0xFFu) * w11) + 32768) >> 16;
                     dstRow[col] = (uint)sb | ((uint)sg << 8) | ((uint)sr << 16) | 0xFF000000u;
                 }
                 else
                 {
-                    int sa = (((int)(p00 >> 24) * w00) + ((int)(p10 >> 24) * w10) + ((int)(p01 >> 24) * w01) + ((int)(p11 >> 24) * w11) + 32768) >> 16;
-                    SimdBlender.BlendPixel(dstRow + col, sr, sg, sb, sa);
+                    int a00 = (int)(p00 >> 24);
+                    int a10 = (int)(p10 >> 24);
+                    int a01 = (int)(p01 >> 24);
+                    int a11 = (int)(p11 >> 24);
+
+                    int pr00 = SimdBlender.Mul255((int)(p00 & 0xFFu), a00);
+                    int pr10 = SimdBlender.Mul255((int)(p10 & 0xFFu), a10);
+                    int pr01 = SimdBlender.Mul255((int)(p01 & 0xFFu), a01);
+                    int pr11 = SimdBlender.Mul255((int)(p11 & 0xFFu), a11);
+
+                    int pg00 = SimdBlender.Mul255((int)((p00 >> 8) & 0xFFu), a00);
+                    int pg10 = SimdBlender.Mul255((int)((p10 >> 8) & 0xFFu), a10);
+                    int pg01 = SimdBlender.Mul255((int)((p01 >> 8) & 0xFFu), a01);
+                    int pg11 = SimdBlender.Mul255((int)((p11 >> 8) & 0xFFu), a11);
+
+                    int pb00 = SimdBlender.Mul255((int)((p00 >> 16) & 0xFFu), a00);
+                    int pb10 = SimdBlender.Mul255((int)((p10 >> 16) & 0xFFu), a10);
+                    int pb01 = SimdBlender.Mul255((int)((p01 >> 16) & 0xFFu), a01);
+                    int pb11 = SimdBlender.Mul255((int)((p11 >> 16) & 0xFFu), a11);
+
+                    int pr = ((pr00 * w00) + (pr10 * w10) + (pr01 * w01) + (pr11 * w11) + 32768) >> 16;
+                    int pg = ((pg00 * w00) + (pg10 * w10) + (pg01 * w01) + (pg11 * w11) + 32768) >> 16;
+                    int pb = ((pb00 * w00) + (pb10 * w10) + (pb01 * w01) + (pb11 * w11) + 32768) >> 16;
+                    int pa = ((a00 * w00) + (a10 * w10) + (a01 * w01) + (a11 * w11) + 32768) >> 16;
+
+                    if (pa <= 0)
+                    {
+                        continue;
+                    }
+
+                    if (pa >= 255)
+                    {
+                        dstRow[col] = (uint)Math.Clamp(pb, 0, 255)
+                            | ((uint)Math.Clamp(pg, 0, 255) << 8)
+                            | ((uint)Math.Clamp(pr, 0, 255) << 16)
+                            | 0xFF000000u;
+                    }
+                    else
+                    {
+                        uint d = dstRow[col];
+                        int invA = 255 - pa;
+                        int ob = Math.Min(255, pb + SimdBlender.Div255((int)(d & 0xFFu) * invA));
+                        int og = Math.Min(255, pg + SimdBlender.Div255((int)((d >> 8) & 0xFFu) * invA));
+                        int orr = Math.Min(255, pr + SimdBlender.Div255((int)((d >> 16) & 0xFFu) * invA));
+                        dstRow[col] = (uint)ob | ((uint)og << 8) | ((uint)orr << 16) | 0xFF000000u;
+                    }
                 }
             }
         }

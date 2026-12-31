@@ -38,9 +38,15 @@ internal sealed unsafe class PosixPipeTransfer
 
     public string ReadUtf8Text(int readFd, int maxBytes, int budgetMs)
     {
+        byte[]? bytes = ReadBytes(readFd, maxBytes, budgetMs);
+        return bytes is null ? string.Empty : Encoding.UTF8.GetString(bytes);
+    }
+
+    public byte[]? ReadBytes(int readFd, int maxBytes, int timeoutMs)
+    {
         using MemoryStream stream = new();
         byte[] buffer = new byte[4096];
-        long deadline = Environment.TickCount64 + budgetMs;
+        long deadline = Environment.TickCount64 + timeoutMs;
         LibcBindings.PollFd* pollFd = stackalloc LibcBindings.PollFd[1];
 
         while (stream.Length < maxBytes)
@@ -99,7 +105,7 @@ internal sealed unsafe class PosixPipeTransfer
             break;
         }
 
-        return Encoding.UTF8.GetString(stream.ToArray());
+        return stream.Length == 0 ? null : stream.ToArray();
     }
 
     public void WriteBytes(int fd, byte[]? bytes)
