@@ -34,7 +34,7 @@ internal sealed class CliOptionsParser
     {
         ArgumentNullException.ThrowIfNull(args);
 
-        string targetPath = Environment.CurrentDirectory;
+        string? targetPath = null;
         long maxFileSizeBytes = WorkbenchMetrics.DefaultMaxFileSizeBytes;
         string? themeArg = null;
         UiStyle? styleArg = null;
@@ -55,6 +55,8 @@ internal sealed class CliOptionsParser
         bool benchmarkFirstFrame = false;
         string? backend = null;
         bool? loadRemoteImages = null;
+        string? exportHtmlPath = null;
+        string? exportPdfPath = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -275,6 +277,24 @@ internal sealed class CliOptionsParser
                     loadRemoteImages = false;
                     break;
 
+                case "--export-html":
+                    if (!TryReadValue(args, ref i, arg, out exportHtmlPath, out errorMessage))
+                    {
+                        options = null;
+                        return false;
+                    }
+
+                    break;
+
+                case "--export-pdf":
+                    if (!TryReadValue(args, ref i, arg, out exportPdfPath, out errorMessage))
+                    {
+                        options = null;
+                        return false;
+                    }
+
+                    break;
+
                 default:
                     if (arg.StartsWith('-'))
                     {
@@ -312,6 +332,8 @@ internal sealed class CliOptionsParser
             BenchmarkFirstFrame = benchmarkFirstFrame,
             Backend = backend,
             LoadRemoteImages = loadRemoteImages,
+            ExportHtmlPath = exportHtmlPath,
+            ExportPdfPath = exportPdfPath,
         };
         errorMessage = null;
         return true;
@@ -325,17 +347,20 @@ internal sealed class CliOptionsParser
         output.WriteLine("Usage: escmark [path] [options]");
         output.WriteLine();
         output.WriteLine("Options:");
-        output.WriteLine("  --style <flat|classic|islands>  UI style (default: saved setting or flat)");
-        output.WriteLine("  --view <mode>                   Startup layout: preview, split-h, split-v, or editor");
-        output.WriteLine($"  --max-file-size <bytes>         Maximum markdown file size in bytes (default: {WorkbenchMetrics.DefaultMaxFileSizeBytes})");
-        output.WriteLine("  --theme <name|path>             Built-in palette (rider, rider-light, terminal, terminal-light), Konsole .colorscheme, or WT .json");
-        output.WriteLine("  --font <family>                 Monospace font family resolved via fontconfig");
-        output.WriteLine($"  --font-size <pt>                Base font size in points ({WorkbenchMetrics.MinFontSizePoints}..{WorkbenchMetrics.MaxFontSizePoints})");
-        output.WriteLine("  --backend <mode>                Display backend: auto, wayland, sdl2, or offscreen");
-        output.WriteLine("  --remote-images                 Enable remote HTTP/HTTPS image loading");
-        output.WriteLine("  --no-remote-images              Disable remote HTTP/HTTPS image loading");
-        output.WriteLine("  -v, --version                   Show application version");
-        output.WriteLine("  -h, --help                      Show this help text");
+        output.WriteLine("  --style <flat|classic|islands|shadcn>  UI style (default: saved setting or flat)");
+        output.WriteLine("  --view <mode>                          Startup layout: preview, split-h, split-v, or editor");
+        output.WriteLine($"  --max-file-size <bytes>                Maximum markdown file size in bytes (default: {WorkbenchMetrics.DefaultMaxFileSizeBytes})");
+        output.WriteLine("  --theme <name|path>                    Built-in palette (rider, rider-light, terminal, terminal-light, shadcn, shadcn-light), Konsole .colorscheme, or WT .json");
+        output.WriteLine("  --font <family>                        Monospace font family resolved via fontconfig");
+        output.WriteLine($"  --font-size <pt>                       Base font size in points ({WorkbenchMetrics.MinFontSizePoints}..{WorkbenchMetrics.MaxFontSizePoints})");
+        output.WriteLine("  --backend <mode>                       Display backend: auto, wayland, sdl2, or offscreen");
+        output.WriteLine("  --remote-images                        Enable remote HTTP/HTTPS image loading");
+        output.WriteLine("  --no-remote-images                     Disable remote HTTP/HTTPS image loading");
+        output.WriteLine("  --dump-frame <path>                    Render one frame to a PPM image and exit");
+        output.WriteLine("  --export-html <path>                   Export the target document to standalone HTML5 and exit");
+        output.WriteLine("  --export-pdf <path>                    Export the target document to vector PDF and exit");
+        output.WriteLine("  -v, --version                          Show application version");
+        output.WriteLine("  -h, --help                             Show this help text");
     }
 
     private static bool TryReadValue(

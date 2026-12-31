@@ -14,8 +14,8 @@ internal sealed class CliOptions
     /// <summary>Gets a value indicating whether to print the application version and exit.</summary>
     public bool ShowVersion { get; init; }
 
-    /// <summary>Gets the initial file or workspace directory path.</summary>
-    public required string TargetPath { get; init; }
+    /// <summary>Gets the optional initial file or workspace directory path.</summary>
+    public string? TargetPath { get; init; }
 
     /// <summary>Gets the maximum allowed markdown file size in bytes.</summary>
     public required long MaxFileSizeBytes { get; init; }
@@ -76,4 +76,10 @@ internal sealed class CliOptions
 
     /// <summary>Gets the optional override enabling or disabling remote HTTP/HTTPS image loading.</summary>
     public bool? LoadRemoteImages { get; init; }
+
+    /// <summary>Gets the optional output path for headless standalone HTML5 export.</summary>
+    public string? ExportHtmlPath { get; init; }
+
+    /// <summary>Gets the optional output path for headless vector PDF export.</summary>
+    public string? ExportPdfPath { get; init; }
 }

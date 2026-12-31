@@ -40,12 +40,12 @@ internal sealed class TopMenuBarPainter
             if (isOpen || isHovered)
             {
                 RgbaColor bg = isOpen
-                    ? ctx.Palette[ColorSlot.SelectionBackground]
+                    ? ctx.Palette[ctx.Style.AccentSlots.MenuHighlightBackground]
                     : ctx.Palette[ColorSlot.Surface];
                 FillChromeBox(ctx, bounds, bg);
             }
 
-            ColorSlot textSlot = isOpen ? ColorSlot.SelectionForeground : ColorSlot.ForegroundPrimary;
+            ColorSlot textSlot = isOpen ? ctx.Style.AccentSlots.MenuHighlightForeground : ColorSlot.ForegroundPrimary;
             TextStyleFlags flags = isOpen ? TextStyleFlags.Bold : TextStyleFlags.None;
             float textY = bounds.Y + ((bounds.Height - cellH) * 0.5f);
             ctx.Batch.DrawTextRun(header.Group.Title, bounds.X + cellW, textY, new TextStyle(textSlot, Flags: flags), ctx.Palette);

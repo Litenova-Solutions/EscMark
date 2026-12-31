@@ -78,23 +78,24 @@ internal sealed class PopupMenuPainter
             if (isHighlighted)
             {
                 var highlightRect = new PaneRect(row.X + 3, row.Y, Math.Max(1, row.Width - 6), row.Height);
+                RgbaColor highlightBg = ctx.Palette[ctx.Style.AccentSlots.MenuHighlightBackground];
                 if (ctx.Style.HasRoundedButtons)
                 {
-                    ctx.Batch.AddRoundedRect(highlightRect.X, highlightRect.Y, highlightRect.Width, highlightRect.Height, CornerRadiusKind.Pill, ctx.Palette[ColorSlot.SelectionBackground]);
+                    ctx.Batch.AddRoundedRect(highlightRect.X, highlightRect.Y, highlightRect.Width, highlightRect.Height, CornerRadiusKind.Pill, highlightBg);
                 }
                 else
                 {
-                    ctx.Batch.AddRect(highlightRect, ctx.Palette[ColorSlot.SelectionBackground]);
+                    ctx.Batch.AddRect(highlightRect, highlightBg);
                 }
             }
 
             float textY = row.Y + ((row.Height - cellH) * 0.5f);
-            ColorSlot labelSlot = isHighlighted ? ColorSlot.SelectionForeground : ColorSlot.ForegroundPrimary;
-            ColorSlot rightSlot = isHighlighted ? ColorSlot.SelectionForeground : ColorSlot.ForegroundMuted;
+            ColorSlot labelSlot = isHighlighted ? ctx.Style.AccentSlots.MenuHighlightForeground : ColorSlot.ForegroundPrimary;
+            ColorSlot rightSlot = isHighlighted ? ctx.Style.AccentSlots.MenuHighlightForeground : ColorSlot.ForegroundMuted;
 
             if (item.IsChecked)
             {
-                ColorSlot checkSlot = isHighlighted ? ColorSlot.SelectionForeground : ColorSlot.AccentBlue;
+                ColorSlot checkSlot = isHighlighted ? ctx.Style.AccentSlots.MenuHighlightForeground : ctx.Style.AccentSlots.MenuCheck;
                 ctx.Batch.DrawTextRun("*", row.X + cellW, textY, new TextStyle(checkSlot, Flags: TextStyleFlags.Bold), ctx.Palette);
             }
 

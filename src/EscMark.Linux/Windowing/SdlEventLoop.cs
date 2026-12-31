@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using EscMark.Linux.Abstractions;
 using EscMark.Linux.Interop;
@@ -210,6 +211,10 @@ internal sealed unsafe class SdlEventLoop
             case SdlBindings.EventMouseWheel:
                 HandleMouseWheel(in ev);
                 break;
+
+            case 0x1000u:
+                HandleDropFile(in ev);
+                break;
         }
     }
 
@@ -302,10 +307,32 @@ internal sealed unsafe class SdlEventLoop
         }
     }
 
+    private void HandleDropFile(in SdlBindings.SdlEvent ev)
+    {
+        nint filePtr = Unsafe.ReadUnaligned<nint>(ref Unsafe.Add(ref Unsafe.As<SdlBindings.SdlEvent, byte>(ref Unsafe.AsRef(in ev)), 8));
+        if (filePtr == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            string? path = Marshal.PtrToStringUTF8(filePtr);
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                _workbench.Dispatch(new InputEvent.FilesDropped { Paths = [path] });
+            }
+        }
+        finally
+        {
+            SdlBindings.Free(filePtr);
+        }
+    }
+
     private bool AcceptsTextInput()
     {
-        return _workbench.Dialogs.Overlay is ActiveOverlay.FileFinder or ActiveOverlay.LinkPicker or ActiveOverlay.FileAction
-            || (_workbench.FindBar.IsOpen && _workbench.FindBar.IsInputFocused)
+        return _workbench.Dialogs.Overlay is ActiveOverlay.FileFinder or ActiveOverlay.LinkPicker or ActiveOverlay.FileAction or ActiveOverlay.WorkspaceSearch
+            || (_workbench.FindBar.IsOpen && (_workbench.FindBar.IsInputFocused || _workbench.FindBar.IsReplaceFocused))
             || _workbench.Chrome.Mode is SessionMode.EditInsert or SessionMode.Command or SessionMode.Search;
     }
 

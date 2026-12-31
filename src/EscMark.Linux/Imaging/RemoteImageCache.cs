@@ -1,12 +1,13 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
+using EscMark.Linux.Imaging.Remote;
 using EscMark.Workbench.Abstractions.Platform;
 
 namespace EscMark.Linux.Imaging;
 
 /// <summary>
-/// Disk-backed asynchronous remote HTTP/HTTPS image cache backed by <see cref="NativeCurlClient"/> and bounded LRU pruning.
+/// Disk-backed asynchronous remote HTTP/HTTPS and <c>data:image/...</c> image cache backed by <see cref="NativeCurlClient"/> and bounded LRU pruning.
 /// </summary>
 internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
 {
@@ -14,14 +15,16 @@ internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
     private const long MaxDiskCacheBytes = 128L * 1024 * 1024;
     private const long PruneTargetDiskBytes = 96L * 1024 * 1024;
     private const long FailureBackoffMs = 60_000;
-    private const int MaxQueuedFetches = 128;
+    private const int MaxQueuedFetches = 512;
 
     private readonly SimdImageDecoder _decoder;
+    private readonly IDiagnosticSink? _diagnosticSink;
     private readonly string _cacheDirectory;
     private readonly int _timeoutMs;
     private readonly Lock _stateLock = new();
     private readonly Dictionary<string, string> _readyPaths = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _failedUntilMs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _failedReasons = new(StringComparer.Ordinal);
     private readonly HashSet<string> _inFlight = new(StringComparer.Ordinal);
     private readonly Channel<string> _queue;
     private readonly ManualResetEventSlim _completionSignal = new(initialState: false);
@@ -31,10 +34,15 @@ internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
     private int _hasPendingUpdate;
     private bool _disposed;
 
-    public RemoteImageCache(SimdImageDecoder decoder, string? cacheDirectory = null, int timeoutMs = 8000)
+    public RemoteImageCache(
+        SimdImageDecoder decoder,
+        string? cacheDirectory = null,
+        int timeoutMs = 8000,
+        IDiagnosticSink? diagnosticSink = null)
     {
         ArgumentNullException.ThrowIfNull(decoder);
         _decoder = decoder;
+        _diagnosticSink = diagnosticSink;
         _cacheDirectory = string.IsNullOrWhiteSpace(cacheDirectory) ? ResolveDefaultCacheDirectory() : cacheDirectory;
         _timeoutMs = Math.Clamp(timeoutMs, 1000, 30_000);
         _queue = Channel.CreateBounded<string>(new BoundedChannelOptions(MaxQueuedFetches)
@@ -71,11 +79,16 @@ internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
         }
 
         string normalized = url.Trim();
+        if (DataUriImageDecoder.IsDataImageUri(normalized))
+        {
+            return ResolveDataUri(normalized);
+        }
+
         if (!Uri.TryCreate(normalized, UriKind.Absolute, out Uri? uri)
             || (!uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
                 && !uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
         {
-            return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null);
+            return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null, "Unsupported URL scheme");
         }
 
         long nowMs = Environment.TickCount64;
@@ -108,16 +121,21 @@ internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
             {
                 if (nowMs < retryAfterMs)
                 {
-                    return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null);
+                    _failedReasons.TryGetValue(normalized, out string? reason);
+                    return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null, reason);
                 }
 
                 _failedUntilMs.Remove(normalized);
+                _failedReasons.Remove(normalized);
             }
 
             if (!NativeCurlClient.IsAvailable)
             {
+                const string reason = "libcurl unavailable";
                 _failedUntilMs[normalized] = nowMs + FailureBackoffMs;
-                return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null);
+                _failedReasons[normalized] = reason;
+                _diagnosticSink?.ReportWarning("RemoteImageCache", $"Cannot fetch '{normalized}': {reason}");
+                return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null, reason);
             }
 
             if (!_inFlight.Add(normalized))
@@ -129,12 +147,16 @@ internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
         EnsureWorkersStarted();
         if (!_queue.Writer.TryWrite(normalized))
         {
+            const string reason = "Fetch queue full";
             lock (_stateLock)
             {
                 _inFlight.Remove(normalized);
+                _failedUntilMs[normalized] = nowMs + FailureBackoffMs;
+                _failedReasons[normalized] = reason;
             }
 
-            return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null);
+            _diagnosticSink?.ReportWarning("RemoteImageCache", $"Skipped '{normalized}': {reason}");
+            return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null, reason);
         }
 
         return new RemoteImageResolution(RemoteImageFetchStatus.Loading, null);
@@ -145,6 +167,7 @@ internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
         lock (_stateLock)
         {
             _failedUntilMs.Clear();
+            _failedReasons.Clear();
         }
     }
 
@@ -203,6 +226,85 @@ internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
         _disposeCts.Dispose();
     }
 
+    private RemoteImageResolution ResolveDataUri(string dataUri)
+    {
+        string cachePath = ComputeCacheFilePath(dataUri);
+        long nowMs = Environment.TickCount64;
+
+        lock (_stateLock)
+        {
+            if (_readyPaths.TryGetValue(dataUri, out string? existing))
+            {
+                if (File.Exists(existing))
+                {
+                    return new RemoteImageResolution(RemoteImageFetchStatus.Ready, existing);
+                }
+
+                _readyPaths.Remove(dataUri);
+            }
+
+            if (TryVerifyExistingCacheFile(cachePath))
+            {
+                _readyPaths[dataUri] = cachePath;
+                return new RemoteImageResolution(RemoteImageFetchStatus.Ready, cachePath);
+            }
+
+            if (_failedUntilMs.TryGetValue(dataUri, out long retryAfterMs))
+            {
+                if (nowMs < retryAfterMs)
+                {
+                    _failedReasons.TryGetValue(dataUri, out string? reason);
+                    return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null, reason);
+                }
+
+                _failedUntilMs.Remove(dataUri);
+                _failedReasons.Remove(dataUri);
+            }
+        }
+
+        if (!DataUriImageDecoder.TryDecode(dataUri, MaxDownloadBytes, out byte[]? bytes, out string? decodeError) || bytes is null)
+        {
+            string reason = decodeError ?? "Invalid data URI";
+            RecordDataUriFailure(dataUri, nowMs, reason);
+            return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null, reason);
+        }
+
+        if (!_decoder.CanDecodeBytes(bytes))
+        {
+            const string reason = "Unsupported image format";
+            RecordDataUriFailure(dataUri, nowMs, reason);
+            return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null, reason);
+        }
+
+        string? savedPath = WriteBytesToCache(dataUri, bytes, out string? ioError);
+        if (savedPath is null)
+        {
+            string reason = ioError ?? "Cache write failed";
+            RecordDataUriFailure(dataUri, nowMs, reason);
+            return new RemoteImageResolution(RemoteImageFetchStatus.Failed, null, reason);
+        }
+
+        lock (_stateLock)
+        {
+            _failedUntilMs.Remove(dataUri);
+            _failedReasons.Remove(dataUri);
+            _readyPaths[dataUri] = savedPath;
+        }
+
+        return new RemoteImageResolution(RemoteImageFetchStatus.Ready, savedPath);
+    }
+
+    private void RecordDataUriFailure(string key, long nowMs, string reason)
+    {
+        lock (_stateLock)
+        {
+            _failedUntilMs[key] = nowMs + FailureBackoffMs;
+            _failedReasons[key] = reason;
+        }
+
+        _diagnosticSink?.ReportWarning("RemoteImageCache", $"Failed to decode data URI: {reason}");
+    }
+
     private void EnsureWorkersStarted()
     {
         if (Volatile.Read(ref _workers) is not null)
@@ -240,7 +342,7 @@ internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
                     break;
                 }
 
-                string? savedPath = FetchAndCache(url, token);
+                string? savedPath = FetchAndCache(url, token, out string? failureReason);
                 long nowMs = Environment.TickCount64;
 
                 lock (_stateLock)
@@ -249,12 +351,20 @@ internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
                     if (savedPath is not null)
                     {
                         _failedUntilMs.Remove(url);
+                        _failedReasons.Remove(url);
                         _readyPaths[url] = savedPath;
                     }
                     else
                     {
+                        string reason = failureReason ?? "Download failed";
                         _failedUntilMs[url] = nowMs + FailureBackoffMs;
+                        _failedReasons[url] = reason;
                     }
+                }
+
+                if (savedPath is null)
+                {
+                    _diagnosticSink?.ReportWarning("RemoteImageCache", $"Failed to fetch '{url}': {failureReason ?? "Download failed"}");
                 }
 
                 Interlocked.Exchange(ref _hasPendingUpdate, 1);
@@ -270,15 +380,27 @@ internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
         }
     }
 
-    private string? FetchAndCache(string url, CancellationToken token)
+    private string? FetchAndCache(string url, CancellationToken token, out string? failureReason)
     {
-        byte[]? bytes = NativeCurlClient.TryDownloadBytes(url, MaxDownloadBytes, _timeoutMs, token);
-        if (bytes is null || bytes.Length == 0 || !_decoder.CanDecodeBytes(bytes))
+        CurlDownloadResult download = NativeCurlClient.Download(url, MaxDownloadBytes, _timeoutMs, token);
+        if (!download.IsSuccess || download.Bytes is null)
         {
+            failureReason = download.ErrorDetail ?? "Download failed";
             return null;
         }
 
-        string targetPath = ComputeCacheFilePath(url);
+        if (!_decoder.CanDecodeBytes(download.Bytes))
+        {
+            failureReason = "Unsupported image format";
+            return null;
+        }
+
+        return WriteBytesToCache(url, download.Bytes, out failureReason);
+    }
+
+    private string? WriteBytesToCache(string cacheKey, byte[] bytes, out string? failureReason)
+    {
+        string targetPath = ComputeCacheFilePath(cacheKey);
         string tempPath = $"{targetPath}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.tmp";
 
         try
@@ -287,11 +409,13 @@ internal sealed class RemoteImageCache : IRemoteImageStore, IDisposable
             File.WriteAllBytes(tempPath, bytes);
             File.Move(tempPath, targetPath, overwrite: true);
             PruneDiskCacheIfNeeded();
+            failureReason = null;
             return targetPath;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             TryDeleteQuietly(tempPath);
+            failureReason = "Cache write failed";
             return null;
         }
     }

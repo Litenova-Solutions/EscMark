@@ -1,5 +1,6 @@
 using EscMark.Linux.Graphics;
 using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Markdown.Abstractions.Tables;
 using EscMark.Workbench.Abstractions.Views.Chrome;
@@ -85,6 +86,25 @@ internal sealed class HoverTooltipPainter
             return true;
         }
 
+        if (hover.TabCloseIndex is { } closeIdx
+            && closeIdx >= 0
+            && closeIdx < ctx.Document.Tabs.Count
+            && ctx.Document.Tabs[closeIdx].CloseButtonBounds is { IsVisible: true } closeBounds)
+        {
+            text = "Close tab (Ctrl+W)";
+            anchor = closeBounds;
+            placeBelow = true;
+            return true;
+        }
+
+        if (hover.NewTabButton && ctx.Document.NewTabButtonBounds is { IsVisible: true } newTabBounds)
+        {
+            text = "New untitled document (Ctrl+N)";
+            anchor = newTabBounds;
+            placeBelow = true;
+            return true;
+        }
+
         if (TryResolveInlineTooltip(ctx, hover, out text, out anchor))
         {
             placeBelow = false;
@@ -97,6 +117,8 @@ internal sealed class HoverTooltipPainter
             (string? tip, PaneRect target) = findControl switch
             {
                 FindBarControl.CaseToggle => ("Match Case", fb.CaseButton),
+                FindBarControl.Regex => ("Regular expression (Alt+R)", fb.RegexButton),
+                FindBarControl.ReplaceToggle => ("Toggle Replace (Ctrl+H)", fb.ReplaceToggleButton),
                 FindBarControl.Previous => ("Previous Match (Shift+Enter)", fb.PrevButton),
                 FindBarControl.Next => ("Next Match (Enter)", fb.NextButton),
                 FindBarControl.Close => ("Close (Esc)", fb.CloseButton),
@@ -163,6 +185,46 @@ internal sealed class HoverTooltipPainter
                 anchor = fmtRect;
                 return true;
             }
+        }
+
+        if (hover.DetailsSummaryId is { } detailsId)
+        {
+            IReadOnlyList<DetailsRegion> sections = ctx.Document.Layout.DetailsSections;
+            for (int i = 0; i < sections.Count; i++)
+            {
+                DetailsRegion section = sections[i];
+                if (section.Id == detailsId)
+                {
+                    PaneRect previewRect = ctx.Layout.PreviewRect;
+                    int y = previewRect.Y + ctx.Layout.DocumentHeaderHeightPx + (int)((section.SummaryLineIndex * ctx.CellHeightPx) - ctx.Preview.ScrollOffsetPx);
+                    text = "Toggle section";
+                    anchor = new PaneRect(previewRect.X + 16, y, Math.Max(40, previewRect.Width - 32), ctx.CellHeightPx);
+                    return true;
+                }
+            }
+        }
+
+        if (hover.DiagramToggleId is { } diagramId
+            && ctx.Document.Layout.FindDiagram(diagramId) is { } diagram)
+        {
+            PaneRect previewRect = ctx.Layout.PreviewRect;
+            int y = previewRect.Y + ctx.Layout.DocumentHeaderHeightPx + (int)((diagram.VisualLineIndex * ctx.CellHeightPx) - ctx.Preview.ScrollOffsetPx);
+            text = "Toggle diagram / source";
+            anchor = new PaneRect(previewRect.Right - 110, y, 96, ctx.CellHeightPx);
+            return true;
+        }
+
+        if (hover.TaskCheckboxIndex is { } checkboxIdx
+            && checkboxIdx >= 0
+            && checkboxIdx < ctx.Document.Layout.TaskCheckboxes.Count)
+        {
+            TaskCheckboxRegion checkbox = ctx.Document.Layout.TaskCheckboxes[checkboxIdx];
+            PaneRect previewRect = ctx.Layout.PreviewRect;
+            int x = previewRect.X + 16 + (checkbox.StartColumn * ctx.CellWidthPx);
+            int y = previewRect.Y + ctx.Layout.DocumentHeaderHeightPx + (int)((checkbox.VisualLineIndex * ctx.CellHeightPx) - ctx.Preview.ScrollOffsetPx);
+            text = "Toggle task checkbox";
+            anchor = new PaneRect(x, y, Math.Max(ctx.CellWidthPx * 3, 24), ctx.CellHeightPx);
+            return true;
         }
 
         text = string.Empty;

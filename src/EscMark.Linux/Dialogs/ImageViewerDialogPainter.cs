@@ -113,7 +113,11 @@ internal sealed class ImageViewerDialogPainter : IModalPainter
     {
         using (ClipScope.Enter(ctx, layout.CanvasRect))
         {
-            ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(ctx.RenderTarget, viewer.LocalPath);
+            RgbaColor bg = ctx.Palette[ColorSlot.Background];
+            bool isDarkTheme = ((bg.Red * 299) + (bg.Green * 587) + (bg.Blue * 114)) < 128_000;
+            int targetW = Math.Clamp(layout.ImageRect.Width, 1, 2048);
+            int targetH = Math.Clamp(layout.ImageRect.Height, 1, 2048);
+            ImageTextureLookup lookup = _textureCache.GetOrRequestTexture(ctx.RenderTarget, viewer.LocalPath, targetW, targetH, isDarkTheme);
             if (lookup.Status == ImageTextureStatus.Ready && lookup.Texture != nint.Zero)
             {
                 PaneRect imgRect = layout.ImageRect;

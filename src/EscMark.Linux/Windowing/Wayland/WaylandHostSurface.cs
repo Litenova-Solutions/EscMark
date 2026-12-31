@@ -1,13 +1,17 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using EscMark.Diagrams.Abstractions;
 using EscMark.Linux.Abstractions;
 using EscMark.Linux.Abstractions.Rendering;
+using EscMark.Linux.Export;
 using EscMark.Linux.Imaging;
 using EscMark.Linux.Interop;
+using EscMark.Linux.Platform;
 using EscMark.Linux.Rendering;
 using EscMark.Linux.Typography;
 using EscMark.Workbench.Abstractions;
 using EscMark.Workbench.Abstractions.Input;
+using EscMark.Workbench.Abstractions.Platform;
 using EscMark.Workbench.Abstractions.Settings;
 using EscMark.Workbench.Abstractions.Theming;
 using EscMark.Wayland.Abstractions.Surface;
@@ -29,11 +33,17 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
     private readonly ImageTextureCache _imageTextureCache;
     private readonly RemoteImageCache _remoteImageCache;
     private readonly WaylandKeyMapper _keyMapper;
+    private readonly IDiagramRenderer _diagramRenderer;
+    private readonly IDiagnosticSink? _diagnosticSink;
+    private readonly NativeFileDialogHost _fileDialogs;
+    private readonly HtmlDocumentExporter _htmlExporter;
+    private readonly CairoPdfExporter _pdfExporter;
     private readonly string _fontFamily;
     private readonly int _defaultFontSizePoints;
     private readonly bool _persistOnChanges;
     private readonly bool _isOffscreen;
 
+    private int _pendingSystemTheme = -1;
     private FontSet? _fonts;
     private GlyphAtlas? _atlas;
     private int _fontSizePoints;
@@ -55,7 +65,9 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
         int fontSizePoints,
         bool isOffscreen,
         bool persistOnChanges = true,
-        Task<PrebakedAtlas>? prebakedAtlasTask = null)
+        Task<PrebakedAtlas>? prebakedAtlasTask = null,
+        IDiagramRenderer? diagramRenderer = null,
+        IDiagnosticSink? diagnosticSink = null)
     {
         ArgumentNullException.ThrowIfNull(windowSurface);
         ArgumentNullException.ThrowIfNull(resolveWorkbench);
@@ -72,6 +84,11 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
         _imageTextureCache = imageTextureCache;
         _remoteImageCache = remoteImageCache;
         _keyMapper = keyMapper;
+        _diagramRenderer = diagramRenderer ?? Diagrams.DiagramRendererFactory.CreateDefault();
+        _diagnosticSink = diagnosticSink;
+        _fileDialogs = new NativeFileDialogHost(_windowSurface.Wake, _diagnosticSink);
+        _htmlExporter = new HtmlDocumentExporter(_diagnosticSink);
+        _pdfExporter = new CairoPdfExporter(_diagnosticSink);
         _fontFamily = fontFamily;
         _defaultFontSizePoints = WorkbenchMetrics.ClampFontSizePoints(fontSizePoints);
         _fontSizePoints = _defaultFontSizePoints;
@@ -103,7 +120,12 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
     /// <summary>Whether <see cref="RequestClose"/> has been triggered.</summary>
     public bool CloseRequested => _closeRequested;
 
-    /// <summary>Uploads any completed background image decodes and applies completed remote fetches on the main thread.</summary>
+    /// <summary>Thread-safe notification queued when the OS light or dark theme preference changes.</summary>
+    /// <param name="isDark">Whether the OS prefers a dark appearance.</param>
+    public void NotifySystemThemeChanged(bool isDark)
+        => Interlocked.Exchange(ref _pendingSystemTheme, isDark ? 1 : 0);
+
+    /// <summary>Uploads any completed background image decodes and drains completed host events on the main thread.</summary>
     public bool DrainDecodedImages()
     {
         if (_disposed)
@@ -112,6 +134,18 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
         }
 
         bool changed = false;
+        int pendingTheme = Interlocked.Exchange(ref _pendingSystemTheme, -1);
+        if (pendingTheme >= 0)
+        {
+            _workbench.Dispatch(new InputEvent.SystemThemeChanged { IsDark = pendingTheme == 1 });
+            changed = true;
+        }
+
+        if (_fileDialogs.DrainEvents(_workbench))
+        {
+            changed = true;
+        }
+
         if (_remoteImageCache.ConsumeCompletedUpdates())
         {
             _workbench.Dispatch(new InputEvent.RemoteImagesUpdated());
@@ -216,6 +250,7 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
             Heading1CellWidthPx = _fonts.GetHeadingMetrics(1).CellWidthPx,
             Heading2CellWidthPx = _fonts.GetHeadingMetrics(2).CellWidthPx,
             Heading3CellWidthPx = _fonts.GetHeadingMetrics(3).CellWidthPx,
+            DpiScale = _dpiScale,
         });
     }
 
@@ -301,6 +336,57 @@ internal sealed class WaylandHostSurface : IWindowHost, IWindowHitTestClassifier
 
     /// <inheritdoc />
     public void DispatchPaste(string text) => _workbench.Dispatch(new InputEvent.PasteText { Text = text });
+
+    /// <inheritdoc />
+    public byte[]? GetClipboardPng() => _windowSurface.GetClipboardPng();
+
+    /// <inheritdoc />
+    public void DispatchImagePaste(byte[] pngBytes) => _workbench.Dispatch(new InputEvent.ImagePasted { PngBytes = pngBytes });
+
+    /// <inheritdoc />
+    public void RequestOpenFileDialog(string? initialDir) => _fileDialogs.RequestOpenFile(initialDir);
+
+    /// <inheritdoc />
+    public void RequestOpenFolderDialog(string? initialDir) => _fileDialogs.RequestOpenFolder(initialDir);
+
+    /// <inheritdoc />
+    public void RequestSaveFileDialog(string? initialDir, string suggestedName, ExportFormat? exportFormat)
+        => _fileDialogs.RequestSaveFile(initialDir, suggestedName, exportFormat);
+
+    /// <inheritdoc />
+    public void ExportDocument(ExportFormat format, string outputPath, string title, bool isDarkTheme)
+    {
+        bool ok;
+        string? error;
+        if (format == ExportFormat.Html)
+        {
+            ok = _htmlExporter.Export(
+                _workbench.Document.MarkdownDocument,
+                _diagramRenderer,
+                _workbench.Appearance.Palette,
+                title,
+                isDarkTheme,
+                outputPath,
+                out error);
+            SetStatus(ok ? $"Exported HTML: {outputPath}" : (error ?? "HTML export failed."));
+        }
+        else
+        {
+            ok = _pdfExporter.Export(
+                _workbench.Document.MarkdownDocument,
+                _diagramRenderer,
+                _workbench.Appearance.Palette,
+                isDarkTheme,
+                outputPath,
+                out error);
+            SetStatus(ok ? $"Exported PDF: {outputPath}" : (error ?? "PDF export failed."));
+        }
+
+        if (!ok && !string.IsNullOrEmpty(error))
+        {
+            _diagnosticSink?.ReportWarning(nameof(WaylandHostSurface), error);
+        }
+    }
 
     /// <inheritdoc />
     public void Dispose()

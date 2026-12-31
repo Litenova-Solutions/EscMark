@@ -37,7 +37,7 @@ internal sealed class ModalChromePainter
     public void DrawHeader(PaintContext ctx, PaneRect box, string title)
     {
         int cellH = ctx.CellHeightPx;
-        ctx.Batch.DrawTextRun(title, box.X + 20, box.Y + 14, new TextStyle(ColorSlot.AccentBlue, Flags: TextStyleFlags.Bold), ctx.Palette);
+        ctx.Batch.DrawTextRun(title, box.X + 20, box.Y + 14, new TextStyle(ctx.Style.AccentSlots.ModalTitle, Flags: TextStyleFlags.Bold), ctx.Palette);
         ctx.Batch.AddRect(box.X + 1, box.Y + cellH + 22, Math.Max(1, box.Width - 2), 1, ctx.Palette[ColorSlot.Border]);
     }
 

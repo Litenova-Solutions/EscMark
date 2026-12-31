@@ -37,6 +37,14 @@ internal sealed class HostEffectExecutor : IHostEffectExecutor
                     {
                         host.DispatchPaste(text);
                     }
+                    else
+                    {
+                        byte[]? pngBytes = host.GetClipboardPng();
+                        if (pngBytes is { Length: > 0 })
+                        {
+                            host.DispatchImagePaste(pngBytes);
+                        }
+                    }
 
                     break;
 
@@ -78,6 +86,22 @@ internal sealed class HostEffectExecutor : IHostEffectExecutor
 
                 case HostEffect.PersistSettings:
                     host.PersistSettings();
+                    break;
+
+                case HostEffect.RequestOpenFileDialog openFile:
+                    host.RequestOpenFileDialog(openFile.InitialDirectory);
+                    break;
+
+                case HostEffect.RequestOpenFolderDialog openFolder:
+                    host.RequestOpenFolderDialog(openFolder.InitialDirectory);
+                    break;
+
+                case HostEffect.RequestSaveFileDialog saveFile:
+                    host.RequestSaveFileDialog(saveFile.InitialDirectory, saveFile.SuggestedFileName, saveFile.ExportFormat);
+                    break;
+
+                case HostEffect.ExportDocument export:
+                    host.ExportDocument(export.Format, export.OutputPath, export.Title, export.IsDarkTheme);
                     break;
             }
         }
