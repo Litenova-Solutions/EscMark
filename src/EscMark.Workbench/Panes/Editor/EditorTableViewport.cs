@@ -6,7 +6,7 @@ using EscMark.Workbench.Abstractions.Views.Preview;
 using EscMark.Workbench.Documents.Wrapping;
 using EscMark.Workbench.Layout;
 
-namespace EscMark.Workbench.Panes;
+namespace EscMark.Workbench.Panes.Editor;
 
 /// <summary>
 /// Manages per-table horizontal scroll offsets, scrollbar dragging, wheel scrolling, and caret-visibility scrolling

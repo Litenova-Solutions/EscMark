@@ -36,6 +36,9 @@ internal sealed class LocalFileSystem : IFileSystem
     public void WriteAllText(string path, string content) => File.WriteAllText(path, content);
 
     /// <inheritdoc/>
+    public void WriteAllBytes(string path, byte[] bytes) => File.WriteAllBytes(path, bytes);
+
+    /// <inheritdoc/>
     public void CreateDirectory(string path) => Directory.CreateDirectory(path);
 
     /// <inheritdoc/>

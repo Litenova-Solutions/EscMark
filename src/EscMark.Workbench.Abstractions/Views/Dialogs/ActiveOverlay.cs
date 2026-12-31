@@ -115,4 +115,26 @@ public abstract class ActiveOverlay
         /// <summary>Vertical pan offset from the canvas center in physical pixels.</summary>
         public float PanY { get; init; }
     }
+
+    /// <summary>Workspace-wide text search modal searching across files in the open workspace.</summary>
+    public sealed class WorkspaceSearch : ActiveOverlay
+    {
+        /// <summary>Current workspace search query text.</summary>
+        public required string Query { get; init; }
+
+        /// <summary>Whether workspace search matching is case-sensitive.</summary>
+        public bool MatchCase { get; init; }
+
+        /// <summary>Whether workspace search interprets the query as a regular expression.</summary>
+        public bool UseRegex { get; init; }
+
+        /// <summary>Whether the current regular expression query failed to compile.</summary>
+        public bool HasInvalidRegex { get; init; }
+
+        /// <summary>Matched lines across workspace files.</summary>
+        public required IReadOnlyList<WorkspaceSearchMatch> Matches { get; init; }
+
+        /// <summary>Zero-based index of the highlighted match.</summary>
+        public int SelectedIndex { get; init; }
+    }
 }

@@ -22,6 +22,8 @@ internal sealed class PopupMenuLayout
         (BuiltInTheme.JetBrainsRiderLight, "Rider Light"),
         (BuiltInTheme.TerminalDark, "Terminal Dark"),
         (BuiltInTheme.TerminalLight, "Terminal Light"),
+        (BuiltInTheme.ShadcnDark, "Shadcn Dark"),
+        (BuiltInTheme.ShadcnLight, "Shadcn Light"),
     ];
 
     private static readonly (UiStyle Style, string Label)[] AppearanceStyles =
@@ -29,6 +31,7 @@ internal sealed class PopupMenuLayout
         (UiStyle.Flat, "Flat"),
         (UiStyle.ClassicTui, "Classic TUI"),
         (UiStyle.Islands, "Islands"),
+        (UiStyle.Shadcn, "Shadcn"),
     ];
 
     /// <summary>

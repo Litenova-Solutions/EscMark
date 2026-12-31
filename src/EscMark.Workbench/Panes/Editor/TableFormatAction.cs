@@ -4,7 +4,7 @@ using EscMark.Workbench.Abstractions.Views.Layout;
 using EscMark.Workbench.Documents.Wrapping;
 using EscMark.Workbench.Layout;
 
-namespace EscMark.Workbench.Panes;
+namespace EscMark.Workbench.Panes.Editor;
 
 /// <summary>
 /// Manages hover hit-testing, Format button geometry, and confirmation timing for Markdown pipe tables in the editor pane.

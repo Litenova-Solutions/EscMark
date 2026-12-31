@@ -1,4 +1,5 @@
 using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Workbench.Abstractions.Views.Document;
 using EscMark.Workbench.Abstractions.Views.Layout;
@@ -66,4 +67,30 @@ public interface IPreviewPaneView
     /// <summary>Computes physical-pixel wrapped row and item bounds for a horizontal <paramref name="strip"/>.</summary>
     /// <param name="strip">Horizontal image or badge strip layout region.</param>
     ImageStripVisualBounds? ComputeImageStripBounds(ImageStripRegion strip);
+
+    /// <summary>Computes physical-pixel bounding rectangle and media state for an <paramref name="inlineImage"/> span.</summary>
+    /// <param name="inlineImage">Inline image layout region.</param>
+    InlineImageVisualBounds? ComputeInlineImageBounds(InlineImageRegion inlineImage);
+
+    /// <summary>Computes physical-pixel card and diagram bounds for a <paramref name="diagram"/> block.</summary>
+    /// <param name="diagram">Diagram or display math layout region.</param>
+    DiagramVisualBounds? ComputeDiagramBounds(DiagramRegion diagram);
+
+    /// <summary>Returns whether the collapsible details section <paramref name="id"/> is currently expanded.</summary>
+    /// <param name="id">Details section identifier.</param>
+    bool IsDetailsExpanded(DetailsSectionId id);
+
+    /// <summary>Returns whether diagram <paramref name="id"/> is currently displaying its raw source text.</summary>
+    /// <param name="id">Diagram region identifier.</param>
+    bool IsDiagramShowingSource(DiagramId id);
+
+    /// <summary>Returns whether <paramref name="visualLineIndex"/> is hidden inside a collapsed details section.</summary>
+    /// <param name="visualLineIndex">Zero-based rendered line index.</param>
+    bool IsLineHiddenByCollapsedDetails(int visualLineIndex);
+
+    /// <summary>Reports the measured rendered pixel dimensions of diagram <paramref name="id"/> back to Preview layout.</summary>
+    /// <param name="id">Diagram region identifier.</param>
+    /// <param name="widthPx">Rendered diagram width in physical pixels.</param>
+    /// <param name="heightPx">Rendered diagram height in physical pixels.</param>
+    void ReportDiagramSize(DiagramId id, int widthPx, int heightPx);
 }

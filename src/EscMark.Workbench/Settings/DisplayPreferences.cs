@@ -8,6 +8,12 @@ namespace EscMark.Workbench.Settings;
 /// </summary>
 internal sealed class DisplayPreferences
 {
+    /// <summary>Maximum number of persisted recent file paths.</summary>
+    public const int MaxRecentFiles = 15;
+
+    /// <summary>Maximum number of persisted recent workspace folder paths.</summary>
+    public const int MaxRecentFolders = 10;
+
     /// <summary>Initializes display preferences from a persisted <see cref="WorkbenchSettings"/> snapshot.</summary>
     public DisplayPreferences(WorkbenchSettings settings)
     {
@@ -24,6 +30,10 @@ internal sealed class DisplayPreferences
         PreviewWidthPercent = NormalizePreviewWidthPercent(settings.PreviewWidthPercent);
         UseNativeWindowFrame = settings.UseNativeWindowFrame;
         ShowMenuBar = !settings.UseNativeWindowFrame || settings.ShowMenuBar;
+        FollowSystemTheme = settings.FollowSystemTheme;
+        ShowOutline = settings.ShowOutline;
+        RecentFiles = CopyDistinctPaths(settings.RecentFiles, MaxRecentFiles);
+        RecentFolders = CopyDistinctPaths(settings.RecentFolders, MaxRecentFolders);
     }
 
     /// <summary>Selected UI surface style.</summary>
@@ -62,6 +72,24 @@ internal sealed class DisplayPreferences
     /// <summary>Whether native OS window decorations are used.</summary>
     public bool UseNativeWindowFrame { get; set; }
 
+    /// <summary>Whether the active theme automatically follows the operating system light or dark preference.</summary>
+    public bool FollowSystemTheme { get; set; }
+
+    /// <summary>Whether the heading outline panel is shown in the sidebar.</summary>
+    public bool ShowOutline { get; set; }
+
+    /// <summary>Most recently opened file paths ordered from most recent to oldest.</summary>
+    public List<string> RecentFiles { get; }
+
+    /// <summary>Most recently opened workspace folder paths ordered from most recent to oldest.</summary>
+    public List<string> RecentFolders { get; }
+
+    /// <summary>Records <paramref name="path"/> at the front of <see cref="RecentFiles"/>, capped at <see cref="MaxRecentFiles"/>.</summary>
+    public void RecordRecentFile(string path) => RecordRecentPath(RecentFiles, path, MaxRecentFiles);
+
+    /// <summary>Records <paramref name="path"/> at the front of <see cref="RecentFolders"/>, capped at <see cref="MaxRecentFolders"/>.</summary>
+    public void RecordRecentFolder(string path) => RecordRecentPath(RecentFolders, path, MaxRecentFolders);
+
     /// <summary>Sets the preview reading column width percentage if supported; otherwise defaults to 100.</summary>
     public void SetPreviewWidthPercent(int percent)
         => PreviewWidthPercent = NormalizePreviewWidthPercent(percent);
@@ -95,7 +123,11 @@ internal sealed class DisplayPreferences
             loadRemoteImages: LoadRemoteImages,
             previewWidthPercent: PreviewWidthPercent,
             showMenuBar: ShowMenuBar,
-            useNativeWindowFrame: UseNativeWindowFrame);
+            useNativeWindowFrame: UseNativeWindowFrame,
+            recentFiles: [.. RecentFiles],
+            recentFolders: [.. RecentFolders],
+            followSystemTheme: FollowSystemTheme,
+            showOutline: ShowOutline);
     }
 
     /// <summary>Normalizes a preview width percentage against <see cref="WorkbenchMetrics.PreviewWidthPresets"/>.</summary>
@@ -111,5 +143,55 @@ internal sealed class DisplayPreferences
         }
 
         return 100;
+    }
+
+    private static List<string> CopyDistinctPaths(IReadOnlyList<string>? paths, int maxCount)
+    {
+        List<string> result = [];
+        if (paths is null)
+        {
+            return result;
+        }
+
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        for (int i = 0; i < paths.Count && result.Count < maxCount; i++)
+        {
+            string? raw = paths[i];
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            string trimmed = raw.Trim();
+            if (seen.Add(trimmed))
+            {
+                result.Add(trimmed);
+            }
+        }
+
+        return result;
+    }
+
+    private static void RecordRecentPath(List<string> list, string path, int maxCount)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        string normalized = Path.GetFullPath(path.Trim());
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(list[i], normalized, StringComparison.Ordinal))
+            {
+                list.RemoveAt(i);
+            }
+        }
+
+        list.Insert(0, normalized);
+        while (list.Count > maxCount)
+        {
+            list.RemoveAt(list.Count - 1);
+        }
     }
 }

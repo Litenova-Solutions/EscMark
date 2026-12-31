@@ -1,7 +1,7 @@
 using EscMark.Markdown.Abstractions.Layout;
 using EscMark.Workbench.Abstractions.Platform;
 
-namespace EscMark.Workbench.Panes;
+namespace EscMark.Workbench.Panes.Preview;
 
 /// <summary>
 /// Resolved local image entry within the active Markdown preview, used for click hit-testing and lightbox navigation.

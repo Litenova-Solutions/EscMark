@@ -8,7 +8,7 @@ using EscMark.Workbench.Abstractions.Views.Preview;
 using EscMark.Workbench.Documents;
 using EscMark.Workbench.Layout;
 
-namespace EscMark.Workbench.Panes;
+namespace EscMark.Workbench.Panes.Preview;
 
 /// <summary>
 /// Manages text selection, hit-testing, border-free extraction, and source-range synchronization for the rendered preview pane.

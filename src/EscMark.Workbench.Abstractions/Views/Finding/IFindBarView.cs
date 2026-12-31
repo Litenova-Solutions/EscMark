@@ -20,6 +20,21 @@ public interface IFindBarView
     /// <summary>Whether search matching is case-sensitive.</summary>
     bool MatchCase { get; }
 
+    /// <summary>Whether search matching interprets the query as a regular expression.</summary>
+    bool UseRegex { get; }
+
+    /// <summary>Whether the current regular expression query failed to compile.</summary>
+    bool HasInvalidRegex { get; }
+
+    /// <summary>Whether the replace input row is currently expanded.</summary>
+    bool IsReplaceOpen { get; }
+
+    /// <summary>Whether keyboard text input is currently focused on the replace input box.</summary>
+    bool IsReplaceFocused { get; }
+
+    /// <summary>Current replacement text entered in the Find Bar.</summary>
+    string ReplaceText { get; }
+
     /// <summary>Search matches computed against rendered Preview lines.</summary>
     SearchResultSet PreviewMatches { get; }
 

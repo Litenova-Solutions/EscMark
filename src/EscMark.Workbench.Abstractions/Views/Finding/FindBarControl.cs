@@ -16,4 +16,19 @@ public enum FindBarControl : byte
 
     /// <summary>Close Find Bar button.</summary>
     Close,
+
+    /// <summary>Regular expression mode toggle button.</summary>
+    Regex,
+
+    /// <summary>Toggle button expanding or collapsing the replace row.</summary>
+    ReplaceToggle,
+
+    /// <summary>Replace text input box.</summary>
+    ReplaceInput,
+
+    /// <summary>Replace the currently selected match button.</summary>
+    ReplaceOne,
+
+    /// <summary>Replace all matches in the document button.</summary>
+    ReplaceAll,
 }

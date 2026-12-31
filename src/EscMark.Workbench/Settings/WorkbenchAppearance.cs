@@ -76,6 +76,18 @@ internal sealed class WorkbenchAppearance : IAppearanceView
     /// <inheritdoc />
     public bool UseNativeWindowFrame => _display.UseNativeWindowFrame;
 
+    /// <inheritdoc />
+    public bool FollowSystemTheme => _display.FollowSystemTheme;
+
+    /// <inheritdoc />
+    public bool ShowOutline => _display.ShowOutline;
+
+    /// <summary>Most recently opened file paths ordered from most recent to oldest.</summary>
+    public IReadOnlyList<string> RecentFiles => _display.RecentFiles;
+
+    /// <summary>Most recently opened workspace folder paths ordered from most recent to oldest.</summary>
+    public IReadOnlyList<string> RecentFolders => _display.RecentFolders;
+
     /// <summary>Whether the raw scaled-headings preference is enabled regardless of style.</summary>
     public bool ScaledHeadingsPreference => _display.ScaledHeadings;
 
@@ -163,6 +175,29 @@ internal sealed class WorkbenchAppearance : IAppearanceView
 
         return _display.UseNativeWindowFrame;
     }
+
+    /// <summary>Toggles automatic system light/dark theme following.</summary>
+    public bool ToggleFollowSystemTheme()
+    {
+        _display.FollowSystemTheme = !_display.FollowSystemTheme;
+        return _display.FollowSystemTheme;
+    }
+
+    /// <summary>Sets whether the active theme follows the OS light/dark preference.</summary>
+    public void SetFollowSystemTheme(bool follow) => _display.FollowSystemTheme = follow;
+
+    /// <summary>Toggles visibility of the heading outline panel in the sidebar.</summary>
+    public bool ToggleShowOutline()
+    {
+        _display.ShowOutline = !_display.ShowOutline;
+        return _display.ShowOutline;
+    }
+
+    /// <summary>Records a recently opened file path.</summary>
+    public void RecordRecentFile(string path) => _display.RecordRecentFile(path);
+
+    /// <summary>Records a recently opened workspace folder path.</summary>
+    public void RecordRecentFolder(string path) => _display.RecordRecentFolder(path);
 
     /// <inheritdoc />
     public WorkbenchSettings CaptureSettings(int windowWidth, int windowHeight, int fontSizePoints)

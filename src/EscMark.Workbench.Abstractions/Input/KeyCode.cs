@@ -74,8 +74,32 @@ public enum KeyCode : byte
     /// <summary>Digit 0 key (reset zoom / fit).</summary>
     Digit0,
 
-    /// <summary>Digit 1 key (actual 1:1 size).</summary>
+    /// <summary>Digit 1 key (actual 1:1 size / select tab 1).</summary>
     Digit1,
+
+    /// <summary>Digit 2 key (select tab 2).</summary>
+    Digit2,
+
+    /// <summary>Digit 3 key (select tab 3).</summary>
+    Digit3,
+
+    /// <summary>Digit 4 key (select tab 4).</summary>
+    Digit4,
+
+    /// <summary>Digit 5 key (select tab 5).</summary>
+    Digit5,
+
+    /// <summary>Digit 6 key (select tab 6).</summary>
+    Digit6,
+
+    /// <summary>Digit 7 key (select tab 7).</summary>
+    Digit7,
+
+    /// <summary>Digit 8 key (select tab 8).</summary>
+    Digit8,
+
+    /// <summary>Digit 9 key (select tab 9).</summary>
+    Digit9,
 
     /// <summary>Letter A.</summary>
     A,

@@ -42,6 +42,11 @@ public interface IFileSystem
     /// <param name="content">Text content to write.</param>
     void WriteAllText(string path, string content);
 
+    /// <summary>Writes raw binary <paramref name="bytes"/> to <paramref name="path"/>.</summary>
+    /// <param name="path">Target file path.</param>
+    /// <param name="bytes">Binary payload to write.</param>
+    void WriteAllBytes(string path, byte[] bytes);
+
     /// <summary>Creates the directory and any missing parent directories at <paramref name="path"/>.</summary>
     /// <param name="path">Target directory path.</param>
     void CreateDirectory(string path);

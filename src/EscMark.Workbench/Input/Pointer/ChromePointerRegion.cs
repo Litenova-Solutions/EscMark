@@ -308,7 +308,13 @@ internal sealed class ChromePointerRegion : IPointerRegion
             if (fb.IsVisible && fb.BoxRect.Contains(x, y))
             {
                 FindBarControl? ctrl = fb.HitTestControl(x, y);
-                cursor = ctrl is not null ? PointerCursor.Hand : fb.InputRect.Contains(x, y) ? PointerCursor.TextBeam : PointerCursor.Arrow;
+                cursor = ctrl is FindBarControl.ReplaceInput
+                    ? PointerCursor.TextBeam
+                    : ctrl is not null
+                        ? PointerCursor.Hand
+                        : fb.InputRect.Contains(x, y)
+                            ? PointerCursor.TextBeam
+                            : PointerCursor.Arrow;
                 hover = new HoverState { FindBarControl = ctrl };
                 return true;
             }
@@ -357,6 +363,39 @@ internal sealed class ChromePointerRegion : IPointerRegion
                     _workbench.FindBar.SetInputFocused(true);
                     break;
 
+                case FindBarControl.Regex:
+                    _workbench.FindBar.ToggleUseRegex(_workbench.Document.Layout, _workbench.Document.Buffer);
+                    _workbench.JumpToCurrentSearchMatch();
+                    _workbench.FindBar.SetInputFocused(true);
+                    break;
+
+                case FindBarControl.ReplaceToggle:
+                    _workbench.FindBar.ToggleReplace();
+                    if (_workbench.FindBar.IsReplaceOpen)
+                    {
+                        _workbench.FindBar.SetReplaceFocused(true);
+                    }
+                    else
+                    {
+                        _workbench.FindBar.SetInputFocused(true);
+                    }
+
+                    break;
+
+                case FindBarControl.ReplaceInput:
+                    _workbench.FindBar.SetReplaceFocused(true);
+                    break;
+
+                case FindBarControl.ReplaceOne:
+                    _workbench.ReplaceCurrentMatch();
+                    _workbench.FindBar.SetReplaceFocused(true);
+                    break;
+
+                case FindBarControl.ReplaceAll:
+                    _workbench.ReplaceAllMatches();
+                    _workbench.FindBar.SetReplaceFocused(true);
+                    break;
+
                 case FindBarControl.Previous:
                     _workbench.NavigateSearchMatch(forward: false);
                     _workbench.FindBar.SetInputFocused(true);
@@ -377,9 +416,10 @@ internal sealed class ChromePointerRegion : IPointerRegion
             return true;
         }
 
-        if (_workbench.FindBar.IsInputFocused)
+        if (_workbench.FindBar.IsInputFocused || _workbench.FindBar.IsReplaceFocused)
         {
             _workbench.FindBar.SetInputFocused(false);
+            _workbench.FindBar.SetReplaceFocused(false);
             _workbench.IsRepaintRequired = true;
         }
 

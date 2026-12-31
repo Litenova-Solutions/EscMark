@@ -28,4 +28,11 @@ public abstract class PendingUnsavedAction
         /// <summary>True to navigate forward; false to navigate back.</summary>
         public required bool Forward { get; init; }
     }
+
+    /// <summary>Close the specified document tab after resolving unsaved edits.</summary>
+    public sealed class CloseTab : PendingUnsavedAction
+    {
+        /// <summary>Zero-based index of the tab to close.</summary>
+        public required int TabIndex { get; init; }
+    }
 }

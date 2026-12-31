@@ -44,6 +44,9 @@ internal sealed class WorkspaceLayout : IWorkspaceLayoutView
     public int ViewportHeightPx { get; private set; } = 800;
 
     /// <inheritdoc />
+    public float DpiScale { get; private set; } = 1.0f;
+
+    /// <inheritdoc />
     public int CellWidthPx { get; private set; } = 10;
 
     /// <inheritdoc />
@@ -212,6 +215,7 @@ internal sealed class WorkspaceLayout : IWorkspaceLayoutView
 
         ViewportWidthPx = Math.Max(320, viewport.WidthPx);
         ViewportHeightPx = Math.Max(200, viewport.HeightPx);
+        DpiScale = Math.Clamp(viewport.DpiScale > 0.1f ? viewport.DpiScale : 1.0f, 0.5f, 4.0f);
         CellWidthPx = Math.Max(4, viewport.CellWidthPx);
         CellHeightPx = Math.Max(8, viewport.CellHeightPx);
         GutterCellWidthPx = Math.Max(4, viewport.GutterCellWidthPx);
@@ -234,7 +238,7 @@ internal sealed class WorkspaceLayout : IWorkspaceLayoutView
         int statusY = Math.Max(menuHeight + 1, ViewportHeightPx - statusHeight);
         StatusBarRect = new PaneRect(0, statusY, ViewportWidthPx, ViewportHeightPx - statusY);
 
-        int outerGap = ResolveOuterGap(display.Style);
+        int outerGap = WorkspaceLayoutDefaults.GetOuterGapPx(display.Style);
         int dividerSize = outerGap > 0 ? outerGap : 1;
         int contentY = menuHeight + outerGap;
         int contentHeight = Math.Max(1, statusY - contentY - outerGap);
@@ -345,11 +349,4 @@ internal sealed class WorkspaceLayout : IWorkspaceLayoutView
         int previewY = contentY + editorHeight + dividerSize;
         PreviewRect = new PaneRect(contentLeft, previewY, contentWidth, Math.Max(1, (contentY + contentHeight) - previewY));
     }
-
-    private static int ResolveOuterGap(UiStyle style) => style switch
-    {
-        UiStyle.Islands => WorkspaceLayoutDefaults.IslandGapPx,
-        UiStyle.ClassicTui => WorkspaceLayoutDefaults.ClassicGapPx,
-        _ => 0,
-    };
 }

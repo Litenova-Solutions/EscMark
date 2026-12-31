@@ -8,7 +8,7 @@ namespace EscMark.Workbench.Abstractions.Settings;
 /// </summary>
 public sealed class WorkbenchSettings
 {
-    /// <summary>Selected UI style (<see cref="UiStyle.Flat"/>, <see cref="UiStyle.ClassicTui"/>, or <see cref="UiStyle.Islands"/>).</summary>
+    /// <summary>Selected UI style (<see cref="UiStyle.Flat"/>, <see cref="UiStyle.ClassicTui"/>, <see cref="UiStyle.Islands"/>, or <see cref="UiStyle.Shadcn"/>).</summary>
     public UiStyle Style { get; init; } = UiStyle.Flat;
 
     /// <summary>Active theme name or scheme file path.</summary>
@@ -68,6 +68,18 @@ public sealed class WorkbenchSettings
     /// <summary>Last saved editor/preview split ratio.</summary>
     public float SplitRatio { get; init; } = WorkbenchMetrics.DefaultSplitRatio;
 
+    /// <summary>Most recently opened file paths persisted for the Start Page and File menu.</summary>
+    public IReadOnlyList<string> RecentFiles { get; init; } = [];
+
+    /// <summary>Most recently opened workspace folder paths persisted for the Start Page and File menu.</summary>
+    public IReadOnlyList<string> RecentFolders { get; init; } = [];
+
+    /// <summary>Whether the active theme automatically follows the operating system light or dark preference.</summary>
+    public bool FollowSystemTheme { get; init; }
+
+    /// <summary>Whether the heading outline panel is shown in the sidebar.</summary>
+    public bool ShowOutline { get; init; }
+
     /// <summary>Default initial settings.</summary>
     public static WorkbenchSettings Default { get; } = new();
 
@@ -94,7 +106,11 @@ public sealed class WorkbenchSettings
         int? windowWidth = null,
         int? windowHeight = null,
         float? treeWidthRatio = null,
-        float? splitRatio = null)
+        float? splitRatio = null,
+        IReadOnlyList<string>? recentFiles = null,
+        IReadOnlyList<string>? recentFolders = null,
+        bool? followSystemTheme = null,
+        bool? showOutline = null)
         => new()
         {
             Style = style ?? Style,
@@ -117,5 +133,9 @@ public sealed class WorkbenchSettings
             WindowHeight = windowHeight ?? WindowHeight,
             TreeWidthRatio = treeWidthRatio ?? TreeWidthRatio,
             SplitRatio = splitRatio ?? SplitRatio,
+            RecentFiles = recentFiles ?? RecentFiles,
+            RecentFolders = recentFolders ?? RecentFolders,
+            FollowSystemTheme = followSystemTheme ?? FollowSystemTheme,
+            ShowOutline = showOutline ?? ShowOutline,
         };
 }

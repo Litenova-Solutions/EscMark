@@ -16,4 +16,10 @@ public enum BuiltInTheme : byte
 
     /// <summary>Classic light terminal paper palette.</summary>
     TerminalLight = 3,
+
+    /// <summary>Monochrome Zinc dark palette inspired by shadcn/ui.</summary>
+    ShadcnDark = 4,
+
+    /// <summary>Monochrome Zinc light palette inspired by shadcn/ui.</summary>
+    ShadcnLight = 5,
 }

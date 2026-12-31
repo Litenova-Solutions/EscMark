@@ -1,10 +1,11 @@
 using EscMark.Workbench.Abstractions.Commands;
 using EscMark.Workbench.Abstractions.Input;
 using EscMark.Workbench.Abstractions.Views.Layout;
+using EscMark.Workbench.Abstractions.Views.Workspace;
 
 namespace EscMark.Workbench.Commands;
 
-/// <summary>Handles view mode, pane visibility, layout, zoom, and search commands.</summary>
+/// <summary>Handles view mode, pane visibility, layout, zoom, outline, theme-follow, and search commands.</summary>
 internal sealed class ViewCommandHandler : ICommandHandler
 {
     private readonly Workbench _workbench;
@@ -23,6 +24,14 @@ internal sealed class ViewCommandHandler : ICommandHandler
         {
             case ViewCommand.Find:
                 _workbench.OpenFindBar();
+                break;
+
+            case ViewCommand.FindAndReplace:
+                _workbench.OpenFindAndReplace();
+                break;
+
+            case ViewCommand.SearchWorkspace:
+                _workbench.OpenWorkspaceSearch();
                 break;
 
             case ViewCommand.ToggleEditMode:
@@ -71,6 +80,41 @@ internal sealed class ViewCommandHandler : ICommandHandler
                 _workbench.Appearance.ToggleFileTree();
                 _workbench.RewrapAndRebuildLayout();
                 _workbench.EmitPersistSettings();
+                break;
+
+            case ViewCommand.ToggleOutline:
+                bool showOutline = _workbench.Appearance.ToggleShowOutline();
+                if (showOutline)
+                {
+                    _workbench.Appearance.Display.ShowFileTree = true;
+                    _workbench.Workspace.SetSidebarTab(SidebarTab.Outline);
+                    _workbench.SyncOutlineActiveHeading();
+                }
+                else if (_workbench.Workspace.ActiveSidebarTab == SidebarTab.Outline)
+                {
+                    _workbench.Workspace.SetSidebarTab(SidebarTab.Files);
+                }
+
+                _workbench.RewrapAndRebuildLayout();
+                _workbench.EmitPersistSettings();
+                _workbench.SetStatus(showOutline ? "Document Outline: On" : "Document Outline: Off");
+                break;
+
+            case ViewCommand.SetSidebarTab setTab:
+                _workbench.Workspace.SetSidebarTab(setTab.Tab);
+                if (setTab.Tab == SidebarTab.Outline)
+                {
+                    _workbench.SyncOutlineActiveHeading();
+                }
+
+                _workbench.IsRepaintRequired = true;
+                break;
+
+            case ViewCommand.ToggleFollowSystemTheme:
+                bool follow = _workbench.Appearance.ToggleFollowSystemTheme();
+                _workbench.EmitPersistSettings();
+                _workbench.RefreshChrome();
+                _workbench.SetStatus(follow ? "Follow system theme: On" : "Follow system theme: Off");
                 break;
 
             case ViewCommand.ToggleMenuBar:

@@ -11,6 +11,9 @@ internal sealed class LayoutViewportMetrics
     /// <summary>Viewport height in physical pixels.</summary>
     public required int HeightPx { get; init; }
 
+    /// <summary>Display DPI scale factor reported by the host surface.</summary>
+    public float DpiScale { get; init; } = 1.0f;
+
     /// <summary>Base monospace character cell width in physical pixels.</summary>
     public required int CellWidthPx { get; init; }
 

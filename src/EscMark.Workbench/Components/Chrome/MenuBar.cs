@@ -18,6 +18,8 @@ internal sealed class MenuBar
         (BuiltInTheme.JetBrainsRiderLight, "JetBrains Rider Light"),
         (BuiltInTheme.TerminalDark, "Terminal Dark"),
         (BuiltInTheme.TerminalLight, "Terminal Light"),
+        (BuiltInTheme.ShadcnDark, "Shadcn Dark"),
+        (BuiltInTheme.ShadcnLight, "Shadcn Light"),
     ];
 
     private readonly PopupMenuLayout _popupLayout;
@@ -185,24 +187,30 @@ internal sealed class MenuBar
 
     private IReadOnlyList<TopMenuGroup> CreateMenuGroups(ChromeState state) =>
     [
-        CreateFileMenu(),
+        CreateFileMenu(state),
         CreateEditMenu(),
         CreateViewMenu(state),
         CreateGoMenu(),
         CreateHelpMenu(),
     ];
 
-    private static TopMenuGroup CreateFileMenu() => new()
+    private static TopMenuGroup CreateFileMenu(ChromeState state) => new()
     {
         Title = "File",
         Items =
         [
-            Item("New File...", "a", new DocumentCommand.NewFile()),
-            Item("Find File...", "Ctrl+P", new DocumentCommand.FindFile()),
+            Item("New Untitled", "Ctrl+N", new DocumentCommand.NewUntitled()),
+            Item("New File in Workspace...", "a", new DocumentCommand.NewFile()),
+            Item("Open File...", "Ctrl+O", new DocumentCommand.OpenFile()),
+            Item("Open Folder...", "Ctrl+Shift+O", new DocumentCommand.OpenFolder()),
+            Submenu("Recent Files", CreateRecentFilesSubmenu(state.RecentFiles)),
             MenuItemEntry.Separator,
             Item("Save", "Ctrl+S", new DocumentCommand.Save()),
+            Item("Save As...", "Ctrl+Shift+S", new DocumentCommand.SaveAs()),
             Item("Reload from Disk", string.Empty, new DocumentCommand.Reload()),
+            Submenu("Export", CreateExportSubmenu()),
             MenuItemEntry.Separator,
+            Item("Close Tab", "Ctrl+W", new DocumentCommand.CloseTab()),
             Item("Quit", "Ctrl+Q", new WindowCommand.Quit()),
         ],
     };
@@ -218,8 +226,11 @@ internal sealed class MenuBar
             Item("Copy", "Ctrl+C", new DocumentCommand.Copy()),
             Item("Paste", "Ctrl+V", new DocumentCommand.Paste()),
             MenuItemEntry.Separator,
+            Submenu("Format", CreateFormatSubmenu()),
             Item("Format Tables", "Ctrl+Alt+L", new DocumentCommand.FormatTables()),
             Item("Find...", "Ctrl+F", new ViewCommand.Find()),
+            Item("Find & Replace...", "Ctrl+H", new ViewCommand.FindAndReplace()),
+            Item("Search Workspace...", "Ctrl+Shift+F", new ViewCommand.SearchWorkspace()),
         ],
     };
 
@@ -235,6 +246,8 @@ internal sealed class MenuBar
             Submenu("Zoom", CreateZoomSubmenu()),
             MenuItemEntry.Separator,
             Item("File Tree", "Ctrl+B", new ViewCommand.ToggleTree(), state.ShowFileTree),
+            Item("Document Outline", "Ctrl+Shift+M", new ViewCommand.ToggleOutline(), state.ShowOutline),
+            Item("Follow System Theme", string.Empty, new ViewCommand.ToggleFollowSystemTheme(), state.FollowSystemTheme),
             Item("Line Numbers", string.Empty, new ViewCommand.ToggleLineNumbers(), state.ShowLineNumbers),
             Item("Editor Word Wrap", string.Empty, new ViewCommand.ToggleWordWrap(), state.WordWrapEditor),
             Item("Scrollable Blocks", string.Empty, new ViewCommand.ToggleScrollEditorTables(), state.ScrollEditorTables),
@@ -277,14 +290,15 @@ internal sealed class MenuBar
         Item("Flat", string.Empty, new ThemeCommand.SetStyle { Style = UiStyle.Flat }, activeStyle == UiStyle.Flat),
         Item("Classic TUI", string.Empty, new ThemeCommand.SetStyle { Style = UiStyle.ClassicTui }, activeStyle == UiStyle.ClassicTui),
         Item("Islands", string.Empty, new ThemeCommand.SetStyle { Style = UiStyle.Islands }, activeStyle == UiStyle.Islands),
+        Item("Shadcn", string.Empty, new ThemeCommand.SetStyle { Style = UiStyle.Shadcn }, activeStyle == UiStyle.Shadcn),
     ];
 
     private static IReadOnlyList<MenuItemEntry> CreateThemeSubmenu(string activeThemeName)
     {
-        var items = new List<MenuItemEntry>(BuiltInThemes.Length + 1);
+        var items = new List<MenuItemEntry>(BuiltInThemes.Length + 2);
         for (int i = 0; i < BuiltInThemes.Length; i++)
         {
-            if (i == 2)
+            if (i == 2 || i == 4)
             {
                 items.Add(MenuItemEntry.Separator);
             }
@@ -310,6 +324,44 @@ internal sealed class MenuBar
         Item("Zoom Out", "Ctrl+-", new ViewCommand.ZoomOut()),
         MenuItemEntry.Separator,
         Item("Reset Zoom", "Ctrl+0", new ViewCommand.ZoomReset()),
+    ];
+
+    private static IReadOnlyList<MenuItemEntry> CreateRecentFilesSubmenu(IReadOnlyList<string> recentFiles)
+    {
+        if (recentFiles.Count == 0)
+        {
+            return [Item("(No recent files)", string.Empty, WorkbenchCommand.NoOp)];
+        }
+
+        int count = Math.Min(recentFiles.Count, 10);
+        var items = new MenuItemEntry[count];
+        for (int i = 0; i < count; i++)
+        {
+            string path = recentFiles[i];
+            string label = Path.GetFileName(path);
+            if (string.IsNullOrEmpty(label))
+            {
+                label = path;
+            }
+
+            items[i] = Item(label, string.Empty, new DocumentCommand.OpenRecentFile { FilePath = path });
+        }
+
+        return items;
+    }
+
+    private static IReadOnlyList<MenuItemEntry> CreateExportSubmenu() =>
+    [
+        Item("Standalone HTML...", string.Empty, new DocumentCommand.ExportHtml()),
+        Item("PDF Document...", string.Empty, new DocumentCommand.ExportPdf()),
+    ];
+
+    private static IReadOnlyList<MenuItemEntry> CreateFormatSubmenu() =>
+    [
+        Item("Bold", "Ctrl+Shift+B", new DocumentCommand.FormatBold()),
+        Item("Italic", "Ctrl+I", new DocumentCommand.FormatItalic()),
+        Item("Inline Code", "Ctrl+E", new DocumentCommand.FormatInlineCode()),
+        Item("Insert Link", "Ctrl+K", new DocumentCommand.InsertLink()),
     ];
 
     private static MenuItemEntry Item(string label, string shortcut, WorkbenchCommand command, bool isChecked = false)

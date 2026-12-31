@@ -3,6 +3,8 @@ using EscMark.Workbench.Abstractions.Views.Document;
 using EscMark.Workbench.Documents;
 using EscMark.Workbench.Documents.Wrapping;
 using EscMark.Workbench.Layout;
+using EscMark.Workbench.Panes.Editor;
+using EscMark.Workbench.Panes.Preview;
 
 namespace EscMark.Workbench.Panes;
 

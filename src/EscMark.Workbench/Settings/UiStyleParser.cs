@@ -20,6 +20,7 @@ internal sealed class UiStyleParser : IUiStyleParser
         {
             "islands" => UiStyle.Islands,
             "classic" or "classic-tui" or "classic-terminal" or "classictui" or "classicterminal" or "tui" => UiStyle.ClassicTui,
+            "shadcn" or "shadcn-ui" or "shadcnui" => UiStyle.Shadcn,
             _ => UiStyle.Flat,
         };
     }

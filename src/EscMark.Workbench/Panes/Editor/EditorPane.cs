@@ -7,7 +7,7 @@ using EscMark.Workbench.Documents;
 using EscMark.Workbench.Layout;
 using EscMark.Workbench.Settings;
 
-namespace EscMark.Workbench.Panes;
+namespace EscMark.Workbench.Panes.Editor;
 
 /// <summary>
 /// Domain aggregate root for the raw Markdown editor pane, owning scroll offsets, scrollbar dragging,

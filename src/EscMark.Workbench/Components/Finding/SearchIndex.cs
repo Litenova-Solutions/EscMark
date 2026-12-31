@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using EscMark.Markdown.Abstractions.Layout;
 using EscMark.Markdown.Abstractions.Parsing;
 using EscMark.Workbench.Abstractions.Views.Document;
@@ -13,6 +14,7 @@ namespace EscMark.Workbench.Components.Finding;
 internal sealed class SearchIndex
 {
     private const int ParallelLineThreshold = 2048;
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
 
     private readonly TargetSearchState _preview = new(SearchTarget.Preview);
     private readonly TargetSearchState _editor = new(SearchTarget.Editor);
@@ -22,6 +24,12 @@ internal sealed class SearchIndex
 
     /// <inheritdoc />
     public bool MatchCase { get; private set; }
+
+    /// <summary>Whether the query is interpreted as a regular expression.</summary>
+    public bool UseRegex { get; private set; }
+
+    /// <summary>Whether the current regular expression query failed to compile.</summary>
+    public bool HasInvalidRegex { get; private set; }
 
     /// <inheritdoc />
     public bool IsActive => Query.Length > 0;
@@ -44,14 +52,43 @@ internal sealed class SearchIndex
         Recompute(document, editorBuffer);
     }
 
+    /// <summary>Toggles regular expression matching and recomputes matches.</summary>
+    public void ToggleUseRegex(DocumentLayout document, IReadOnlyTextBuffer? editorBuffer = null)
+    {
+        UseRegex = !UseRegex;
+        Recompute(document, editorBuffer);
+    }
+
     /// <inheritdoc />
     public void Recompute(DocumentLayout document, IReadOnlyTextBuffer? editorBuffer = null)
     {
         ArgumentNullException.ThrowIfNull(document);
+        HasInvalidRegex = false;
         if (string.IsNullOrEmpty(Query))
         {
             _preview.Clear();
             _editor.Clear();
+            return;
+        }
+
+        if (UseRegex)
+        {
+            Regex regex;
+            try
+            {
+                RegexOptions options = RegexOptions.Compiled | (MatchCase ? RegexOptions.None : RegexOptions.IgnoreCase);
+                regex = new Regex(Query, options, RegexTimeout);
+            }
+            catch (ArgumentException)
+            {
+                HasInvalidRegex = true;
+                _preview.Clear();
+                _editor.Clear();
+                return;
+            }
+
+            _preview.RebuildFromPreviewRegex(document, regex);
+            _editor.RebuildFromEditorRegex(editorBuffer, regex);
             return;
         }
 
@@ -81,6 +118,7 @@ internal sealed class SearchIndex
     public void Clear()
     {
         Query = string.Empty;
+        HasInvalidRegex = false;
         _preview.Clear();
         _editor.Clear();
     }
@@ -185,6 +223,87 @@ internal sealed class SearchIndex
             _matches.Clear();
             _activeIndex = -1;
             Snapshot = SearchResultSet.Empty(_target);
+        }
+
+        public void RebuildFromPreviewRegex(DocumentLayout document, Regex regex)
+        {
+            _matches.Clear();
+            ReadOnlyMemory<StyledLine> lineMem = document.LineMemory;
+            int count = lineMem.Length > 0 ? lineMem.Length : document.Lines.Count;
+            ReadOnlySpan<StyledLine> lines = lineMem.Span;
+            bool useSpan = lines.Length == count;
+
+            for (int lineIdx = 0; lineIdx < count; lineIdx++)
+            {
+                StyledLine line = useSpan ? lines[lineIdx] : document.Lines[lineIdx];
+                if (line.IsCodeFrameLine || line.Spans.IsEmpty)
+                {
+                    continue;
+                }
+
+                string text = ExtractPlainText(in line, ref _scratch);
+                CollectRegexMatches(lineIdx, text, regex, _matches);
+            }
+
+            CommitSnapshot();
+        }
+
+        public void RebuildFromEditorRegex(IReadOnlyTextBuffer? buffer, Regex regex)
+        {
+            _matches.Clear();
+            if (buffer is not null)
+            {
+                IReadOnlyList<string> lines = buffer.Lines;
+                for (int lineIdx = 0; lineIdx < lines.Count; lineIdx++)
+                {
+                    CollectRegexMatches(lineIdx, lines[lineIdx], regex, _matches);
+                }
+            }
+
+            CommitSnapshot();
+        }
+
+        private static string ExtractPlainText(in StyledLine line, ref char[] scratch)
+        {
+            ReadOnlySpan<StyledSpan> spans = line.Spans.Span;
+            if (spans.Length == 1)
+            {
+                return spans[0].TextSpan.ToString();
+            }
+
+            int totalLen = 0;
+            for (int i = 0; i < spans.Length; i++)
+            {
+                totalLen += spans[i].Length;
+            }
+
+            if (scratch.Length < totalLen)
+            {
+                scratch = new char[Math.Max(totalLen, scratch.Length * 2)];
+            }
+
+            int written = line.CopyPlainTextTo(scratch.AsSpan(0, totalLen));
+            return new string(scratch, 0, written);
+        }
+
+        private static void CollectRegexMatches(int lineIdx, string text, Regex regex, List<SearchMatch> destination)
+        {
+            try
+            {
+                MatchCollection found = regex.Matches(text);
+                for (int i = 0; i < found.Count; i++)
+                {
+                    Match m = found[i];
+                    if (m.Length > 0)
+                    {
+                        destination.Add(new SearchMatch(lineIdx, m.Index, m.Length));
+                    }
+                }
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                // Skip pathological lines without stalling the UI thread.
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]

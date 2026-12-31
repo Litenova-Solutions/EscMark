@@ -29,6 +29,12 @@ public sealed class ImageStripItemBounds
     /// <summary>Whether an asynchronous remote download is currently in flight.</summary>
     public bool IsRemoteLoading { get; init; }
 
+    /// <summary>Human-readable reason why the image failed to resolve or load, or <see langword="null"/> when healthy.</summary>
+    public string? FailureReason { get; init; }
+
+    /// <summary>Whether the image is suppressed for the active light or dark theme.</summary>
+    public bool IsHiddenByTheme { get; init; }
+
     /// <summary>Intrinsic pixel dimensions of the resolved image when known.</summary>
     public ImageDimensions? IntrinsicSize { get; init; }
 }

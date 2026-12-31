@@ -5,7 +5,7 @@ using EscMark.Workbench.Abstractions.Views.Layout;
 using EscMark.Workbench.Abstractions.Views.Preview;
 using EscMark.Workbench.Layout;
 
-namespace EscMark.Workbench.Panes;
+namespace EscMark.Workbench.Panes.Preview;
 
 /// <summary>
 /// Manages per-code-block horizontal scroll offsets, scrollbar dragging, and copy-feedback timing in the preview pane.
@@ -161,6 +161,11 @@ internal sealed class CodeBlockViewport
         IReadOnlyList<CodeBlockRegion> blocks = document.CodeBlocks;
         for (int i = 0; i < blocks.Count; i++)
         {
+            if (lineMetrics.IsLineHidden(blocks[i].Frame.HeaderLineIndex))
+            {
+                continue;
+            }
+
             if (ComputeCopyButtonRect(blocks[i], geometry, lineMetrics, previewScrollPx, previewWidthPercent, viewMode, sourceLineCount, showLineNumbers).Contains(x, y))
             {
                 return blocks[i].Id;
@@ -187,6 +192,11 @@ internal sealed class CodeBlockViewport
         for (int i = 0; i < blocks.Count; i++)
         {
             CodeBlockRegion block = blocks[i];
+            if (lineMetrics.IsLineHidden(block.Frame.HeaderLineIndex))
+            {
+                continue;
+            }
+
             if (block.NeedsHorizontalScroll && ComputeVisualBounds(block, geometry, lineMetrics, previewScrollPx, previewWidthPercent, viewMode, sourceLineCount, showLineNumbers).HorizontalTrackRect.Contains(x, y))
             {
                 return block.Id;
@@ -288,6 +298,11 @@ internal sealed class CodeBlockViewport
         for (int i = 0; i < blocks.Count; i++)
         {
             CodeBlockRegion block = blocks[i];
+            if (lineMetrics.IsLineHidden(block.Frame.HeaderLineIndex))
+            {
+                continue;
+            }
+
             if (block.NeedsHorizontalScroll && ComputeVisualBounds(block, geometry, lineMetrics, previewScrollPx, previewWidthPercent, viewMode, sourceLineCount, showLineNumbers).BoxRect.Contains(x, y))
             {
                 float hDelta = MathF.Abs(deltaX) > 0.01f ? deltaX * cellW * 4f : -deltaY * cellW * 4f;

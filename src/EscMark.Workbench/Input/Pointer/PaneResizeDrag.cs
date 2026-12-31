@@ -18,12 +18,7 @@ internal sealed class PaneResizeDrag : IActiveDrag
 
     public void OnMove(int x, int y)
     {
-        int outerGap = _workbench.Appearance.Style switch
-        {
-            UiStyle.Islands => WorkspaceLayoutDefaults.IslandGapPx,
-            UiStyle.ClassicTui => WorkspaceLayoutDefaults.ClassicGapPx,
-            _ => 0,
-        };
+        int outerGap = WorkspaceLayoutDefaults.GetOuterGapPx(_workbench.Appearance.Style);
         if (_isTreeDivider)
         {
             int innerWidth = Math.Max(1, _workbench.Layout.ViewportWidthPx - (outerGap * 2));

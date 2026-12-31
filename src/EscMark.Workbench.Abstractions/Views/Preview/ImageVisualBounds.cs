@@ -23,6 +23,12 @@ public sealed class ImageVisualBounds
     /// <summary>Whether the remote image download is currently in progress.</summary>
     public bool IsRemoteLoading { get; init; }
 
+    /// <summary>Human-readable reason why the image failed to resolve or load, or <see langword="null"/> when healthy.</summary>
+    public string? FailureReason { get; init; }
+
+    /// <summary>Whether the image is suppressed for the active light or dark theme.</summary>
+    public bool IsHiddenByTheme { get; init; }
+
     /// <summary>Intrinsic pixel dimensions probed from the local image header, or <see langword="null"/> when unavailable.</summary>
     public ImageDimensions? IntrinsicSize { get; init; }
 }

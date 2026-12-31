@@ -131,6 +131,9 @@ public abstract class InputEvent
 
         /// <summary>Optional H3 glyph advance width in pixels.</summary>
         public int Heading3CellWidthPx { get; init; }
+
+        /// <summary>Display DPI scale factor reported by the host surface.</summary>
+        public float DpiScale { get; init; } = 1.0f;
     }
 
     /// <summary>Clipboard text delivered by the host in response to a paste request.</summary>
@@ -142,4 +145,49 @@ public abstract class InputEvent
 
     /// <summary>Signals that one or more background remote image fetches completed and preview image bounds should refresh.</summary>
     public sealed class RemoteImagesUpdated : InputEvent;
+
+    /// <summary>One or more filesystem paths were dropped onto the window.</summary>
+    public sealed class FilesDropped : InputEvent
+    {
+        /// <summary>Dropped file or folder paths.</summary>
+        public required IReadOnlyList<string> Paths { get; init; }
+    }
+
+    /// <summary>A file path was selected through an external host open dialog.</summary>
+    public sealed class ExternalFileOpened : InputEvent
+    {
+        /// <summary>Absolute path of the selected file.</summary>
+        public required string FilePath { get; init; }
+    }
+
+    /// <summary>A folder path was selected through an external host folder dialog.</summary>
+    public sealed class ExternalFolderOpened : InputEvent
+    {
+        /// <summary>Absolute path of the selected workspace folder.</summary>
+        public required string FolderPath { get; init; }
+    }
+
+    /// <summary>A destination file path was chosen through an external host save dialog.</summary>
+    public sealed class ExternalSavePathChosen : InputEvent
+    {
+        /// <summary>Absolute destination file path chosen by the user.</summary>
+        public required string FilePath { get; init; }
+
+        /// <summary>Export format when the dialog was requested for exporting, or <see langword="null"/> for Save As.</summary>
+        public ExportFormat? ExportFormat { get; init; }
+    }
+
+    /// <summary>PNG image bytes were pasted from the operating system clipboard.</summary>
+    public sealed class ImagePasted : InputEvent
+    {
+        /// <summary>Encoded PNG bytes of the pasted image.</summary>
+        public required byte[] PngBytes { get; init; }
+    }
+
+    /// <summary>The operating system light or dark theme preference changed.</summary>
+    public sealed class SystemThemeChanged : InputEvent
+    {
+        /// <summary>True when the system prefers a dark appearance; false for light.</summary>
+        public required bool IsDark { get; init; }
+    }
 }
