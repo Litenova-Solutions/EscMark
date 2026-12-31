@@ -519,16 +519,257 @@ Drag across this entire section and copy (`Ctrl+C`) to verify that bullets, task
 
 ---
 
+## GitHub Alerts (All 5 Callout Kinds)
+
+> [!NOTE]
+> Useful context that users should know, even when skimming content.
+
+> [!TIP]
+> Click the `Source` toggle on any Mermaid diagram or LaTeX display math block below to inspect or copy raw syntax.
+
+> [!IMPORTANT]
+> Key information users need to know to achieve their goal, rendered with a distinct purple left accent bar.
+
+> [!WARNING]
+> Urgent information that needs immediate user attention to avoid unexpected behavior.
+
+> [!CAUTION]
+> Advises about risks or negative outcomes of certain actions, rendered with a red accent bar.
+
+---
+
+## Native Mermaid Diagrams (All 6 Supported Types + Fallback)
+
+Every diagram below is rendered natively in pure C# by `EscMark.Diagrams` to a theme-aware vector SVG with zero browser engine or JavaScript runtime. Press `Ctrl+Shift+T` to switch Dark/Light themes and verify live re-theming, or click `Source` in the top-right corner of any card to toggle raw Mermaid syntax.
+
+### 1. Flowchart (Subgraphs, Shapes, Decisions, and Edge Labels)
+
+```mermaid
+flowchart LR
+  subgraph Input
+    A[Markdown Source] --> B(EscMark.Html)
+  end
+  B --> C{Diagram Block?}
+  C -->|Mermaid| D([EscMark.Diagrams])
+  C -->|Prose| E[LayoutComposer]
+  D --> F[(Wayland SHM)]
+  E --> F
+```
+
+### 2. Sequence Diagram (Actors, Alt/Else Fragments, Dashed Replies, and Notes)
+
+```mermaid
+sequenceDiagram
+  actor User
+  participant App as EscMark
+  participant Svg as librsvg
+  User->>App: Open kitchen-sink.md
+  App->>Svg: Rasterize SVG at 1:1 DPI
+  alt Texture Cache Hit
+    Svg-->>App: Cached BGRA texture
+  else Texture Cache Miss
+    Svg-->>App: Exact-pixel Cairo render
+  end
+  Note over User,App: Presented on Wayland wl_shm at VSync
+```
+
+### 3. State Diagram (`stateDiagram-v2`)
+
+```mermaid
+stateDiagram-v2
+  [*] --> StartPage
+  StartPage --> Loading : Open File / Drop
+  Loading --> Viewing : Parse OK
+  Loading --> Error : I/O Error
+  Viewing --> Editing : Press i
+  Editing --> Viewing : Save / Esc
+  Viewing --> [*]
+```
+
+### 4. Class Diagram (`classDiagram`)
+
+```mermaid
+classDiagram
+  class IMarkdownDocument {
+    +string SourceText
+    +CreateLayout() DocumentLayout
+    +ExportHtml() string
+  }
+  class MarkdownDocument {
+    -string _source
+    +WithLineEdit() MarkdownDocument
+  }
+  class IDiagramRenderer {
+    +Render() DiagramRenderResult
+  }
+  IMarkdownDocument <|.. MarkdownDocument
+  MarkdownDocument ..> IDiagramRenderer : diagrams
+```
+
+### 5. Entity-Relationship Diagram (`erDiagram`)
+
+```mermaid
+erDiagram
+  WORKSPACE ||--o{ DOCUMENT : contains
+  DOCUMENT ||--|{ BLOCK : parses
+  DOCUMENT ||--o{ DIAGRAM : embeds
+```
+
+### 6. Pie Chart (`pie title ...`)
+
+```mermaid
+pie title EscMark Frame Budget Share
+  "Parse & Layout" : 20
+  "Glyph & SVG Raster" : 55
+  "Wayland Present" : 25
+```
+
+### 7. Unsupported Mermaid Diagram (Graceful Fallback Card)
+
+```mermaid
+sankey-beta
+Source,Target,10
+```
+
+---
+
+## Native LaTeX Math (Display and Inline)
+
+Display math blocks (`$$...$$`) render as vector SVGs with fractions, radicals, superscripts/subscripts, and summation limits; click `Source` to view the raw TeX.
+
+$$
+x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
+$$
+
+$$
+\sum_{i=1}^{n} i^2 = \frac{n(n+1)(2n+1)}{6}
+$$
+
+Inline math renders smoothly in prose: Einstein's mass-energy relation $E = mc^2$ and Greek inequalities $\alpha + \beta \leq \gamma$, while ordinary currency values like $5 and $10 stay literal without false math triggers[^math-note].
+
+---
+
+## Expanded GitHub HTML, Inline Images, and Media Parity
+
+### <img src="../packaging/linux/escmark.svg" alt="EscMark" width="24" height="24"> Inline SVG Icon Inside a Heading
+
+Inline icons inside headings align flush with scaled heading text without placeholder artifacts. Trailing punctuation right after inline code like `#pragma warning disable`, or `EscMark.Diagrams`. stays attached to the preceding token instead of wrapping onto an orphan line[^wrap-note].
+
+### Markdown Table with Inline Shields.io Badges
+
+| Project | NuGet / Release | CI / Notes |
+| --- | --- | --- |
+| EscMark | [![Release](https://img.shields.io/github/v/release/Litenova-Solutions/EscMark?label=Release)](https://github.com/Litenova-Solutions/EscMark/releases/latest) | [![CI](https://img.shields.io/github/actions/workflow/status/Litenova-Solutions/EscMark/ci.yml?label=CI)](https://github.com/Litenova-Solutions/EscMark/actions/workflows/ci.yml) |
+| EscMark License | [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE) | Exact 20 px height at 1x DPI |
+
+### 50% / 50% HTML Screenshot Comparison Grid
+
+<table>
+  <tr>
+    <td width="50%"><img src="../docs/screenshots/escmark-islands-dark.png" alt="EscMark Dark"></td>
+    <td width="50%"><img src="../docs/screenshots/escmark-islands-light.png" alt="EscMark Light"></td>
+  </tr>
+</table>
+
+### Multi-Line Linked `<picture>` and Theme-Only Fragments (`#gh-dark-mode-only` / `#gh-light-mode-only`)
+
+Press `Ctrl+Shift+T` to toggle Dark and Light themes and verify both the `<picture>` lockup and the `#gh-dark-mode-only` / `#gh-light-mode-only` image swap:
+
+<a href="https://github.com/Litenova-Solutions/EscMark">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/escmark-lockup-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="../docs/assets/escmark-lockup-light.png">
+    <img src="../docs/assets/escmark-lockup-light.png" alt="EscMark Theme Lockup" height="56">
+  </picture>
+</a>
+
+![Dark Mode Only Lockup](../docs/assets/escmark-lockup-dark.png#gh-dark-mode-only)
+![Light Mode Only Lockup](../docs/assets/escmark-lockup-light.png#gh-light-mode-only)
+
+### Embedded Offline `data:image/svg+xml` URI
+
+![Offline Data URI SVG](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMTAiIGhlaWdodD0iMjQiPjxyZWN0IHdpZHRoPSIyMTAiIGhlaWdodD0iMjQiIHJ4PSI0IiBmaWxsPSIjMmU2ZmMwIi8+PHRleHQgeD0iMTA1IiB5PSIxNiIgZmlsbD0iI2ZmZiIgZm9udC1mYW1pbHk9InNhbnMtc2VyaWYiIGZvbnQtc2l6ZT0iMTIiIHRleHQtYW5jaG9yPSJtaWRkbGUiPkRhdGEgVVJJIFNWRyBSZW5kZXIgT0s8L3RleHQ+PC9zdmc+)
+
+### Interactive `<details>` Disclosure Sections (Click to Expand / Collapse)
+
+<details open>
+<summary>Initially Open Disclosure Section with Nested Fenced C# Code</summary>
+
+Click the summary heading above to collapse this section and hide both the prose and the syntax-highlighted code block cleanly.
+
+```csharp
+using EscMark.Diagrams;
+using EscMark.Diagrams.Abstractions;
+
+IDiagramRenderer renderer = DiagramRendererFactory.CreateDefault();
+DiagramRenderResult result = renderer.Render(DiagramKind.Mermaid, "flowchart LR\n  A --> B", DiagramThemeColors.DefaultDark);
+```
+
+</details>
+
+<details>
+<summary>Initially Collapsed Disclosure Section with Hidden Code Block</summary>
+
+This paragraph and the code block below start hidden and appear cleanly when you click the summary chevron.
+
+```json
+{
+  "details": "expanded",
+  "nestedCodeHiddenWhileCollapsed": true
+}
+```
+
+</details>
+
+### Extra HTML Elements (`<pre><code>`, `<p align="right">`, `<br/>`, `<dl>`, `<figure>`, `<caption>`, `colspan`)
+
+<pre><code class="language-json">{"renderer": "EscMark.Wayland", "aot": true, "dependencies": 0}</code></pre>
+
+<p align="right">Right-aligned HTML paragraph<br/>Second line forced by an explicit br tag</p>
+
+<dl>
+  <dt>EscMark.Diagrams</dt>
+  <dd>Zero-dependency Native AOT Mermaid and LaTeX display math SVG engine.</dd>
+  <dt>EscMark.Wayland</dt>
+  <dd>Direct libwayland-client SHM surface host with premultiplied-alpha and area-filtered blitting.</dd>
+</dl>
+
+<figure>
+  <img src="../docs/screenshots/escmark-code-and-find.png" alt="Code and Find Screenshot" width="420">
+  <figcaption>Figure 1: Native HTML figure and figcaption block rendered in Preview.</figcaption>
+</figure>
+
+<table>
+  <caption>HTML Table Caption with Colspan</caption>
+  <tr>
+    <th colspan="2">Engine Capabilities</th>
+  </tr>
+  <tr>
+    <td>SVG Rasterization</td>
+    <td>Exact target pixels via librsvg + Cairo</td>
+  </tr>
+  <tr>
+    <td>PDF Export</td>
+    <td>Runtime-loaded libcairo.so.2 vector A4 pages</td>
+  </tr>
+</table>
+
+---
+
 ## Interactive QA Checklist (Test Every Feature Here)
 
-1. **Table Format Pill Visibility:** Hover Table 1 (aligned: no `Format` button) vs. Table 2 (unaligned: `Format` button appears).
-2. **Scroll-Preserving Format:** Leave caret at line 1, scroll Editor to Table 2, click `Format` -> Editor stays at Table 2.
-3. **Scrollable Editor Blocks:** Scroll inside the C# or wide Table 3 block in Editor with `Shift+Wheel` or drag its scrollbar; toggle `View` -> `Scrollable Blocks` to compare wrapped vs. scrollable mode.
-4. **Clean Table & Chrome Selection:** Drag across wrapped lines in Table 1 (`Notes` cell), across multiple cells/rows in Table 3, across the 3-level blockquote, and across the task list; paste into a scratchpad to verify zero border/marker glyphs.
-5. **Native HTML & Theme Swap:** Press `Ctrl+Shift+T` while viewing the HTML section to verify dark/light `<picture>` logo switching and centered badges/links.
-6. **Find Bar (`Ctrl+F`):** Search `computeScrollbarThumb`, toggle `Aa` Match Case, press `Enter` / `Shift+Enter`, and confirm both panes scroll and highlight cleanly.
-7. **Image Viewer, Remote Images, SVG & Navigation History:** Click any local, remote, linked, or SVG image to open the Image Viewer (`Wheel` zoom, click-drag pan, `[` / `]` cycle, `Open Link` on linked images); click the floating `Open Link` pill to navigate in-place (`Alt+Left` / `Alt+Right` for Back/Forward) or `Ctrl+Click` / middle-click any local link to open it in a new EscMark window; toggle `View` -> `Remote Images` to switch between cached remote images and offline cards; press `o` in Preview to open the Link Picker.
-8. **Vim & Box Editing:** Press `i` to edit, `Alt+Drag` to box-select columns, `Ctrl+Z` / `Ctrl+Y` to undo/redo, and `Ctrl+Q` while dirty to verify the Unsaved Changes guard.
+Click any checkbox directly in Preview to toggle `[ ]` / `[x]` live in the source buffer (which marks the tab dirty with `[+]`). Also open [frontmatter-demo.md](frontmatter-demo.md) from the sidebar to test YAML frontmatter, multi-tab switching, and workspace search!
+
+- [ ] **Start Page & Zero-Arg Launch:** Run `escmark` with no arguments from `$HOME`; verify instant Start Page with `Open File...`, `Open Folder`, `New Document`, Recent Files/Folders, and drag-and-drop.
+- [ ] **Multi-Tab Document Bar:** Open [frontmatter-demo.md](frontmatter-demo.md) alongside this file (`Ctrl+T` new tab, `Ctrl+Tab` cycle, `Alt+1` / `Alt+2` jump, `Ctrl+W` close with unsaved guard).
+- [ ] **Document Outline Sidebar (`Ctrl+Shift+M`):** Switch the sidebar between `Files` and `Outline`, scroll Preview to watch the active heading track live, and click headings in `Outline` to jump cleanly.
+- [ ] **Find & Replace (`Ctrl+H`) + Regex (`.*`):** Search `computeScrollbarThumb` or regex `EscMark\.\w+`, toggle `Aa` Match Case and `.*` Regex, expand the Replace row (`>`), and test Replace / Replace All.
+- [ ] **Workspace-Wide Search (`Ctrl+Shift+F`):** Search `Mermaid` or `Frontmatter` across all Markdown files in `samples/`, toggle `Alt+C` / `Alt+R`, and press `Enter` to jump directly to a match.
+- [ ] **Mermaid, Math, Alerts & Disclosure:** Inspect all 5 GitHub alerts, all 6 Mermaid diagrams plus the `sankey-beta` fallback, both display math formulas, toggle `Source` / `Diagram`, and expand/collapse both `<details>` sections.
+- [ ] **Images, Badges, SVG & Theme Swap:** Toggle `View` -> `Remote Images` (or launch with `--remote-images`), press `Ctrl+Shift+T` to verify `<picture>` and `#gh-dark/light-mode-only` swaps, verify crisp 20 px Shields.io badges, and click any image to test the zoomed Image Viewer.
+- [ ] **Smart Editing & Table Tools:** Press `i` to enter Insert mode, test `Enter` list/quote auto-continuation, `Tab` / `Shift+Tab` table cell navigation, `Ctrl+B` / `Ctrl+I` / `Ctrl+E` / `Ctrl+K` inline formatting, `Ctrl+Alt+L` table formatting, and `Ctrl+V` with a PNG screenshot on the clipboard.
+- [ ] **UI Styles & System Theme Follow:** Switch between `Flat`, `Classic TUI`, `Islands`, and `Shadcn` (`View` -> `Style`) and test `View` -> `Follow System Theme`.
+- [ ] **Standalone HTML & Vector PDF Export:** Test `File` -> `Export HTML...` / `Export PDF...` or run `--export-html` / `--export-pdf` from the CLI.
 
 ---
 
@@ -541,3 +782,6 @@ When you scroll either the Editor or Preview all the way down to this final sect
 3. Select `## Multi-Language Code Blocks & Copy Button Verification` in Editor -> Preview automatically scrolls to show it.
 4. Drag the Editor scrollbar thumb directly -> Preview tracks in real time without triggering the split divider resize cursor.
 5. Drag the outer window border or corner -> the whole application window resizes smoothly without flickering.
+
+[^math-note]: GFM footnotes collect cleanly at the bottom of the document with clickable reference jumps.
+[^wrap-note]: Trailing punctuation after inline code or formatted spans remains attached to its word across soft-wrap boundaries.

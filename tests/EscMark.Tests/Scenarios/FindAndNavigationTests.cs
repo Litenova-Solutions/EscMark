@@ -9,6 +9,8 @@ using EscMark.Workbench.Abstractions.Commands;
 using EscMark.Workbench.Abstractions.Input;
 using EscMark.Workbench.Abstractions.Platform;
 using EscMark.Workbench.Abstractions.Settings;
+using EscMark.Workbench.Abstractions.Theming;
+using EscMark.Workbench.Abstractions.Views.Chrome;
 using EscMark.Workbench.Abstractions.Views.Dialogs;
 using EscMark.Workbench.Abstractions.Views.Layout;
 using EscMark.Workbench.Abstractions.Views.Preview;
@@ -69,8 +71,10 @@ public sealed class FindAndNavigationTests
         Assert.Equal(ViewMode.SplitHorizontal, wb.Appearance.ViewMode);
 
         // Format tables command executes without throwing and preserves table count.
+        int tableCountBefore = wb.Document.MarkdownDocument.Tables.Count;
+        Assert.Equal(4, tableCountBefore);
         wb.Execute(new DocumentCommand.FormatTables());
-        Assert.Equal(3, wb.Document.MarkdownDocument.Tables.Count);
+        Assert.Equal(tableCountBefore, wb.Document.MarkdownDocument.Tables.Count);
 
         // Modal dialogs open and close cleanly with Escape.
         wb.Execute(new DialogCommand.ShowAbout());
@@ -285,6 +289,53 @@ public sealed class FindAndNavigationTests
             dlgLayout.DontSaveButton.X + (dlgLayout.DontSaveButton.Width / 2),
             dlgLayout.DontSaveButton.Y + (dlgLayout.DontSaveButton.Height / 2));
         Assert.Equal(Path.GetFullPath(secondPath), wb.Document.ActiveFile?.FullPath);
+    }
+
+    [Fact]
+    public void ShadcnStyleAndPalettesParseLayoutSwitchAndPairDarkLight()
+    {
+        IMarkdownDocumentFactory mdFactory = MarkdownDocumentFactory.CreateDefault(HtmlParserFactory.CreateDefault());
+        IWorkbenchFactory wbFactory = WorkbenchFactory.CreateDefault(mdFactory);
+
+        Assert.Equal(UiStyle.Shadcn, wbFactory.StyleParser.Parse("shadcn"));
+        Assert.Equal(UiStyle.Shadcn, wbFactory.StyleParser.Parse("shadcn-ui"));
+        Assert.Equal(UiStyle.Shadcn, wbFactory.StyleParser.Parse("ShadcnUI"));
+
+        using var session = new WorkbenchTestSession(RepoPaths.KitchenSinkPath, ViewMode.SplitHorizontal, showFileTree: true);
+        IWorkbench wb = session.Workbench;
+
+        wb.Execute(new ThemeCommand.SetStyle { Style = UiStyle.Shadcn });
+        Assert.Equal(UiStyle.Shadcn, wb.Appearance.Style);
+        Assert.True(wb.Appearance.UseScaledHeadings);
+        Assert.Equal(10, wb.Layout.FileTreeRect.X);
+        Assert.Equal(10, wb.Layout.TreeSplitterRect.Width);
+        Assert.Equal(10, wb.Layout.SplitDividerRect.Width);
+
+        wb.Execute(new ThemeCommand.SelectBuiltInTheme { Theme = BuiltInTheme.ShadcnDark });
+        Assert.Equal("Shadcn Dark", wb.Appearance.ActiveThemeName);
+        Assert.False(wb.Appearance.IsLightTheme);
+
+        wb.Execute(new ThemeCommand.ToggleDarkLight());
+        Assert.Equal("Shadcn Light", wb.Appearance.ActiveThemeName);
+        Assert.True(wb.Appearance.IsLightTheme);
+
+        wb.Execute(new ThemeCommand.ToggleDarkLight());
+        Assert.Equal("Shadcn Dark", wb.Appearance.ActiveThemeName);
+        Assert.False(wb.Appearance.IsLightTheme);
+
+        // Appearance popup exposes Shadcn themes and Shadcn style.
+        wb.Execute(new ThemeCommand.ToggleAppearancePopup());
+        Assert.True(wb.Chrome.IsAppearancePopupOpen);
+        IReadOnlyList<PopupItem> appearanceItems = wb.Chrome.Snapshot.AppearancePopupItems;
+        Assert.Contains(appearanceItems, item => item.Entry.Label == "Shadcn Dark" && item.Entry.IsChecked);
+        Assert.Contains(appearanceItems, item => item.Entry.Label == "Shadcn Light" && !item.Entry.IsChecked);
+        Assert.Contains(appearanceItems, item => item.Entry.Label == "Shadcn" && item.Entry.IsChecked);
+
+        WorkbenchSettings captured = wb.Appearance.CaptureSettings(1440, 900, 14);
+        Assert.Equal(UiStyle.Shadcn, captured.Style);
+        Assert.Equal("Shadcn Dark", captured.Theme);
+        Assert.Equal("Shadcn Dark", captured.LastDarkTheme);
+        Assert.Equal("Shadcn Light", captured.LastLightTheme);
     }
 
     private sealed class FixedImageSizeReader : IImageSizeReader

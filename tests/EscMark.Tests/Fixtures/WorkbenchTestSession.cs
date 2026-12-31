@@ -13,7 +13,7 @@ namespace EscMark.Tests.Fixtures;
 internal sealed class WorkbenchTestSession : IDisposable
 {
     public WorkbenchTestSession(
-        string targetPath,
+        string? targetPath,
         ViewMode viewMode = ViewMode.SplitHorizontal,
         bool showFileTree = true,
         int widthPx = 1440,

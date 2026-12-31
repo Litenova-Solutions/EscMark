@@ -9,16 +9,17 @@ Thank you for your interest in contributing to EscMark.
 
 ## Architecture and Rules
 
-EscMark enforces strict inward dependencies across five projects (`EscMark.Markdown.Abstractions`, `EscMark.Markdown`, `EscMark.Workbench.Abstractions`, `EscMark.Workbench`, `EscMark.Linux`) with `TreatWarningsAsErrors=true`, `Nullable=enable`, XML documentation (`CS1591`), and Native AOT (`PublishAot=true`) compatibility.
+EscMark enforces strict inward dependencies across eleven projects (`EscMark.Html.Abstractions`, `EscMark.Html`, `EscMark.Diagrams.Abstractions`, `EscMark.Diagrams`, `EscMark.Markdown.Abstractions`, `EscMark.Markdown`, `EscMark.Workbench.Abstractions`, `EscMark.Workbench`, `EscMark.Wayland.Abstractions`, `EscMark.Wayland`, `EscMark.Linux`) with `TreatWarningsAsErrors=true`, `Nullable=enable`, XML documentation (`CS1591`), and Native AOT (`PublishAot=true`) compatibility.
 
 Read [AGENTS.md](AGENTS.md) before making structural changes for folder budgets, encapsulation rules, naming conventions, and coding standards. Read [docs/TESTING.md](docs/TESTING.md) for EscMark's end-to-end functional and visual testing architecture before writing tests.
 
 ## Building and Verifying Locally
 
-Run a full Release build (must produce zero warnings and zero errors):
+Run a full Release build and automated test suite (must produce zero warnings and zero errors):
 
 ```bash
 dotnet build -c Release
+dotnet test -c Release --no-build
 ```
 
 Publish and install the local Native AOT binary to `~/.local/bin/escmark`:

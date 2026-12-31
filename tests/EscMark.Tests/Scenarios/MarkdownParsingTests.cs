@@ -2,7 +2,9 @@ using EscMark.Html;
 using EscMark.Markdown;
 using EscMark.Markdown.Abstractions;
 using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Markdown.Abstractions.Tables;
 using Xunit;
@@ -150,5 +152,141 @@ public sealed class MarkdownParsingTests
         Assert.Equal(3000, hugeLayout.HeadingLineIndices.Count);
         Assert.True(hugeLayout.FindAdjacentHeading(500, forward: true) > 500);
         Assert.True(hugeLayout.FindAdjacentHeading(500, forward: false) < 500);
+    }
+
+    [Fact]
+    public void InlineBadgesWordWrapPunctuationAndThemeSuffixesWorkCorrectly()
+    {
+        string md = """
+            | Package | Status |
+            | --- | --- |
+            | Fuse | [![NuGet](https://img.shields.io/nuget/v/Fuse.svg)](https://www.nuget.org/packages/Fuse) |
+
+            This sentence tests `#pragma warning disable`, bloated wrapper layers and punctuation attachment.
+
+            ![Dark Banner](assets/dark.png#gh-dark-mode-only)
+
+            ![Light Banner](assets/light.png#gh-light-mode-only)
+            """;
+
+        IMarkdownDocument doc = _factory.Create(md);
+        DocumentLayout layout = doc.CreateLayout(new DocumentLayoutOptions { MaxColumns = 44 });
+
+        InlineImageRegion badge = Assert.Single(layout.InlineImages);
+        Assert.Equal("https://img.shields.io/nuget/v/Fuse.svg", badge.Source);
+        Assert.Equal("https://www.nuget.org/packages/Fuse", badge.LinkTarget);
+        Assert.Equal("NuGet", badge.AltText);
+
+        // Verify punctuation immediately after inline code never wraps to start a new line.
+        for (int i = 0; i < layout.Lines.Count; i++)
+        {
+            string plain = layout.Lines[i].ExtractPlainText();
+            Assert.False(plain.StartsWith(", ", StringComparison.Ordinal), $"Orphan leading comma on line {i}: '{plain}'");
+        }
+
+        List<ImageRegion> images = layout.Images.ToList();
+        Assert.Contains(images, static img => img.Source.Contains("dark.png", StringComparison.Ordinal) && img.ThemeVisibility == ImageThemeVisibility.DarkOnly);
+        Assert.Contains(images, static img => img.Source.Contains("light.png", StringComparison.Ordinal) && img.ThemeVisibility == ImageThemeVisibility.LightOnly);
+    }
+
+    [Fact]
+    public void AlertsFrontmatterFootnotesCheckboxesDiagramsMathHeadingsAndHtmlExportWork()
+    {
+        string md = """
+            ---
+            title: EscMark Spec
+            status: Active
+            ---
+
+            # Overview Guide
+
+            > [!NOTE]
+            > Helpful note body.
+
+            > [!WARNING]
+            > Watch out for edge cases.
+
+            > [!CAUTION]
+            > Irreversible action.
+
+            Paragraph with footnote[^fn1] and inline math $E = mc^2$ and $\alpha + \beta \leq \gamma$, plus prices $5 and $10.
+
+            - [ ] Pending task
+            - [x] Completed task
+
+            ```mermaid
+            graph TD
+              A --> B
+            ```
+
+            $$
+            x^2 + y^2 = z^2
+            $$
+
+            [^fn1]: Footnote explanation text.
+            """;
+
+        IMarkdownDocument doc = _factory.Create(md);
+        DocumentLayout layout = doc.CreateLayout(new DocumentLayoutOptions { MaxColumns = 100, UseScaledHeadings = true });
+
+        // Frontmatter parsed into a compact table.
+        MarkdownBlock.Table frontmatter = Assert.Single(doc.Blocks.OfType<MarkdownBlock.Table>());
+        Assert.Equal(2, frontmatter.Rows.Count);
+        Assert.Equal("title", frontmatter.Rows[0].Cells[0].Spans.Span[0].Text);
+
+        // GitHub Alerts parsed into CalloutRegion entries.
+        Assert.Equal(3, layout.Callouts.Count);
+        Assert.Equal(AlertKind.Note, layout.Callouts[0].Kind);
+        Assert.Equal(AlertKind.Warning, layout.Callouts[1].Kind);
+        Assert.Equal(AlertKind.Caution, layout.Callouts[2].Kind);
+
+        // Footnotes linked and rendered at the bottom.
+        string allPlain = string.Join('\n', layout.Lines.Select(static l => l.ExtractPlainText()));
+        Assert.Contains("[1]", allPlain, StringComparison.Ordinal);
+        Assert.Contains("Footnote explanation text.", allPlain, StringComparison.Ordinal);
+        Assert.Contains(layout.Lines.SelectMany(static l => l.Spans.ToArray()), static s => s.Text == "[1]" && s.LinkTarget == "#fn-fn1");
+
+        // Inline math converted to Unicode while currency values stay literal.
+        Assert.Contains("E = mc\u00B2", allPlain, StringComparison.Ordinal);
+        Assert.Contains("\u03B1 + \u03B2 \u2264 \u03B3", allPlain, StringComparison.Ordinal);
+        Assert.Contains("$5 and $10", allPlain, StringComparison.Ordinal);
+
+        // Task checkboxes recorded with accurate source coordinates.
+        Assert.Equal(2, layout.TaskCheckboxes.Count);
+        Assert.False(layout.TaskCheckboxes[0].IsChecked);
+        Assert.True(layout.TaskCheckboxes[1].IsChecked);
+        string pendingLine = doc.SourceLines[layout.TaskCheckboxes[0].SourceLine - 1];
+        Assert.Equal(' ', pendingLine[layout.TaskCheckboxes[0].BracketContentOffset]);
+        string doneLine = doc.SourceLines[layout.TaskCheckboxes[1].SourceLine - 1];
+        Assert.Equal('x', doneLine[layout.TaskCheckboxes[1].BracketContentOffset]);
+
+        // Mermaid and display math diagram regions.
+        Assert.Equal(2, layout.Diagrams.Count);
+        Assert.Equal(DiagramBlockKind.Mermaid, layout.Diagrams[0].Kind);
+        Assert.Equal(DiagramBlockKind.MathDisplay, layout.Diagrams[1].Kind);
+        Assert.Same(layout.Diagrams[0], layout.FindDiagram(layout.Diagrams[0].Id));
+
+        // Document heading outline extraction.
+        DocumentHeading heading = Assert.Single(layout.Headings);
+        Assert.Equal(1, heading.Level);
+        Assert.Equal("Overview Guide", heading.Title);
+        Assert.Equal("overview-guide", heading.AnchorSlug);
+
+        // Standalone HTML export with custom diagram SVG callback.
+        string html = doc.ExportHtml(new HtmlExportOptions
+        {
+            Title = "Spec Export",
+            IsDarkTheme = true,
+            RenderDiagramSvg = static (kind, _) => kind == DiagramBlockKind.Mermaid ? "<svg data-kind=\"mermaid\"></svg>" : null,
+        });
+        Assert.Contains("<!DOCTYPE html>", html, StringComparison.Ordinal);
+        Assert.Contains("data-theme=\"dark\"", html, StringComparison.Ordinal);
+        Assert.Contains("<title>Spec Export</title>", html, StringComparison.Ordinal);
+        Assert.Contains("<h1 id=\"overview-guide\">", html, StringComparison.Ordinal);
+        Assert.Contains("<svg data-kind=\"mermaid\"></svg>", html, StringComparison.Ordinal);
+        Assert.Contains("diagram-fallback", html, StringComparison.Ordinal);
+        Assert.Contains("callout-note", html, StringComparison.Ordinal);
+        Assert.Contains("callout-warning", html, StringComparison.Ordinal);
+        Assert.Contains("callout-caution", html, StringComparison.Ordinal);
     }
 }

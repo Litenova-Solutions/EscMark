@@ -30,6 +30,8 @@ jobs:
             libsdl2-dev \
             libfreetype-dev \
             libfontconfig-dev \
+            libcairo2 \
+            librsvg2-2 \
             fonts-dejavu-core
 
       - name: Setup .NET SDK
@@ -79,12 +81,14 @@ jobs:
           BIN="./publish/linux-x64/escmark"
           test -x "$BIN"
           "$BIN" --help
+          START_PAGE_FRAME=$("$BIN" --no-settings --size 1440x900 --style islands --theme rider-dark --benchmark-first-frame)
           FIRST_FRAME=$("$BIN" samples/kitchen-sink.md --no-settings --size 1440x900 --style islands --theme rider-dark --benchmark-first-frame)
           SIZE=$(du -h "$BIN" | awk '{print $1}')
           BYTES=$(stat -c%s "$BIN")
           echo "### Native AOT Binary Summary (linux-x64)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Size: **$SIZE** ($BYTES bytes)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Headless first frame: \`$FIRST_FRAME\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Start Page first frame: \`$START_PAGE_FRAME\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Kitchen Sink first frame: \`$FIRST_FRAME\`" >> "$GITHUB_STEP_SUMMARY"
           echo '```text' >> "$GITHUB_STEP_SUMMARY"
           ldd "$BIN" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"

@@ -29,7 +29,7 @@ internal static class VisualFrameRunner
     public static VisualComparisonResult RenderAndCompare(
         string binaryPath,
         string scenarioName,
-        string targetFile,
+        string? targetFile,
         string[] extraArgs,
         int? channelToleranceOverride = null,
         double? percentToleranceOverride = null)
@@ -46,7 +46,10 @@ internal static class VisualFrameRunner
             };
             psi.Environment["SDL_VIDEODRIVER"] = "dummy";
 
-            psi.ArgumentList.Add(targetFile);
+            if (!string.IsNullOrWhiteSpace(targetFile))
+            {
+                psi.ArgumentList.Add(targetFile);
+            }
             psi.ArgumentList.Add("--no-settings");
             psi.ArgumentList.Add("--size");
             psi.ArgumentList.Add(DefaultVisualSize);

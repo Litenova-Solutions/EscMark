@@ -2,7 +2,9 @@ using EscMark.Html;
 using EscMark.Markdown;
 using EscMark.Markdown.Abstractions;
 using EscMark.Markdown.Abstractions.Layout;
+using EscMark.Markdown.Abstractions.Layout.Regions;
 using EscMark.Markdown.Abstractions.Parsing;
+using EscMark.Markdown.Abstractions.Parsing.Extensions;
 using EscMark.Markdown.Abstractions.Styling;
 using EscMark.Tests.Fixtures;
 using EscMark.Workbench.Abstractions.Views.Layout;
@@ -141,5 +143,184 @@ public sealed class HtmlAndPreviewRenderingTests
         Assert.Contains(allSpans, static s => s.Text.Contains("inline bold", StringComparison.Ordinal) && s.Style.Flags.HasFlag(TextStyleFlags.Bold));
         Assert.Contains(allSpans, static s => s.Text.Contains("Removed", StringComparison.Ordinal) && s.Style.Flags.HasFlag(TextStyleFlags.Strikethrough));
         Assert.Contains(allSpans, static s => s.Text.Contains("Esc", StringComparison.Ordinal) && s.Style.Background == ColorSlot.Surface);
+    }
+
+    [Fact]
+    public void InlineHeadingImagesScreenshotGridsLinkedPicturesDetailsAndHtmlConstructsRender()
+    {
+        string md = """
+            # <img src="docs/assets/fuse-icon.svg" width="32" height="32"> Fuse
+
+            <table>
+              <tr>
+                <td width="50%"><img src="docs/shot-a.png" alt="Shot A"></td>
+                <td width="50%"><img src="docs/shot-b.png" alt="Shot B"></td>
+              </tr>
+            </table>
+
+            <a href="https://example.org/hero"><picture><source media="(prefers-color-scheme: dark)" srcset="hero-dark.png"><img src="hero-light.png" alt="Hero"></picture></a>
+
+            - List item intro
+              ![Item Screenshot](docs/item.png)
+
+            <details open>
+              <summary>Code Example</summary>
+
+            ```csharp
+            var answer = 42;
+            ```
+
+            </details>
+
+            <pre><code class="language-json">{"ok": true}</code></pre>
+
+            <p align="right">Right aligned text<br/>Second line</p>
+
+            <dl>
+              <dt>Term</dt>
+              <dd>Definition</dd>
+            </dl>
+
+            <figure>
+              <img src="docs/fig.png" alt="Figure">
+              <figcaption>Figure caption</figcaption>
+            </figure>
+            """;
+
+        IMarkdownDocument doc = _factory.Create(md);
+        DocumentLayout layout = doc.CreateLayout(new DocumentLayoutOptions { MaxColumns = 100, UseScaledHeadings = true });
+
+        // Inline <img> inside H1 heading.
+        Assert.Contains(layout.InlineImages, static img =>
+            img.Source == "docs/assets/fuse-icon.svg"
+            && img.PreferredWidthPx == 32
+            && img.PreferredHeightPx == 32);
+
+        // HTML table 50%/50% image grid becomes an ImageStrip with WidthPercent == 50.
+        ImageStripRegion grid = Assert.Single(layout.ImageStrips);
+        Assert.Equal(2, grid.Items.Count);
+        Assert.Equal(50, grid.Items[0].WidthPercent);
+        Assert.Equal(50, grid.Items[1].WidthPercent);
+
+        // <a href><picture>...</picture></a> becomes a linked Image block with dark source.
+        Assert.Contains(layout.Images, static img =>
+            img.LinkTarget == "https://example.org/hero"
+            && img.DarkSource == "hero-dark.png"
+            && img.Source == "hero-light.png");
+
+        // Image inside list item continuation line.
+        Assert.Contains(layout.Images, static img => img.Source == "docs/item.png");
+
+        // <details open> with nested Markdown code fence.
+        DetailsRegion details = Assert.Single(layout.DetailsSections);
+        Assert.True(details.IsInitiallyOpen);
+        Assert.True(details.BodyEndLineIndexExclusive > details.BodyStartLineIndex);
+        Assert.Contains(doc.Blocks.OfType<MarkdownBlock.CodeFence>(), static c => c.LanguageLabel == "csharp" && c.RawCode.Contains("answer = 42", StringComparison.Ordinal));
+
+        // <pre><code class="language-json">
+        Assert.Contains(doc.Blocks.OfType<MarkdownBlock.CodeFence>(), static c => c.LanguageLabel == "json" && c.RawCode.Contains("\"ok\": true", StringComparison.Ordinal));
+
+        // align="right" preserved on paragraph block.
+        Assert.Contains(doc.Blocks.OfType<MarkdownBlock.StyledText>(), static p => p.Alignment == TextAlignment.Right);
+
+        // <br/>, <dl>/<dt>/<dd>, and <figcaption> text rendered.
+        string allPlain = string.Join('\n', layout.Lines.Select(static l => l.ExtractPlainText()));
+        Assert.Contains("Right aligned text", allPlain, StringComparison.Ordinal);
+        Assert.Contains("Second line", allPlain, StringComparison.Ordinal);
+        Assert.Contains("Term", allPlain, StringComparison.Ordinal);
+        Assert.Contains("Definition", allPlain, StringComparison.Ordinal);
+        Assert.Contains("Figure caption", allPlain, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AllFiveGitHubAlerts_ParseAsDistinctCalloutsWithoutSharedBlockquoteSeparator()
+    {
+        const string md = """
+            > [!NOTE]
+            > Note body.
+
+            > [!TIP]
+            > Tip body.
+
+            > [!IMPORTANT]
+            > Important body.
+
+            > [!WARNING]
+            > Warning body.
+
+            > [!CAUTION]
+            > Caution body.
+            """;
+
+        IMarkdownDocument doc = _factory.Create(md);
+        DocumentLayout layout = doc.CreateLayout(new DocumentLayoutOptions { MaxColumns = 80, UseScaledHeadings = true });
+
+        Assert.Equal(5, layout.Callouts.Count);
+        Assert.Equal(AlertKind.Note, layout.Callouts[0].Kind);
+        Assert.Equal(AlertKind.Tip, layout.Callouts[1].Kind);
+        Assert.Equal(AlertKind.Important, layout.Callouts[2].Kind);
+        Assert.Equal(AlertKind.Warning, layout.Callouts[3].Kind);
+        Assert.Equal(AlertKind.Caution, layout.Callouts[4].Kind);
+
+        // Separator blank lines between consecutive alerts must not inherit blockquote depth.
+        for (int i = 0; i < layout.Callouts.Count - 1; i++)
+        {
+            int gapLine = layout.Callouts[i].EndVisualLineExclusive;
+            Assert.True(gapLine < layout.Callouts[i + 1].StartVisualLine);
+            Assert.Equal(string.Empty, layout.Lines[gapLine].ExtractPlainText().Trim());
+        }
+    }
+
+    [Fact]
+    public void MixedDetailsBlocks_ReceiveDistinctIdsAcrossMarkdownAndHtmlPaths()
+    {
+        const string md = """
+            <details open>
+            <summary>With code</summary>
+
+            ```csharp
+            int x = 1;
+            ```
+
+            </details>
+
+            <details>
+            <summary>Plain HTML</summary>
+            <p>Closed by default.</p>
+            </details>
+            """;
+
+        IMarkdownDocument doc = _factory.Create(md);
+        DocumentLayout layout = doc.CreateLayout(new DocumentLayoutOptions { MaxColumns = 80, UseScaledHeadings = true });
+
+        Assert.Equal(2, layout.DetailsSections.Count);
+        Assert.NotEqual(layout.DetailsSections[0].Id, layout.DetailsSections[1].Id);
+        Assert.True(layout.DetailsSections[0].IsInitiallyOpen);
+        Assert.False(layout.DetailsSections[1].IsInitiallyOpen);
+    }
+
+    [Fact]
+    public void MultiLineLinkedPicture_ProjectsAsLinkedImageWithoutLeakedAnchorTags()
+    {
+        const string md = """
+            <a href="https://example.org/project">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="assets/dark.svg">
+                <img src="assets/light.svg" alt="Logo" width="64">
+              </picture>
+            </a>
+            """;
+
+        IMarkdownDocument doc = _factory.Create(md);
+        DocumentLayout layout = doc.CreateLayout(new DocumentLayoutOptions { MaxColumns = 80, UseScaledHeadings = true });
+
+        ImageRegion img = Assert.Single(layout.Images);
+        Assert.Equal("https://example.org/project", img.LinkTarget);
+        Assert.Equal("assets/dark.svg", img.DarkSource);
+        Assert.Equal("assets/light.svg", img.Source);
+
+        string allPlain = string.Join('\n', layout.Lines.Select(static l => l.ExtractPlainText()));
+        Assert.DoesNotContain("<a href", allPlain, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("</a>", allPlain, StringComparison.OrdinalIgnoreCase);
     }
 }
